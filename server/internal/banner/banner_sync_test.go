@@ -113,7 +113,8 @@ func TestBannerDoubanConfig_PublishSyncAndAutoRearrange(t *testing.T) {
 	}
 
 	// 3. 关闭自动重排后，新采集入库不再自动覆盖
-	cfgView, err := BannerSvc.UpdateQuickAutoSync(context.Background(), "src1", false)
+	off := false
+	cfgView, err := BannerSvc.SaveQuickSettings(context.Background(), "src1", BannerQuickSettingsInput{AutoSync: &off})
 	if err != nil || cfgView.AutoSync {
 		t.Fatalf("disable auto sync failed: cfg=%+v err=%v", cfgView, err)
 	}
@@ -141,10 +142,16 @@ func TestBannerDoubanConfig_PublishSyncAndAutoRearrange(t *testing.T) {
 		t.Fatalf("manual BannerSync mismatch: %+v", syncRes)
 	}
 
-	c, w = testutil.NewJSONContext(http.MethodPatch, "/api/manage/banners/quick-config", `{"sourceId":"src1","autoSync":true}`)
+	c, w = testutil.NewJSONContext(http.MethodPatch, "/api/manage/banners/quick-config", `{"sourceId":"src1","strategy":"douban","quotas":[{"categoryId":22,"count":2}],"autoSync":true,"autoScrape":false}`)
 	h.BannerQuickConfigUpdate(c)
 	if r := testutil.DecodeResponse(t, w); r.Code != dto.SUCCESS {
 		t.Fatalf("BannerQuickConfigUpdate failed: code=%d msg=%s", r.Code, r.Msg)
+	}
+
+	c, w = testutil.NewJSONContext(http.MethodPost, "/api/manage/banners/generate", `{"sourceId":"src1"}`)
+	h.BannerGenerate(c)
+	if r := testutil.DecodeResponse(t, w); r.Code != dto.SUCCESS {
+		t.Fatalf("BannerGenerate without params failed: code=%d msg=%s", r.Code, r.Msg)
 	}
 
 	// 5. 切换为最热排片策略发布后，默认同样开启采集后自动重排，新入库更高热度影片后自动重排
@@ -314,7 +321,8 @@ func TestReplaceBannerSlotsAuto_GuardRejectsStaleConfig(t *testing.T) {
 	}
 
 	// 2. 模拟重排耗时窗口内管理员关闭自动重排：滞后写入必须被拒绝
-	if _, err := BannerSvc.UpdateQuickAutoSync(context.Background(), "src1", false); err != nil {
+	disableAutoSync := false
+	if _, err := BannerSvc.SaveQuickSettings(context.Background(), "src1", BannerQuickSettingsInput{AutoSync: &disableAutoSync}); err != nil {
 		t.Fatalf("disable auto sync: %v", err)
 	}
 	changed, err := ReplaceBannerSlotsAuto(context.Background(), "src1", staleSlots, time.Now(), staleGuard)

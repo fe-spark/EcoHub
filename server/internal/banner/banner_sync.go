@@ -55,7 +55,7 @@ func (s *BannerService) EnsureDefaultPrimaryBannerConfig(ctx context.Context) er
 		return err
 	}
 	if created {
-		syslog.Infof("[Banner] 已按主站分类初始化默认轮播排片配置 source=%s strategy=douban quotas=%d autoSync=true", sourceID, len(cats))
+		syslog.Infof("[Banner] 已按主站分类初始化默认轮播排片配置 source=%s strategy=douban quotas=%d autoSync=true autoScrape=true", sourceID, len(cats))
 	}
 	return nil
 }
@@ -80,7 +80,7 @@ func (s *BannerService) SyncSourceBanner(ctx context.Context, sourceID string) (
 		return BannerSyncResult{}, bannerInputErr("当前采集站排片策略配置无效")
 	}
 
-	syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	syncCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	slots, skipped, err := generateQuickSlots(syncCtx, src.Id, cfg.Strategy, cfg.Quotas)
 	if err != nil {
@@ -90,6 +90,14 @@ func (s *BannerService) SyncSourceBanner(ctx context.Context, sourceID string) (
 	if len(slots) == 0 {
 		syslog.Warnf("[Banner] 手动按配置重排未命中可播影片，保留现有轮播 source=%s strategy=%s", src.Id, cfg.Strategy)
 		return BannerSyncResult{}, bannerInputErr("未匹配到可播影片，已保留当前轮播")
+	}
+	if cfg.AutoScrape && cfg.FilterUnscraped {
+		enrichSlotsSync(syncCtx, src.Id, slots, false)
+		slots = filterScrapedSlots(syncCtx, slots)
+		if len(slots) == 0 {
+			syslog.Warnf("[Banner] 手动按配置重排过滤未刮削后无可用影片，保留现有轮播 source=%s strategy=%s", src.Id, cfg.Strategy)
+			return BannerSyncResult{}, bannerInputErr("未匹配到已刮削成功的影片，已保留当前轮播")
+		}
 	}
 
 	dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -108,7 +116,11 @@ func (s *BannerService) SyncSourceBanner(ctx context.Context, sourceID string) (
 		syslog.Errorf("[Banner] 手动按配置重排落库失败 source=%s strategy=%s: %v", src.Id, cfg.Strategy, err)
 		return BannerSyncResult{}, err
 	}
-	syslog.Infof("[Banner] 手动按配置重排完成 source=%s strategy=%s matched=%d updated=%t", src.Id, cfg.Strategy, len(slots), changed)
+	syslog.Infof("[Banner] 手动按配置重排完成 source=%s strategy=%s matched=%d updated=%t autoScrape=%t filterUnscraped=%t",
+		src.Id, cfg.Strategy, len(slots), changed, cfg.AutoScrape, cfg.FilterUnscraped)
+	if cfg.AutoScrape && !cfg.FilterUnscraped {
+		scheduleBannerTMDBEnrich(src.Id, slots)
+	}
 	view, err := s.List(src.Id)
 	if err != nil {
 		return BannerSyncResult{}, err
@@ -165,17 +177,29 @@ func (s *BannerService) SyncAllAutoBanners() {
 					syslog.Warnf("[Banner] 跳过采集后自动重排：分类配额配置无效 source=%s", sourceID)
 					continue
 				}
-				syncCtx, syncCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				syncCtx, syncCancel := context.WithTimeout(context.Background(), 25*time.Second)
 				slots, _, err := generateQuickSlots(syncCtx, sourceID, strategy, quotas)
-				syncCancel()
 				if err != nil {
+					syncCancel()
 					syslog.Errorf("[Banner] 采集后自动重排失败 source=%s strategy=%s: %v", sourceID, strategy, err)
 					continue
 				}
 				if len(slots) == 0 {
+					syncCancel()
 					syslog.Warnf("[Banner] 采集后自动重排未命中可播影片，保留现有轮播 source=%s strategy=%s", sourceID, strategy)
 					continue
 				}
+				filterUnscraped := cfg.AutoScrape && cfg.FilterUnscraped
+				if filterUnscraped {
+					enrichSlotsSync(syncCtx, sourceID, slots, false)
+					slots = filterScrapedSlots(syncCtx, slots)
+					if len(slots) == 0 {
+						syncCancel()
+						syslog.Warnf("[Banner] 采集后自动重排过滤未刮削后无可用影片，保留现有轮播 source=%s strategy=%s", sourceID, strategy)
+						continue
+					}
+				}
+				syncCancel()
 				dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				guard := &BannerAutoSyncGuard{
 					ExpectedStrategy: strategy,
@@ -192,7 +216,11 @@ func (s *BannerService) SyncAllAutoBanners() {
 					syslog.Errorf("[Banner] 采集后自动重排落库失败 source=%s strategy=%s: %v", sourceID, strategy, err)
 					continue
 				}
-				syslog.Infof("[Banner] 采集后自动重排完成 source=%s strategy=%s matched=%d updated=%t", sourceID, strategy, len(slots), changed)
+				syslog.Infof("[Banner] 采集后自动重排完成 source=%s strategy=%s matched=%d updated=%t autoScrape=%t filterUnscraped=%t",
+					sourceID, strategy, len(slots), changed, cfg.AutoScrape, filterUnscraped)
+				if cfg.AutoScrape && !filterUnscraped {
+					scheduleBannerTMDBEnrich(sourceID, slots)
+				}
 			}
 		}
 

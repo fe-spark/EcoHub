@@ -201,20 +201,20 @@ func (h *BannerHandler) BannerSync(c *gin.Context) {
 	dto.Success(res, "已按配置重新排片", c)
 }
 
-// BannerQuickConfigUpdate PATCH /manage/banners/quick-config 更新采集后自动重排开关。
+// BannerQuickConfigUpdate PATCH /manage/banners/quick-config 保存轮播设置（支持完整设置或局部开关）。
 func (h *BannerHandler) BannerQuickConfigUpdate(c *gin.Context) {
 	var req struct {
 		SourceId string `json:"sourceId"`
-		AutoSync *bool  `json:"autoSync"`
+		BannerQuickSettingsInput
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.AutoSync == nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		dto.Failed("请求参数异常", c)
 		return
 	}
-	cfg, err := BannerSvc.UpdateQuickAutoSync(c.Request.Context(), req.SourceId, *req.AutoSync)
+	cfg, err := BannerSvc.SaveQuickSettings(c.Request.Context(), req.SourceId, req.BannerQuickSettingsInput)
 	if err != nil {
 		bannerFail(err, c)
 		return
 	}
-	dto.Success(cfg, "配置已更新", c)
+	dto.Success(cfg, "轮播设置已保存", c)
 }

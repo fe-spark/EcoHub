@@ -6,6 +6,7 @@ import (
 
 	"server/internal/film"
 	"server/internal/model"
+	"server/internal/tmdb"
 
 	"gorm.io/gorm"
 )
@@ -29,7 +30,24 @@ func AssembleBanners(ctx context.Context, slots []model.BannerSlot, keepUnavaila
 		}
 		live[sourceID] = snaps
 	}
+	var missingTMDBMids []int64
+	missingSeen := make(map[int64]struct{})
 	for _, slot := range slots {
+		if slot.TmdbID == 0 && slot.Mid > 0 {
+			if _, ok := missingSeen[slot.Mid]; !ok {
+				missingSeen[slot.Mid] = struct{}{}
+				missingTMDBMids = append(missingTMDBMids, slot.Mid)
+			}
+		}
+	}
+	filmScrapedTMDB := tmdb.LoadScrapedTMDBMids(ctx, missingTMDBMids)
+
+	for _, slot := range slots {
+		if slot.TmdbID == 0 {
+			if tid := filmScrapedTMDB[slot.Mid]; tid > 0 {
+				slot.TmdbID = tid
+			}
+		}
 		snap, ok := live[slot.SourceId][slot.Mid]
 		if !ok {
 			if !keepUnavailable {

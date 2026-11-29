@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Button, Popconfirm, Space, Spin, Tooltip } from "antd";
+import { Button, Popconfirm, Space, Spin, Tag, Tooltip } from "antd";
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -36,6 +36,7 @@ export default function BannerQuickCard({
   onScrape,
 }: BannerQuickCardProps) {
   const posterUrl = item.picture || item.poster || item.customPicture || FALLBACK_IMG;
+  const scraped = Boolean(item.isScraped || (item.tmdbId && item.tmdbId > 0));
 
   const metaParts = [
     item.cName,
@@ -76,6 +77,11 @@ export default function BannerQuickCard({
               <div className={styles.cardTitle} title={item.name}>
                 {item.name}
               </div>
+              {scraped ? (
+                <Tag color="cyan" style={{ margin: 0, flexShrink: 0 }}>
+                  已刮削
+                </Tag>
+              ) : null}
             </div>
 
             <div className={styles.metaLine}>

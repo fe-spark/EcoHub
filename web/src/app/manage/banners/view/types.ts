@@ -64,9 +64,11 @@ export type BannerQuickQuota = {
 };
 
 export type BannerQuickConfigData = {
-  strategy: "latest" | "hot" | "score" | "random" | "douban";
+  strategy: "latest" | "hot" | "score" | "random" | "douban" | "";
   quotas: BannerQuickQuota[];
   autoSync: boolean;
+  autoScrape: boolean;
+  filterUnscraped: boolean;
   lastSyncedAt?: string;
 };
 
@@ -87,6 +89,7 @@ export type BannerSyncResult = {
 
 export type BannerSkipped = {
   categoryId: number;
+  categoryName?: string;
   reason: "not_site_category" | "not_enough";
   requested: number;
   got: number;

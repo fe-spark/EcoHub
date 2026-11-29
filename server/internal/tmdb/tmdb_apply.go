@@ -1,6 +1,7 @@
 package tmdb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,17 +15,22 @@ import (
 
 // ApplyDetail 把刮削结果写入影片。写入后就是这部影片的内容。
 func (s *TMDBService) ApplyDetail(req model.TMDBApplyReq) error {
-	_, err := s.ApplyDetailWithOptions(req, true)
+	_, err := s.ApplyDetailWithCtx(context.Background(), req, true)
 	return err
 }
 
 // ApplyDetailWithOptions 把选中的刮削字段写入 film_index。片名和分类不改。词条只记 mid 与 tmdb_id。
 func (s *TMDBService) ApplyDetailWithOptions(req model.TMDBApplyReq, publishSnapshot bool) (int64, error) {
+	return s.ApplyDetailWithCtx(context.Background(), req, publishSnapshot)
+}
+
+// ApplyDetailWithCtx 支持上下文取消控制的刮削元数据应用入口。
+func (s *TMDBService) ApplyDetailWithCtx(ctx context.Context, req model.TMDBApplyReq, publishSnapshot bool) (int64, error) {
 	if req.Mid <= 0 || req.TmdbID <= 0 {
 		return 0, errors.New("影片ID或 TMDB ID 参数非法")
 	}
 
-	tmdbData, err := s.FetchDetail(req.TmdbID, req.MediaType)
+	tmdbData, err := s.FetchDetailCtx(ctx, req.TmdbID, req.MediaType)
 	if err != nil {
 		return 0, fmt.Errorf("获取 TMDB 详情失败: %w", err)
 	}

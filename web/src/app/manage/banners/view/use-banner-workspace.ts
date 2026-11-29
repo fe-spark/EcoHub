@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { API_CONFLICT, ApiDelete, ApiGet, ApiPatch, ApiPost, ApiPut } from "@/lib/client-api";
+import { API_CONFLICT, ApiDelete, ApiGet, ApiPost, ApiPut } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useManagePermission } from "@/lib/manage-permission";
 import { useBannerDeck } from "./use-banner-deck";
 import {
+  BannerGenerateResult,
   BannerListView,
   BannerQuickConfigData,
   BannerRecord,
   BannerSourceOption,
-  BannerSyncResult,
 } from "./types";
 
 interface UseBannerWorkspaceOptions {
@@ -51,14 +51,14 @@ export function useBannerWorkspace({
   const [quickConfig, setQuickConfig] = useState<BannerQuickConfigData | null>(null);
   const [loading, setLoading] = useState(false);
   const [orderSaving, setOrderSaving] = useState(false);
-  const [syncingQuick, setSyncingQuick] = useState(false);
-  const [togglingAutoSync, setTogglingAutoSync] = useState(false);
+  const [generatingQuick, setGeneratingQuick] = useState(false);
 
   const revisionRef = useRef("");
   const sourceIdRef = useRef(resolvedSourceId);
   const primaryIdRef = useRef(primaryId);
   const requestSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
+  const generateAbortRef = useRef<AbortController | null>(null);
   const onSourcesSyncRef = useRef(onSourcesSync);
   const onResetModalsRef = useRef(onResetModals);
   const messageRef = useRef(message);
@@ -127,6 +127,7 @@ export function useBannerWorkspace({
   useEffect(() => {
     return () => {
       listAbortRef.current?.abort();
+      generateAbortRef.current?.abort();
     };
   }, []);
 
@@ -231,61 +232,60 @@ export function useBannerWorkspace({
     [replaceList],
   );
 
-  const handleSyncQuick = useCallback(async () => {
+  const updateQuickConfig = useCallback((cfg: BannerQuickConfigData) => {
+    setQuickConfig(cfg);
+  }, []);
+
+  const handleGenerateQuick = useCallback(async (): Promise<BannerGenerateResult | null> => {
     const activeSourceId = sourceIdRef.current;
     const activePrimaryId = primaryIdRef.current;
-    if (!canWrite || !activeSourceId) return;
-    setSyncingQuick(true);
-    try {
-      const resp = await ApiPost<BannerSyncResult>("/manage/banners/sync", {
-        sourceId: activeSourceId,
-      });
-      const stillHere =
-        sourceIdRef.current === activeSourceId && primaryIdRef.current === activePrimaryId;
-      if (resp.code === 0 && resp.data?.view) {
-        if (stillHere) {
-          applyPublishedDeck(resp.data.view);
-        }
-        message.success(`已按配置重新排片（${resp.data.matchedCount} 部）`);
-        return;
-      }
-      message.error(resp.msg || "按配置重排失败");
-    } catch {
-      message.error("网络异常，按配置重排失败");
-    } finally {
-      setSyncingQuick(false);
-    }
-  }, [applyPublishedDeck, canWrite, message]);
+    if (!canWrite || !activeSourceId) return null;
 
-  const handleToggleAutoSync = useCallback(
-    async (autoSync: boolean) => {
-      const activeSourceId = sourceIdRef.current;
-      const activePrimaryId = primaryIdRef.current;
-      if (!canWrite || !activeSourceId) return;
-      setTogglingAutoSync(true);
-      try {
-        const resp = await ApiPatch<BannerQuickConfigData>("/manage/banners/quick-config", {
-          sourceId: activeSourceId,
-          autoSync,
-        });
-        const stillHere =
-          sourceIdRef.current === activeSourceId && primaryIdRef.current === activePrimaryId;
-        if (resp.code === 0 && resp.data) {
-          if (stillHere) {
-            setQuickConfig(resp.data);
-          }
-          message.success(autoSync ? "已开启采集后自动重排" : "已关闭采集后自动重排");
-          return;
-        }
-        message.error(resp.msg || "更新自动重排配置失败");
-      } catch {
-        message.error("网络异常，更新自动重排配置失败");
-      } finally {
-        setTogglingAutoSync(false);
+    generateAbortRef.current?.abort();
+    const controller = new AbortController();
+    generateAbortRef.current = controller;
+    setGeneratingQuick(true);
+    try {
+      const resp = await ApiPost<BannerGenerateResult>(
+        "/manage/banners/generate",
+        { sourceId: activeSourceId },
+        { signal: controller.signal },
+      );
+      if (
+        controller.signal.aborted ||
+        sourceIdRef.current !== activeSourceId ||
+        primaryIdRef.current !== activePrimaryId
+      ) {
+        return null;
       }
-    },
-    [canWrite, message],
-  );
+      if (resp.code !== 0 || !resp.data) {
+        message.error(resp.msg || "排片失败");
+        return null;
+      }
+      const result = resp.data;
+      if (result.skipped?.length) {
+        const text = result.skipped
+          .map((item) => {
+            const label = item.categoryName || item.categoryId;
+            return item.reason === "not_site_category"
+              ? `${label}（不是该站分类）`
+              : `${label}（要 ${item.requested} 部，只有 ${item.got} 部）`;
+          })
+          .join("、");
+        message.warning(`部分分类没有排满：${text}`);
+      }
+      return { ...result, items: result.items || [], skipped: result.skipped || [] };
+    } catch (err) {
+      if (controller.signal.aborted || axios.isCancel(err)) return null;
+      message.error("网络异常，排片失败");
+      return null;
+    } finally {
+      if (generateAbortRef.current === controller) {
+        generateAbortRef.current = null;
+        setGeneratingQuick(false);
+      }
+    }
+  }, [canWrite, message]);
 
   return {
     sourceId: resolvedSourceId || targetSourceId,
@@ -294,16 +294,15 @@ export function useBannerWorkspace({
     orderDirty,
     loading,
     orderSaving,
-    syncingQuick,
-    togglingAutoSync,
+    generatingQuick,
     canWrite,
     refreshAfterWrite,
     handleSortList,
     handleMoveOrder,
     handleSaveOrder,
     handleDelete,
-    handleSyncQuick,
-    handleToggleAutoSync,
+    handleGenerateQuick,
+    updateQuickConfig,
     discardOrder,
     applyPublishedDeck,
   };

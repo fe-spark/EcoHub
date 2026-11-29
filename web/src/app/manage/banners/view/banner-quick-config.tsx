@@ -20,6 +20,7 @@ export const QUOTA_MAX = 5;
 export interface QuickConfigMemo {
   strategy: QuickStrategy;
   autoSync?: boolean;
+  autoScrape?: boolean;
   counts: Record<number, number>;
 }
 
@@ -37,6 +38,11 @@ interface BannerQuickConfigProps {
   onCategoriesChange: (next: CategoryQuotaItem[]) => void;
   autoSync?: boolean;
   onAutoSyncChange?: (checked: boolean) => void;
+  autoScrape?: boolean;
+  onAutoScrapeChange?: (checked: boolean) => void;
+  filterUnscraped?: boolean;
+  onFilterUnscrapedChange?: (checked: boolean) => void;
+  tmdbEnabled?: boolean;
   disabled?: boolean;
   quotaTitle?: string;
   quotaMax?: number;
@@ -74,6 +80,11 @@ export default function BannerQuickConfig({
   onCategoriesChange,
   autoSync,
   onAutoSyncChange,
+  autoScrape,
+  onAutoScrapeChange,
+  filterUnscraped,
+  onFilterUnscrapedChange,
+  tmdbEnabled = false,
   disabled = false,
   quotaTitle = "分类数量配额",
   quotaMax = QUOTA_MAX,
@@ -152,7 +163,7 @@ export default function BannerQuickConfig({
           <div className={styles.autoSyncText}>
             <span className={styles.autoSyncTitle}>采集完成后自动重新排片</span>
             <span className={styles.autoSyncDesc}>
-              开启后，每次采集完成（含定时采集）将按本次选择的排序策略与分类配额自动重排
+              开启后，每次采集完成（含定时采集）将按所选排序策略与分类配额自动重排
             </span>
           </div>
           <Switch
@@ -161,6 +172,44 @@ export default function BannerQuickConfig({
             checkedChildren="自动"
             unCheckedChildren="仅手动"
             onChange={onAutoSyncChange}
+          />
+        </div>
+      ) : null}
+
+      {onAutoScrapeChange ? (
+        <div className={styles.autoSyncBar}>
+          <div className={styles.autoSyncText}>
+            <span className={styles.autoSyncTitle}>
+              排片后自动 TMDB 刮削{tmdbEnabled ? "" : "（需先启用全局 TMDB）"}
+            </span>
+            <span className={styles.autoSyncDesc}>
+              开启后，一键排片发布、添加换片及采集自动重排均会为未刮削影片补全 TMDB 数据与横图
+            </span>
+          </div>
+          <Switch
+            checked={Boolean(autoScrape)}
+            disabled={disabled}
+            checkedChildren="开启"
+            unCheckedChildren="关闭"
+            onChange={onAutoScrapeChange}
+          />
+        </div>
+      ) : null}
+
+      {onAutoScrapeChange && Boolean(autoScrape) && onFilterUnscrapedChange ? (
+        <div className={styles.autoSyncBar}>
+          <div className={styles.autoSyncText}>
+            <span className={styles.autoSyncTitle}>过滤未刮削影片</span>
+            <span className={styles.autoSyncDesc}>
+              开启后，一键排片、自动重排及首页展示将仅保留并展示刮削成功的影片
+            </span>
+          </div>
+          <Switch
+            checked={Boolean(filterUnscraped)}
+            disabled={disabled}
+            checkedChildren="仅已刮削"
+            unCheckedChildren="全部展示"
+            onChange={onFilterUnscrapedChange}
           />
         </div>
       ) : null}

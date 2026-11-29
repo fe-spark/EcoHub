@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Empty, Space, Spin, Switch, Tag, Tooltip } from "antd";
+import { Button, Empty, Space, Spin, Tag, Tooltip } from "antd";
 import {
   DesktopOutlined,
   PlusOutlined,
-  SyncOutlined,
+  SettingOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 
 import { useAppMessage } from "@/lib/useAppMessage";
@@ -16,9 +17,9 @@ import BannerDrawer from "./banner-drawer";
 import BannerQuickDrawer from "./banner-quick-drawer";
 import BannerQuickModal from "./banner-quick-modal";
 import BannerGrid from "./banner-grid";
-import { QUICK_STRATEGY_LABEL, QuickConfigMemo, QuickStrategy } from "./banner-quick-config";
+import { QUICK_STRATEGY_LABEL, QuickStrategy } from "./banner-quick-config";
 import { useBannerWorkspace } from "./use-banner-workspace";
-import { BannerQuickQuota, BannerRecord, BannerSourceOption, EditorMode } from "./types";
+import { BannerRecord, BannerSourceOption, EditorMode } from "./types";
 import styles from "./index.module.less";
 
 interface BannersTabViewProps {
@@ -51,15 +52,12 @@ export default function BannersTabView({
     messageRef.current = message;
   }, [message]);
 
-  const [quickModalOpen, setQuickModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [quickDrawerOpen, setQuickDrawerOpen] = useState(false);
-  const [quickConfigMap, setQuickConfigMap] = useState<Record<string, QuickConfigMemo>>({});
   const [quickDeck, setQuickDeck] = useState<BannerRecord[]>([]);
   const [quickRevision, setQuickRevision] = useState("");
   const [quickSourceId, setQuickSourceId] = useState("");
-  const [quickStrategy, setQuickStrategy] = useState<QuickStrategy>("hot");
-  const [quickQuotas, setQuickQuotas] = useState<BannerQuickQuota[]>([]);
-  const [quickAutoSync, setQuickAutoSync] = useState(true);
+  const [quickStrategy, setQuickStrategy] = useState<QuickStrategy>("douban");
 
   // 手动添加/编辑弹窗状态
   const [editorVisible, setEditorVisible] = useState(false);
@@ -71,7 +69,7 @@ export default function BannersTabView({
     if (warnMessage) {
       messageRef.current.warning(warnMessage);
     }
-    setQuickModalOpen(false);
+    setSettingsModalOpen(false);
     setQuickDrawerOpen(false);
     setQuickDeck([]);
     setQuickSourceId("");
@@ -92,16 +90,15 @@ export default function BannersTabView({
     orderDirty,
     loading,
     orderSaving,
-    syncingQuick,
-    togglingAutoSync,
+    generatingQuick,
     canWrite,
     refreshAfterWrite,
     handleSortList,
     handleMoveOrder,
     handleSaveOrder,
     handleDelete,
-    handleSyncQuick,
-    handleToggleAutoSync,
+    handleGenerateQuick,
+    updateQuickConfig,
     discardOrder,
     applyPublishedDeck,
   } = useBannerWorkspace({
@@ -109,7 +106,7 @@ export default function BannersTabView({
     primaryId,
     primaryLoading,
     onSourcesSync,
-    hasPendingModal: editorVisible || quickDrawerOpen || quickModalOpen,
+    hasPendingModal: editorVisible || quickDrawerOpen || settingsModalOpen,
     onResetModals: resetModals,
   });
 
@@ -118,8 +115,8 @@ export default function BannersTabView({
   }, [onDirtyChange, orderDirty]);
 
   useEffect(() => {
-    onBusyChange(loading || orderSaving || syncingQuick || togglingAutoSync);
-  }, [loading, onBusyChange, orderSaving, syncingQuick, togglingAutoSync]);
+    onBusyChange(loading || orderSaving || generatingQuick);
+  }, [generatingQuick, loading, onBusyChange, orderSaving]);
 
   useEffect(() => {
     if (!orderDirty) return;
@@ -148,19 +145,24 @@ export default function BannersTabView({
     [sourceId],
   );
 
+  const runQuickGenerate = useCallback(async () => {
+    const result = await handleGenerateQuick();
+    if (!result) return;
+    const targetSource = result.sourceId || sourceId;
+    if (targetSource !== sourceId) return;
+    const usedStrategy: QuickStrategy = quickConfig?.strategy || "douban";
+    setQuickDeck(result.items);
+    setQuickRevision(result.revision);
+    setQuickSourceId(targetSource);
+    setQuickStrategy(usedStrategy);
+    setQuickDrawerOpen(true);
+  }, [handleGenerateQuick, quickConfig?.strategy, sourceId]);
+
   const isCurrentPrimary = Boolean(sourceId && primaryId && sourceId === primaryId);
-  const hasQuickConfig = Boolean(quickConfig && quickConfig.quotas.length > 0);
-  const strategyTitle = quickConfig
+  const hasQuickConfig = Boolean(quickConfig && quickConfig.quotas.length > 0 && quickConfig.strategy);
+  const strategyTitle = quickConfig?.strategy
     ? QUICK_STRATEGY_LABEL[quickConfig.strategy] || quickConfig.strategy
     : "";
-  const serverQuickMemo: QuickConfigMemo | undefined = quickConfig
-    ? {
-        strategy: quickConfig.strategy,
-        autoSync: quickConfig.autoSync,
-        counts: Object.fromEntries(quickConfig.quotas.map((q) => [q.categoryId, q.count])),
-      }
-    : undefined;
-  const effectiveQuickMemo = (sourceId ? quickConfigMap[sourceId] : undefined) ?? serverQuickMemo;
 
   return (
     <div>
@@ -169,7 +171,7 @@ export default function BannersTabView({
         title="已排轮播"
         count={banners.length}
         extra={
-          isCurrentPrimary || hasQuickConfig ? (
+          isCurrentPrimary || hasQuickConfig || Boolean(quickConfig) ? (
             <Space size={8} wrap>
               {isCurrentPrimary ? (
                 <Tag color="gold" style={{ margin: 0 }}>
@@ -177,69 +179,66 @@ export default function BannersTabView({
                 </Tag>
               ) : null}
               {hasQuickConfig ? (
-                <Space size={6} align="center">
-                  <Tooltip
-                    title={
-                      quickConfig?.autoSync
-                        ? `已开启：每次采集完成后将按「${strategyTitle}」与已保存配额自动重新排片`
-                        : `已关闭自动重排，当前保留「${strategyTitle}」手动重排配置`
-                    }
-                  >
-                    <Tag color={quickConfig?.autoSync ? "blue" : "default"} style={{ margin: 0 }}>
-                      {strategyTitle} · {quickConfig?.autoSync ? "自动重排" : "仅手动"}
-                    </Tag>
-                  </Tooltip>
-                  <Tooltip title="开关：采集完成后按当前策略与配额自动重新排片">
-                    <Switch
-                      size="small"
-                      checked={Boolean(quickConfig?.autoSync)}
-                      loading={togglingAutoSync}
-                      disabled={!canWrite || !sourceId || syncingQuick}
-                      onChange={(checked) => void handleToggleAutoSync(checked)}
-                    />
-                  </Tooltip>
-                </Space>
+                <Tooltip
+                  title={
+                    quickConfig?.autoSync
+                      ? `已开启：每次采集完成后将按「${strategyTitle}」与已保存配额自动重新排片`
+                      : `已关闭自动重排，可在「轮播设置」修改策略与配额`
+                  }
+                >
+                  <Tag color={quickConfig?.autoSync ? "blue" : "default"} style={{ margin: 0 }}>
+                    {strategyTitle} · {quickConfig?.autoSync ? "自动重排" : "仅手动"}
+                  </Tag>
+                </Tooltip>
+              ) : null}
+              {quickConfig ? (
+                <Tooltip
+                  title={
+                    quickConfig.autoScrape
+                      ? tmdbEnabled
+                        ? quickConfig.filterUnscraped
+                          ? "已开启：排片与首页展示仅保留并展示已刮削成功的影片"
+                          : "已开启：排片后自动为未刮削影片补全 TMDB 数据"
+                        : "已开启自动刮削，需先在系统设置启用并配置 TMDB 后生效"
+                      : "已关闭：排片后不自动请求 TMDB 刮削"
+                  }
+                >
+                  <Tag color={quickConfig.autoScrape ? "cyan" : "default"} style={{ margin: 0 }}>
+                    {quickConfig.autoScrape
+                      ? quickConfig.filterUnscraped
+                        ? "自动刮削 · 仅展示已刮削"
+                        : "自动刮削"
+                      : "不自动刮削"}
+                  </Tag>
+                </Tooltip>
               ) : null}
             </Space>
           ) : null
         }
         actions={
           <Space size={8} wrap>
-            {hasQuickConfig ? (
-              <Button
-                icon={<SyncOutlined />}
-                loading={syncingQuick}
-                disabled={!canWrite || !sourceId || togglingAutoSync}
-                onClick={() => {
-                  if (!orderDirty) {
-                    void handleSyncQuick();
-                    return;
-                  }
-                  modal.confirm({
-                    title: "放弃未保存的排序？",
-                    content: "当前排片顺序尚未保存，按配置重排将覆盖它。",
-                    okText: "继续",
-                    cancelText: "返回",
-                    onOk: () => void handleSyncQuick(),
-                  });
-                }}
-              >
-                按配置重排
-              </Button>
-            ) : null}
+            <Button
+              icon={<SettingOutlined />}
+              disabled={!canWrite || !sourceId || generatingQuick}
+              onClick={() => setSettingsModalOpen(true)}
+            >
+              轮播设置
+            </Button>
             <Button
               icon={<PlusOutlined />}
-              disabled={!canWrite || !sourceId || syncingQuick}
+              disabled={!canWrite || !sourceId || generatingQuick}
               onClick={openCreateEditor}
             >
               添加影片
             </Button>
             <Button
               type="primary"
-              disabled={!canWrite || !sourceId || syncingQuick}
+              icon={<ThunderboltOutlined />}
+              loading={generatingQuick}
+              disabled={!canWrite || !sourceId}
               onClick={() => {
                 if (!orderDirty) {
-                  setQuickModalOpen(true);
+                  void runQuickGenerate();
                   return;
                 }
                 modal.confirm({
@@ -247,7 +246,7 @@ export default function BannersTabView({
                   content: "当前排片顺序尚未保存，发布一键排片将覆盖它。",
                   okText: "继续",
                   cancelText: "返回",
-                  onOk: () => setQuickModalOpen(true),
+                  onOk: () => void runQuickGenerate(),
                 });
               }}
             >
@@ -280,6 +279,7 @@ export default function BannersTabView({
           <BannerGrid
             banners={banners}
             canWrite={canWrite && !orderSaving}
+            filterUnscrapedActive={Boolean(quickConfig?.autoScrape && quickConfig?.filterUnscraped)}
             onSortList={handleSortList}
             onEdit={openEditEditor}
             onDelete={handleDelete}
@@ -290,25 +290,14 @@ export default function BannersTabView({
       </ContentSectionCard>
 
       <BannerQuickModal
-        open={quickModalOpen}
+        open={settingsModalOpen}
         sourceId={sourceId}
-        lastConfig={effectiveQuickMemo}
-        onRemember={(config) => {
-          if (!sourceId) return;
-          setQuickConfigMap((prev) => ({ ...prev, [sourceId]: config }));
-        }}
-        onClose={() => setQuickModalOpen(false)}
-        onGenerated={(result, strategy, quotas, autoSync) => {
-          const targetSource = result.sourceId || sourceId;
-          if (targetSource !== sourceId) return;
-          setQuickDeck(result.items);
-          setQuickRevision(result.revision);
-          setQuickSourceId(targetSource);
-          setQuickStrategy(strategy);
-          setQuickQuotas(quotas);
-          setQuickAutoSync(autoSync);
-          setQuickModalOpen(false);
-          setQuickDrawerOpen(true);
+        tmdbEnabled={tmdbEnabled}
+        savedConfig={quickConfig}
+        onClose={() => setSettingsModalOpen(false)}
+        onSaved={(cfg) => {
+          updateQuickConfig(cfg);
+          setSettingsModalOpen(false);
         }}
       />
 
@@ -318,31 +307,18 @@ export default function BannersTabView({
         revision={quickRevision}
         deck={quickDeck}
         strategy={quickStrategy}
-        quotas={quickQuotas}
-        autoSync={quickAutoSync}
+        redoing={generatingQuick}
         tmdbEnabled={tmdbEnabled}
         onClose={() => {
           setQuickDrawerOpen(false);
           setQuickDeck([]);
           setQuickSourceId("");
         }}
-        onRedo={() => {
-          setQuickDrawerOpen(false);
-          setQuickDeck([]);
-          setQuickSourceId("");
-          setQuickModalOpen(true);
-        }}
+        onRedo={() => void runQuickGenerate()}
         onChange={setQuickDeck}
         onSuccess={(view) => {
           if (view.sourceId && view.sourceId !== sourceId) return;
           applyPublishedDeck(view);
-          if (sourceId) {
-            setQuickConfigMap((prev) => {
-              const next = { ...prev };
-              delete next[sourceId];
-              return next;
-            });
-          }
           setQuickDrawerOpen(false);
           setQuickDeck([]);
           setQuickSourceId("");

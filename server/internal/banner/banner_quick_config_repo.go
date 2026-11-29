@@ -14,23 +14,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// ErrBannerAutoSyncStale 自动/手动重排期间排片配置已变更或自动重排已被关闭，放弃本次落库。
-var ErrBannerAutoSyncStale = errors.New("排片配置已变更，已放弃覆盖当前轮播")
-
-// BannerAutoSyncGuard 异步重排落库前的乐观并发校验条件。
-type BannerAutoSyncGuard struct {
-	ExpectedStrategy string
-	ExpectedVersion  int64
-	RequireAutoSync  bool
-}
-
 // BannerQuickConfigView 返回给前端的轮播一键排片已保存配置。
 type BannerQuickConfigView struct {
-	Strategy      string        `json:"strategy"`
-	Quotas        []BannerQuota `json:"quotas"`
-	AutoSync      bool          `json:"autoSync"`
-	ConfigVersion int64         `json:"-"`
-	LastSyncedAt  *time.Time    `json:"lastSyncedAt,omitempty"`
+	Strategy        string        `json:"strategy"`
+	Quotas          []BannerQuota `json:"quotas"`
+	AutoSync        bool          `json:"autoSync"`
+	AutoScrape      bool          `json:"autoScrape"`
+	FilterUnscraped bool          `json:"filterUnscraped"`
+	ConfigVersion   int64         `json:"-"`
+	LastSyncedAt    *time.Time    `json:"lastSyncedAt,omitempty"`
 }
 
 // BannerQuickConfigInput 发布排片时附带提交的配置快照。
@@ -77,11 +69,13 @@ func decodeQuickConfigRow(row model.BannerQuickConfig) *BannerQuickConfigView {
 		quotas = make([]BannerQuota, 0)
 	}
 	return &BannerQuickConfigView{
-		Strategy:      strings.TrimSpace(row.Strategy),
-		Quotas:        quotas,
-		AutoSync:      row.AutoSync,
-		ConfigVersion: row.ConfigVersion,
-		LastSyncedAt:  row.LastSyncedAt,
+		Strategy:        strings.TrimSpace(row.Strategy),
+		Quotas:          quotas,
+		AutoSync:        row.AutoSync,
+		AutoScrape:      row.AutoScrape,
+		FilterUnscraped: row.AutoScrape && row.FilterUnscraped,
+		ConfigVersion:   row.ConfigVersion,
+		LastSyncedAt:    row.LastSyncedAt,
 	}
 }
 
@@ -182,6 +176,7 @@ func EnsureDefaultBannerQuickConfig(ctx context.Context, sourceID string, catego
 			Strategy:      "douban",
 			QuotasJSON:    string(quotasBytes),
 			AutoSync:      true,
+			AutoScrape:    true,
 			ConfigVersion: 1,
 			UpdatedAt:     time.Now(),
 		}
@@ -219,6 +214,7 @@ func saveBannerQuickConfigTx(tx *gorm.DB, sourceID string, cfg *BannerQuickConfi
 		Strategy:      cfg.Strategy,
 		QuotasJSON:    string(quotasBytes),
 		AutoSync:      cfg.AutoSync,
+		AutoScrape:    cfg.AutoScrape,
 		ConfigVersion: nextVer,
 		LastSyncedAt:  cfg.LastSyncedAt,
 		UpdatedAt:     now,
@@ -229,8 +225,42 @@ func saveBannerQuickConfigTx(tx *gorm.DB, sourceID string, cfg *BannerQuickConfi
 	}).Create(&row).Error
 }
 
-// UpdateBannerQuickAutoSync 切换采集站轮播的采集后自动重排开关。
-func UpdateBannerQuickAutoSync(ctx context.Context, sourceID string, autoSync bool) (*BannerQuickConfigView, error) {
+// BannerQuickSettingsInput 保存轮播设置的请求参数（支持完整保存配置或局部切换开关）。
+type BannerQuickSettingsInput struct {
+	Strategy        *string       `json:"strategy,omitempty"`
+	Quotas          []BannerQuota `json:"quotas,omitempty"`
+	AutoSync        *bool         `json:"autoSync,omitempty"`
+	AutoScrape      *bool         `json:"autoScrape,omitempty"`
+	FilterUnscraped *bool         `json:"filterUnscraped,omitempty"`
+}
+
+// SaveBannerQuickSettings 保存采集站的轮播设置（排序策略、分类配额、自动重排、自动刮削与未刮削过滤）。
+func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuickSettingsInput) (*BannerQuickConfigView, error) {
+	hasStrategyOrQuotas := in.Strategy != nil || in.Quotas != nil
+	if !hasStrategyOrQuotas && in.AutoSync == nil && in.AutoScrape == nil && in.FilterUnscraped == nil {
+		return nil, bannerInputErr("请至少指定一项需要保存的轮播设置")
+	}
+	var nextStrategy string
+	var quotasJSON string
+	if hasStrategyOrQuotas {
+		if in.Strategy == nil {
+			return nil, bannerInputErr("请选择排序策略")
+		}
+		nextStrategy = strings.TrimSpace(*in.Strategy)
+		if _, ok := bannerStrategies[nextStrategy]; !ok {
+			return nil, bannerInputErr("排片策略只能是 latest、hot、score、random 或 douban")
+		}
+		quotas, err := normalizeQuickQuotas(in.Quotas)
+		if err != nil {
+			return nil, err
+		}
+		quotasBytes, err := json.Marshal(quotas)
+		if err != nil {
+			return nil, err
+		}
+		quotasJSON = string(quotasBytes)
+	}
+
 	bannerWriteMu.Lock()
 	defer bannerWriteMu.Unlock()
 	gdb, err := bannerDB()
@@ -242,191 +272,98 @@ func UpdateBannerQuickAutoSync(ctx context.Context, sourceID string, autoSync bo
 	}
 	sourceID = strings.TrimSpace(sourceID)
 	var saved model.BannerQuickConfig
+	filterChanged := false
 	err = gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockBannerSource(tx, sourceID); err != nil {
 			return err
 		}
 		var row model.BannerQuickConfig
-		if err := tx.Where("source_id = ?", sourceID).First(&row).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return bannerInputErr("当前采集站尚未保存一键排片配置")
+		err := tx.Where("source_id = ?", sourceID).First(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if !hasStrategyOrQuotas && in.AutoSync != nil {
+				return bannerInputErr("当前采集站尚未设置排序策略与分类配额")
 			}
+			autoScrape := in.AutoScrape != nil && *in.AutoScrape
+			if in.FilterUnscraped != nil && *in.FilterUnscraped && !autoScrape {
+				return bannerInputErr("请先开启排片后自动 TMDB 刮削")
+			}
+			now := time.Now()
+			created := model.BannerQuickConfig{
+				SourceId:        sourceID,
+				Strategy:        nextStrategy,
+				QuotasJSON:      quotasJSON,
+				AutoSync:        in.AutoSync != nil && *in.AutoSync,
+				AutoScrape:      autoScrape,
+				FilterUnscraped: autoScrape && in.FilterUnscraped != nil && *in.FilterUnscraped,
+				ConfigVersion:   1,
+				UpdatedAt:       now,
+			}
+			if created.QuotasJSON == "" {
+				created.QuotasJSON = "[]"
+			}
+			if err := tx.Create(&created).Error; err != nil {
+				return err
+			}
+			filterChanged = created.FilterUnscraped
+			saved = created
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		if _, ok := bannerStrategies[strings.TrimSpace(row.Strategy)]; !ok {
-			return bannerInputErr("当前采集站排片策略配置无效")
-		}
+
 		now := time.Now()
 		nextVer := row.ConfigVersion + 1
+		prevFilter := row.AutoScrape && row.FilterUnscraped
+		updates := map[string]any{
+			"config_version": nextVer,
+			"updated_at":     now,
+		}
+		if hasStrategyOrQuotas {
+			updates["strategy"] = nextStrategy
+			updates["quotas_json"] = quotasJSON
+			row.Strategy = nextStrategy
+			row.QuotasJSON = quotasJSON
+		}
+		if in.AutoSync != nil {
+			if _, ok := bannerStrategies[strings.TrimSpace(row.Strategy)]; !ok {
+				return bannerInputErr("当前采集站尚未设置有效的排序策略")
+			}
+			updates["auto_sync"] = *in.AutoSync
+			row.AutoSync = *in.AutoSync
+		}
+		if in.AutoScrape != nil {
+			updates["auto_scrape"] = *in.AutoScrape
+			row.AutoScrape = *in.AutoScrape
+			if !row.AutoScrape {
+				updates["filter_unscraped"] = false
+				row.FilterUnscraped = false
+			}
+		}
+		if in.FilterUnscraped != nil {
+			if *in.FilterUnscraped && !row.AutoScrape {
+				return bannerInputErr("请先开启排片后自动 TMDB 刮削")
+			}
+			nextFilter := row.AutoScrape && *in.FilterUnscraped
+			updates["filter_unscraped"] = nextFilter
+			row.FilterUnscraped = nextFilter
+		}
 		if err := tx.Model(&model.BannerQuickConfig{}).
 			Where("source_id = ?", sourceID).
-			Updates(map[string]any{
-				"auto_sync":      autoSync,
-				"config_version": nextVer,
-				"updated_at":     now,
-			}).Error; err != nil {
+			Updates(updates).Error; err != nil {
 			return err
 		}
-		row.AutoSync = autoSync
 		row.ConfigVersion = nextVer
 		row.UpdatedAt = now
+		filterChanged = (row.AutoScrape && row.FilterUnscraped) != prevFilter
 		saved = row
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	if filterChanged {
+		repobase.ClearIndexPageCache()
+	}
 	return decodeQuickConfigRow(saved), nil
-}
-
-// ReplaceBannerSlotsWithConfig 整组替换指定采集站轮播，并可选同步持久化本次排片配置。
-func ReplaceBannerSlotsWithConfig(sourceID, revision string, slots []model.BannerSlot, cfg *BannerQuickConfigView) error {
-	bannerWriteMu.Lock()
-	defer bannerWriteMu.Unlock()
-	gdb, err := bannerDB()
-	if err != nil {
-		return err
-	}
-	err = gdb.Transaction(func(tx *gorm.DB) error {
-		if err := lockBannerSource(tx, sourceID); err != nil {
-			return err
-		}
-		current, err := listBannerSlotsTx(tx, sourceID)
-		if err != nil {
-			return err
-		}
-		if BannerRevision(current) != strings.TrimSpace(revision) {
-			return ErrBannerRevisionConflict
-		}
-		if err := tx.Where("source_id = ?", sourceID).Delete(&model.BannerSlot{}).Error; err != nil {
-			return err
-		}
-		if len(slots) > 0 {
-			if err := tx.CreateInBatches(&slots, 200).Error; err != nil {
-				if isDuplicateKeyErr(err) {
-					return ErrBannerDuplicateFilm
-				}
-				return err
-			}
-		}
-		if cfg != nil {
-			if err := saveBannerQuickConfigTx(tx, sourceID, cfg); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		repobase.ClearIndexPageCache()
-	}
-	return err
-}
-
-// ReplaceBannerSlotsAuto 自动/手动同步重排轮播：保留已有同片自定义覆盖项，并刷新最近同步时间。
-// 当提供 guard 时，在写事务内重校验排片配置未发生变化且仍满足自动同步条件（防外部耗时期间的并发覆盖）。
-// 返回值 changed 表示实际轮播片单或顺序是否发生变化。
-func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.BannerSlot, syncedAt time.Time, guards ...*BannerAutoSyncGuard) (bool, error) {
-	bannerWriteMu.Lock()
-	defer bannerWriteMu.Unlock()
-	gdb, err := bannerDB()
-	if err != nil {
-		return false, err
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var guard *BannerAutoSyncGuard
-	if len(guards) > 0 {
-		guard = guards[0]
-	}
-	sourceID = strings.TrimSpace(sourceID)
-	slotsChanged := true
-	err = gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockBannerSource(tx, sourceID); err != nil {
-			return err
-		}
-		if guard != nil {
-			var curCfg model.BannerQuickConfig
-			if err := tx.Where("source_id = ?", sourceID).First(&curCfg).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return ErrBannerAutoSyncStale
-				}
-				return err
-			}
-			if guard.RequireAutoSync && !curCfg.AutoSync {
-				return ErrBannerAutoSyncStale
-			}
-			if guard.ExpectedStrategy != "" && strings.TrimSpace(curCfg.Strategy) != guard.ExpectedStrategy {
-				return ErrBannerAutoSyncStale
-			}
-			if guard.ExpectedVersion > 0 && curCfg.ConfigVersion != guard.ExpectedVersion {
-				return ErrBannerAutoSyncStale
-			}
-		}
-		existing, err := listBannerSlotsTx(tx, sourceID)
-		if err != nil {
-			return err
-		}
-		if sameBannerMidOrder(existing, slots) {
-			slotsChanged = false
-			return tx.Model(&model.BannerQuickConfig{}).
-				Where("source_id = ?", sourceID).
-				Updates(map[string]any{
-					"last_synced_at": syncedAt,
-					"updated_at":     syncedAt,
-				}).Error
-		}
-		prevByMid := make(map[int64]model.BannerSlot, len(existing))
-		for _, s := range existing {
-			prevByMid[s.Mid] = s
-		}
-		for i := range slots {
-			if prev, ok := prevByMid[slots[i].Mid]; ok {
-				slots[i].ImageMode = prev.ImageMode
-				slots[i].PosterOverride = prev.PosterOverride
-				slots[i].BackdropOverride = prev.BackdropOverride
-				slots[i].BlurbOverride = prev.BlurbOverride
-				slots[i].ScoreOverride = prev.ScoreOverride
-				slots[i].YearOverride = prev.YearOverride
-				slots[i].TmdbID = prev.TmdbID
-				model.SanitizeBannerSlot(&slots[i])
-			}
-		}
-		if err := tx.Where("source_id = ?", sourceID).Delete(&model.BannerSlot{}).Error; err != nil {
-			return err
-		}
-		if len(slots) > 0 {
-			if err := tx.CreateInBatches(&slots, 200).Error; err != nil {
-				if isDuplicateKeyErr(err) {
-					return ErrBannerDuplicateFilm
-				}
-				return err
-			}
-		}
-		return tx.Model(&model.BannerQuickConfig{}).
-			Where("source_id = ?", sourceID).
-			Updates(map[string]any{
-				"last_synced_at": syncedAt,
-				"updated_at":     syncedAt,
-			}).Error
-	})
-	if err != nil {
-		return false, err
-	}
-	if slotsChanged {
-		repobase.ClearIndexPageCache()
-	}
-	return slotsChanged, nil
-}
-
-func sameBannerMidOrder(existing, next []model.BannerSlot) bool {
-	if len(existing) != len(next) {
-		return false
-	}
-	for i := range existing {
-		if existing[i].Mid != next[i].Mid {
-			return false
-		}
-	}
-	return true
 }

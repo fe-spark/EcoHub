@@ -18,13 +18,13 @@ const MaxBannerQuota = bannerQuotaMax
 
 const bannerQuotaMax = 5
 
-// 一键排片查询的超时上限。
-const bannerGenerateTimeout = 10 * time.Second
+// 一键排片查询的超时上限（包含按需同步 TMDB 刮削）。
+const bannerGenerateTimeout = 25 * time.Second
 
 // BannerQuota 一键排片里一个分类排几部。
 type BannerQuota = model.BannerQuickQuota
 
-// BannerGenerateReq 一键排片请求。策略和数量都由前端提交，服务端不保存。
+// BannerGenerateReq 一键排片请求。未指定策略和配额时，优先读取该站已保存的轮播设置，其次按默认策略与可见分类生成。
 type BannerGenerateReq struct {
 	SourceId string        `json:"sourceId"`
 	Strategy string        `json:"strategy"`
@@ -33,16 +33,18 @@ type BannerGenerateReq struct {
 
 // BannerSkipped 一键排片里被跳过或数量不足的分类。
 type BannerSkipped struct {
-	CategoryID int64  `json:"categoryId"`
-	Reason     string `json:"reason"` // not_site_category | not_enough
-	Requested  int    `json:"requested"`
-	Got        int    `json:"got"`
+	CategoryID   int64  `json:"categoryId"`
+	CategoryName string `json:"categoryName,omitempty"`
+	Reason       string `json:"reason"` // not_site_category | not_enough
+	Requested    int    `json:"requested"`
+	Got          int    `json:"got"`
 }
 
 // BannerGenerateResult 一键排片预览。revision 是生成时该站轮播的版本号，发布时带回。
 type BannerGenerateResult struct {
 	SourceId        string                  `json:"sourceId"`
 	PrimarySourceId string                  `json:"primarySourceId"`
+	Strategy        string                  `json:"-"`
 	Revision        string                  `json:"revision"`
 	Items           []model.BannerAdminItem `json:"items"`
 	Skipped         []BannerSkipped         `json:"skipped"`
@@ -103,13 +105,11 @@ func generateQuickSlots(ctx context.Context, sourceID, strategyInput string, raw
 	version := snapshot.GetActiveSnapshotVersion()
 	readVersion := snapshot.GetActiveReadModelVersion()
 	var sourceCategoryNames map[int64]string
-	if strategy == "douban" {
-		if tree, treeErr := catalog.GetActiveCategoryTree(sourceID); treeErr == nil {
-			sourceCategoryNames = make(map[int64]string, len(tree.Children))
-			for _, ch := range tree.Children {
-				if ch != nil && ch.Id > 0 {
-					sourceCategoryNames[ch.Id] = ch.Name
-				}
+	if tree, treeErr := catalog.GetActiveCategoryTree(sourceID); treeErr == nil {
+		sourceCategoryNames = make(map[int64]string, len(tree.Children))
+		for _, ch := range tree.Children {
+			if ch != nil && ch.Id > 0 {
+				sourceCategoryNames[ch.Id] = ch.Name
 			}
 		}
 	}
@@ -118,6 +118,10 @@ func generateQuickSlots(ctx context.Context, sourceID, strategyInput string, raw
 	skipped := make([]BannerSkipped, 0)
 	used := make([]int64, 0)
 	for i, q := range quotas {
+		catName := strings.TrimSpace(sourceCategoryNames[q.CategoryID])
+		if catName == "" {
+			catName = taxonomy.GetCategoryNameById(q.CategoryID)
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -126,15 +130,13 @@ func generateQuickSlots(ctx context.Context, sourceID, strategyInput string, raw
 			return nil, nil, err
 		}
 		if fellBack || len(cats) == 0 {
-			skipped = append(skipped, BannerSkipped{CategoryID: q.CategoryID, Reason: "not_site_category", Requested: q.Count})
+			skipped = append(skipped, BannerSkipped{
+				CategoryID: q.CategoryID, CategoryName: catName, Reason: "not_site_category", Requested: q.Count,
+			})
 			continue
 		}
 		var cands []model.FilmListSnapshot
 		if strategy == "douban" {
-			catName := strings.TrimSpace(sourceCategoryNames[q.CategoryID])
-			if catName == "" {
-				catName = taxonomy.GetCategoryNameById(q.CategoryID)
-			}
 			rawCands, err := hotchart.HotChartsSvc.GetRawCandidatesByCategoryNameCtx(ctx, catName)
 			if err != nil {
 				return nil, nil, bannerInputErr("获取豆瓣推荐榜单失败: %v", err)
@@ -161,7 +163,9 @@ func generateQuickSlots(ctx context.Context, sourceID, strategyInput string, raw
 			used = append(used, c.Mid)
 		}
 		if len(cands) < q.Count {
-			skipped = append(skipped, BannerSkipped{CategoryID: q.CategoryID, Reason: "not_enough", Requested: q.Count, Got: len(cands)})
+			skipped = append(skipped, BannerSkipped{
+				CategoryID: q.CategoryID, CategoryName: catName, Reason: "not_enough", Requested: q.Count, Got: len(cands),
+			})
 		}
 	}
 
@@ -188,7 +192,7 @@ func generateQuickSlots(ctx context.Context, sourceID, strategyInput string, raw
 	return slots, skipped, nil
 }
 
-// Generate 按策略和每个分类的数量为指定采集站生成预览，不落库、不保存配置。
+// Generate 按传入参数或该站已保存的轮播设置生成预览，不落库、不修改配置。
 func (s *BannerService) Generate(ctx context.Context, req BannerGenerateReq) (BannerGenerateResult, error) {
 	src, _, primaryID, err := resolveBannerSource(req.SourceId, true)
 	if err != nil {
@@ -200,6 +204,31 @@ func (s *BannerService) Generate(ctx context.Context, req BannerGenerateReq) (Ba
 	ctx, cancel := context.WithTimeout(ctx, bannerGenerateTimeout)
 	defer cancel()
 
+	savedCfg, cfgErr := GetBannerQuickConfig(ctx, src.Id)
+	if cfgErr != nil {
+		return BannerGenerateResult{}, cfgErr
+	}
+	strategy := strings.TrimSpace(req.Strategy)
+	quotas := req.Quotas
+	if strategy == "" && len(quotas) == 0 {
+		if savedCfg != nil && strings.TrimSpace(savedCfg.Strategy) != "" && len(savedCfg.Quotas) > 0 {
+			strategy = strings.TrimSpace(savedCfg.Strategy)
+			quotas = savedCfg.Quotas
+		} else {
+			strategy = "douban"
+			roots := catalog.SourceRootTypeIDs(src.Id)
+			if len(roots) == 0 {
+				return BannerGenerateResult{}, bannerInputErr("当前采集站暂无可用分类，请先同步分类或前往轮播设置配置")
+			}
+			quotas = make([]BannerQuota, 0, len(roots))
+			for _, id := range roots {
+				if id > 0 {
+					quotas = append(quotas, BannerQuota{CategoryID: id, Count: 1})
+				}
+			}
+		}
+	}
+
 	current, err := ListBannerSlotsCtx(ctx, src.Id)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -207,9 +236,13 @@ func (s *BannerService) Generate(ctx context.Context, req BannerGenerateReq) (Ba
 		}
 		return BannerGenerateResult{}, err
 	}
-	slots, skipped, err := generateQuickSlots(ctx, src.Id, req.Strategy, req.Quotas)
+	slots, skipped, err := generateQuickSlots(ctx, src.Id, strategy, quotas)
 	if err != nil {
 		return BannerGenerateResult{}, err
+	}
+	enrichSlotsSync(ctx, src.Id, slots, false)
+	if savedCfg != nil && savedCfg.AutoScrape && savedCfg.FilterUnscraped {
+		slots = filterScrapedSlots(ctx, slots)
 	}
 	items, err := AssembleBanners(ctx, slots, false)
 	if err != nil {
@@ -221,6 +254,7 @@ func (s *BannerService) Generate(ctx context.Context, req BannerGenerateReq) (Ba
 	return BannerGenerateResult{
 		SourceId:        src.Id,
 		PrimarySourceId: primaryID,
+		Strategy:        strategy,
 		Revision:        BannerRevision(current),
 		Items:           items,
 		Skipped:         skipped,
