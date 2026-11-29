@@ -71,6 +71,11 @@ func CleanSourceDataBatched(id string) ([]int64, error) {
 	if err := db.Mdb.Where("source_id = ?", id).Delete(&model.BannerSlot{}).Error; err != nil {
 		return allOwned, err
 	}
+	if db.Mdb.Migrator().HasTable(&model.BannerQuickConfig{}) {
+		if err := db.Mdb.Where("source_id = ?", id).Delete(&model.BannerQuickConfig{}).Error; err != nil {
+			return allOwned, err
+		}
+	}
 	if err := deleteHomeRecommendsBySource(db.Mdb, id); err != nil {
 		return allOwned, err
 	}

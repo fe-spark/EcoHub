@@ -65,6 +65,11 @@ func ReplaceCollectSources(list []model.FilmSource) error {
 			if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.BannerSlot{}).Error; err != nil {
 				return err
 			}
+			if tx.Migrator().HasTable(&model.BannerQuickConfig{}) {
+				if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.BannerQuickConfig{}).Error; err != nil {
+					return err
+				}
+			}
 			if tx.Migrator().HasTable(&model.HomeRecommendItem{}) {
 				if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.HomeRecommendItem{}).Error; err != nil {
 					return err
@@ -84,6 +89,11 @@ func ReplaceCollectSources(list []model.FilmSource) error {
 		}
 		if err := tx.Where("source_id NOT IN ?", ids).Delete(&model.BannerSlot{}).Error; err != nil {
 			return err
+		}
+		if tx.Migrator().HasTable(&model.BannerQuickConfig{}) {
+			if err := tx.Where("source_id NOT IN ?", ids).Delete(&model.BannerQuickConfig{}).Error; err != nil {
+				return err
+			}
 		}
 		if tx.Migrator().HasTable(&model.HomeRecommendItem{}) {
 			if err := tx.Where("source_id NOT IN ?", ids).Delete(&model.HomeRecommendItem{}).Error; err != nil {
@@ -214,6 +224,11 @@ func UpdateCollectSourceReplacingData(source model.FilmSource, clearCategories b
 		if clearCategories {
 			if err := catalog.ClearSourceCategoryDataTx(tx, source.Id); err != nil {
 				return err
+			}
+			if tx.Migrator().HasTable(&model.BannerQuickConfig{}) {
+				if err := tx.Where("source_id = ?", source.Id).Delete(&model.BannerQuickConfig{}).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if err := UpdateCollectSourceTx(tx, source); err != nil {

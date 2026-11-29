@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"server/internal/infra/db"
+	"server/internal/infra/syslog"
 	"server/internal/model"
 	"server/internal/sourcecatalog"
 	"server/internal/utils"
@@ -63,6 +64,7 @@ type BannerListView struct {
 	Sources         []BannerSourceOption    `json:"sources"`
 	Revision        string                  `json:"revision"`
 	Items           []model.BannerAdminItem `json:"items"`
+	QuickConfig     *BannerQuickConfigView  `json:"quickConfig,omitempty"`
 }
 
 func toBannerSourceOptions(sources []model.FilmSource) []BannerSourceOption {
@@ -165,12 +167,17 @@ func (s *BannerService) List(sourceID string) (BannerListView, error) {
 	if err != nil {
 		return BannerListView{}, err
 	}
+	quickCfg, err := GetBannerQuickConfig(context.Background(), src.Id)
+	if err != nil {
+		return BannerListView{}, err
+	}
 	return BannerListView{
 		SourceId:        src.Id,
 		PrimarySourceId: primaryID,
 		Sources:         options,
 		Revision:        BannerRevision(slots),
 		Items:           items,
+		QuickConfig:     quickCfg,
 	}, nil
 }
 
@@ -347,11 +354,20 @@ func (s *BannerService) Reorder(sourceID, revision string, ids []string) (Banner
 
 // PublishDeck 发布一键排片的预览结果，整组替换指定采集站轮播。
 func (s *BannerService) PublishDeck(sourceID, revision string, items []BannerFields) (BannerListView, error) {
+	return s.PublishDeckWithConfig(sourceID, revision, items, nil)
+}
+
+// PublishDeckWithConfig 发布一键排片的预览结果，并在提交配置快照时同步保存排片策略与配额。
+func (s *BannerService) PublishDeckWithConfig(sourceID, revision string, items []BannerFields, cfgInput *BannerQuickConfigInput) (BannerListView, error) {
 	if len(items) == 0 {
 		return BannerListView{}, bannerInputErr("排片内容不能为空")
 	}
 	if len(items) > maxPublishDeckItems {
 		return BannerListView{}, bannerInputErr("单次排片不能超过 %d 条", maxPublishDeckItems)
+	}
+	cfg, err := normalizeQuickConfigInput(cfgInput)
+	if err != nil {
+		return BannerListView{}, err
 	}
 	src, _, _, err := resolveBannerSource(sourceID, true)
 	if err != nil {
@@ -389,10 +405,28 @@ func (s *BannerService) PublishDeck(sourceID, revision string, items []BannerFie
 		slot.Sort = int64(len(slots) + 1)
 		slots = append(slots, slot)
 	}
-	if err := ReplaceBannerSlots(src.Id, revision, slots); err != nil {
+	if err := ReplaceBannerSlotsWithConfig(src.Id, revision, slots, cfg); err != nil {
 		return BannerListView{}, err
 	}
+	if cfg != nil {
+		syslog.Infof("[Banner] 发布轮播排片并保存配置 source=%s strategy=%s items=%d quotas=%d autoSync=%t",
+			src.Id, cfg.Strategy, len(slots), len(cfg.Quotas), cfg.AutoSync)
+	}
 	return s.List(src.Id)
+}
+
+// UpdateQuickAutoSync 切换指定采集站轮播的采集后自动重排开关。
+func (s *BannerService) UpdateQuickAutoSync(ctx context.Context, sourceID string, autoSync bool) (*BannerQuickConfigView, error) {
+	src, _, _, err := resolveBannerSource(sourceID, true)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := UpdateBannerQuickAutoSync(ctx, src.Id, autoSync)
+	if err != nil {
+		return nil, err
+	}
+	syslog.Infof("[Banner] 更新轮播自动重排开关 source=%s strategy=%s autoSync=%t", src.Id, cfg.Strategy, cfg.AutoSync)
+	return cfg, nil
 }
 
 // IsBannerConflict 是否版本号冲突。

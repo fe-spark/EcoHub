@@ -86,6 +86,13 @@ var migrations = []Migration{
 		Name:    "删除 collect_record_films 账本表，新增 film_index.last_record_id 与 collect_records.target_mids",
 		Run:     migrateDropCollectRecordFilms,
 	},
+	{
+		Version: "20261129_banner_quick_config",
+		Name:    "新增首页轮播一键排片配置表",
+		Run: func(gdb *gorm.DB) error {
+			return gdb.AutoMigrate(&model.BannerQuickConfig{})
+		},
+	},
 }
 
 func migrateBaseline(*gorm.DB) error {

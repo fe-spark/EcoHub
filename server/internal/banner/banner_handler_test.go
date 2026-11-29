@@ -21,7 +21,7 @@ func setupManageConfigDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gdb.AutoMigrate(&model.FilmSource{}, &model.PrimaryState{}, &model.FilmIndex{}, &model.FilmSourcePlaylist{}, &model.BannerSlot{}, &model.Category{}, &model.CategoryMapping{}); err != nil {
+	if err := gdb.AutoMigrate(&model.FilmSource{}, &model.PrimaryState{}, &model.FilmIndex{}, &model.FilmSourcePlaylist{}, &model.BannerSlot{}, &model.BannerQuickConfig{}, &model.Category{}, &model.CategoryMapping{}); err != nil {
 		t.Fatal(err)
 	}
 	prev := db.Mdb

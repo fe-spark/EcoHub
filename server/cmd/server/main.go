@@ -127,6 +127,7 @@ func start() {
 				log.Printf("[Init] 启动预热首页缓存发生异常: %v", r)
 			}
 		}()
+		bootstrap.RunHomeAutoSync()
 		if primary := sourcecatalog.CurrentPrimarySource(); primary != nil {
 			if _, err := portal.IndexSvc.IndexPage(primary.Id); err == nil {
 				log.Printf("[Init] 首页数据缓存预热完成 primary=%s", primary.Name)

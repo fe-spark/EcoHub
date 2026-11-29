@@ -58,6 +58,10 @@ func (s *BackupService) ExportConfig() (model.ConfigBackup, error) {
 	if err != nil {
 		return model.ConfigBackup{}, err
 	}
+	bannerQuickConfigs, err := banner.ListAllBannerQuickConfigs()
+	if err != nil {
+		return model.ConfigBackup{}, err
+	}
 
 	site, err := repobase.GetSiteBasic()
 	if err != nil {
@@ -85,14 +89,18 @@ func (s *BackupService) ExportConfig() (model.ConfigBackup, error) {
 		return model.ConfigBackup{}, err
 	}
 
+	syslog.Infof("[Backup] 导出配置备份 filmSources=%d bannerSlots=%d bannerQuickConfigs=%d mappingRules=%d",
+		len(sources), len(bannerSlots), len(bannerQuickConfigs), len(exports))
+
 	return model.ConfigBackup{
 		Version:      model.ConfigBackupVersion,
 		ExportedAt:   time.Now().Format(time.RFC3339),
 		AppVersion:   config.Version,
 		Site:         &site,
-		FilmSources:  sources,
-		BannerSlots:  bannerSlots,
-		MappingRules: exports,
+		FilmSources:        sources,
+		BannerSlots:        bannerSlots,
+		BannerQuickConfigs: bannerQuickConfigs,
+		MappingRules:       exports,
 		Proxy:        &proxyCfg,
 		TMDB:         &tmdbCfg,
 		Notify:       &notifyCfg,
@@ -216,11 +224,18 @@ func (s *BackupService) ImportConfig(req model.ConfigBackupImportRequest) (retEr
 	if req.Modules.Banners {
 		slots, err := importBannerSlots(backup)
 		if err != nil {
+			syslog.Errorf("[Backup] 导入首页轮播校验失败: %v", err)
 			return fmt.Errorf("导入首页轮播失败: %w", err)
 		}
-		if err := banner.ReplaceAllBannerSlots(slots); err != nil {
+		quickConfigs := importBannerQuickConfigs(backup)
+		if dropped := len(backup.BannerQuickConfigs) - len(quickConfigs); dropped > 0 {
+			syslog.Warnf("[Backup] 导入首页轮播排片规则时已跳过无效或缺失站点的配置 dropped=%d kept=%d", dropped, len(quickConfigs))
+		}
+		if err := banner.ReplaceAllBannerBackup(slots, quickConfigs); err != nil {
+			syslog.Errorf("[Backup] 导入首页轮播落库失败: %v", err)
 			return fmt.Errorf("导入首页轮播失败: %w", err)
 		}
+		syslog.Infof("[Backup] 导入首页轮播完成 bannerSlots=%d bannerQuickConfigs=%d", len(slots), len(quickConfigs))
 	}
 
 	if req.Modules.MappingRules {

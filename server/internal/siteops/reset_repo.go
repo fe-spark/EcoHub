@@ -31,6 +31,7 @@ var (
 		model.TableCollectSourceStats,
 		model.TableSearchTag,
 		model.TableBannerSlot,
+		model.TableBannerQuickConfig,
 		model.TableHomeRecommendItem,
 		model.TableHomeRecommendGroup,
 		model.TableCategoryMapping,

@@ -29,6 +29,35 @@ func (BannerSlot) TableName() string {
 	return TableBannerSlot
 }
 
+// BannerQuickQuota 一键排片里单个分类的排片配额。
+type BannerQuickQuota struct {
+	CategoryID int64 `json:"categoryId"`
+	Count      int   `json:"count"`
+}
+
+// BannerQuickConfigBackup 配置备份里单个采集站的轮播一键排片配置。
+type BannerQuickConfigBackup struct {
+	SourceId string             `json:"sourceId"`
+	Strategy string             `json:"strategy"`
+	Quotas   []BannerQuickQuota `json:"quotas"`
+	AutoSync bool               `json:"autoSync"`
+}
+
+// BannerQuickConfig 采集站的首页轮播一键排片配置。
+// 当 AutoSync 为 true 时，每次采集完成后按该配置中的排序策略与分类配额自动重新排片。
+type BannerQuickConfig struct {
+	SourceId     string     `gorm:"primaryKey;size:32" json:"sourceId"`
+	Strategy     string     `gorm:"size:16;not null;default:'hot'" json:"strategy"`
+	QuotasJSON   string     `gorm:"type:text;not null" json:"-"`
+	AutoSync     bool       `gorm:"not null;default:false" json:"autoSync"`
+	LastSyncedAt *time.Time `json:"lastSyncedAt,omitempty"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+}
+
+func (BannerQuickConfig) TableName() string {
+	return TableBannerQuickConfig
+}
+
 // Banner 首页 /home 返回的轮播。Web、Android、鸿蒙按这些键读取，字段不要改。
 type Banner struct {
 	Id            string  `json:"id"`

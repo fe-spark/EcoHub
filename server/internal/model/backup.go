@@ -9,9 +9,10 @@ type ConfigBackup struct {
 	ExportedAt   string              `json:"exportedAt"`
 	AppVersion   string              `json:"appVersion,omitempty"`
 	Site         *BasicConfig        `json:"site,omitempty"`
-	FilmSources  []FilmSource        `json:"filmSources"`
-	BannerSlots  []BannerSlot        `json:"bannerSlots"`
-	Banners      []LegacyBanner      `json:"banners,omitempty"` // 旧版备份的全局轮播，只用于导入
+	FilmSources        []FilmSource              `json:"filmSources"`
+	BannerSlots        []BannerSlot              `json:"bannerSlots"`
+	BannerQuickConfigs []BannerQuickConfigBackup `json:"bannerQuickConfigs"`
+	Banners            []LegacyBanner            `json:"banners,omitempty"` // 旧版备份的全局轮播，只用于导入
 	MappingRules []MappingRuleExport `json:"mappingRules"`
 	Proxy        *ProxyConfig        `json:"proxy,omitempty"`
 	TMDB         *TMDBConfig         `json:"tmdb,omitempty"`

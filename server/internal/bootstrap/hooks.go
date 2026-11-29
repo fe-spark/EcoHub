@@ -1,12 +1,18 @@
 package bootstrap
 
 import (
+	"context"
 	"sync"
+	"time"
 
 	"server/internal/analytics"
+	"server/internal/banner"
 	"server/internal/collect"
 	"server/internal/collectctl"
 	"server/internal/film"
+	filmsnapshot "server/internal/film/snapshot"
+	"server/internal/infra/db"
+	"server/internal/infra/syslog"
 	"server/internal/model"
 	"server/internal/notify"
 	"server/internal/portal"
@@ -14,7 +20,49 @@ import (
 	"server/internal/siteops"
 )
 
-var wireOnce sync.Once
+const homeAutoSyncDebounce = 150 * time.Millisecond
+
+var (
+	wireOnce        sync.Once
+	homeSyncMu      sync.Mutex
+	homeSyncTimerMu sync.Mutex
+	homeSyncTimer   *time.Timer
+)
+
+func runHomeAutoSync() {
+	homeSyncMu.Lock()
+	defer homeSyncMu.Unlock()
+	if db.Mdb == nil || collect.IsCollecting() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if err := banner.BannerSvc.EnsureDefaultPrimaryBannerConfig(ctx); err != nil {
+		syslog.Warnf("[Banner] 初始化主站默认轮播排片配置失败: %v", err)
+	}
+	cancel()
+	recommend.HomeRecommendSvc.SyncAllAutoGroups()
+	banner.BannerSvc.SyncAllAutoBanners()
+}
+
+func scheduleHomeAutoSync() {
+	homeSyncTimerMu.Lock()
+	if homeSyncTimer != nil {
+		homeSyncTimer.Stop()
+	}
+	homeSyncTimer = time.AfterFunc(homeAutoSyncDebounce, runHomeAutoSync)
+	homeSyncTimerMu.Unlock()
+}
+
+// RunHomeAutoSync 取消防抖并立即执行一次默认轮播初始化与首页自动重排（供首次启动检索就绪后调用）。
+func RunHomeAutoSync() {
+	homeSyncTimerMu.Lock()
+	if homeSyncTimer != nil {
+		homeSyncTimer.Stop()
+		homeSyncTimer = nil
+	}
+	homeSyncTimerMu.Unlock()
+	runHomeAutoSync()
+}
 
 // Wire 装配跨业务域的运行时回调钩子，幂等执行。
 func Wire() {
@@ -35,10 +83,17 @@ func Wire() {
 		film.SetInventoryStatsCollectingChecker(collect.IsCollecting)
 		collect.RegisterCollectDoneHook(func() {
 			film.RefreshInventoryStatsAsync()
-			// 等采集批次与检索索引封口全部结束后再同步自动榜单分组，确保刚入库的新片可立即命中。
+			// 等采集批次与检索索引封口全部结束后再初始化默认排片并同步自动榜单/轮播。
 			if !collect.IsCollecting() {
-				recommend.HomeRecommendSvc.SyncAllAutoGroups()
+				scheduleHomeAutoSync()
 			}
+		})
+		filmsnapshot.AddSearchIndexProgressListener(func(p filmsnapshot.SearchIndexProgress) {
+			if p.Status != "done" || collect.IsCollecting() {
+				return
+			}
+			// 检索索引加载或重建完成后异步触发，避免阻塞 NotifySearchIndexProgress 持锁广播栈。
+			scheduleHomeAutoSync()
 		})
 		collectctl.OnPrimarySwitched = func(targetSourceID string) error {
 			_, err := portal.IndexSvc.IndexPage(targetSourceID)

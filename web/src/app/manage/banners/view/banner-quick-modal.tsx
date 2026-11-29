@@ -5,7 +5,7 @@ import { Button, Modal, Space, Spin } from "antd";
 import { CompassOutlined } from "@ant-design/icons";
 import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
-import { BannerGenerateResult } from "./types";
+import { BannerGenerateResult, BannerQuickQuota } from "./types";
 import BannerQuickConfig, {
   CategoryQuotaItem,
   QUOTA_MAX,
@@ -21,11 +21,16 @@ interface BannerQuickModalProps {
   lastConfig?: QuickConfigMemo;
   onRemember: (config: QuickConfigMemo) => void;
   onClose: () => void;
-  onGenerated: (result: BannerGenerateResult, strategy: QuickStrategy) => void;
+  onGenerated: (
+    result: BannerGenerateResult,
+    strategy: QuickStrategy,
+    quotas: BannerQuickQuota[],
+    autoSync: boolean,
+  ) => void;
 }
 
-// 该站没有上次配置时的默认值：最热，每类 1 部。
-const DEFAULT_STRATEGY: QuickStrategy = "hot";
+// 该站没有上次配置时的默认值：豆瓣推荐，每类 1 部。
+const DEFAULT_STRATEGY: QuickStrategy = "douban";
 const DEFAULT_COUNT = 1;
 
 export default function BannerQuickModal({
@@ -39,6 +44,7 @@ export default function BannerQuickModal({
   const [loadingCategories, setLoadingCategories] = useState(false);
   const [running, setRunning] = useState(false);
   const [strategy, setStrategy] = useState<QuickStrategy>(DEFAULT_STRATEGY);
+  const [autoSync, setAutoSync] = useState(true);
   const [categories, setCategories] = useState<CategoryQuotaItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const { message } = useAppMessage();
@@ -66,7 +72,10 @@ export default function BannerQuickModal({
 
     let cancelled = false;
     const memo = lastConfigRef.current;
-    setStrategy(memo?.strategy ?? DEFAULT_STRATEGY);
+    const initStrategy = memo?.strategy ?? DEFAULT_STRATEGY;
+    const hasSavedCounts = Boolean(memo && Object.keys(memo.counts || {}).length > 0);
+    setStrategy(initStrategy);
+    setAutoSync(memo?.autoSync ?? true);
     setCategories([]);
     setLoadingCategories(true);
     ApiGet("/manage/banners/categories", { sourceId })
@@ -78,7 +87,10 @@ export default function BannerQuickModal({
                 .map((item: { id?: number; name?: string }) => ({
                   id: Number(item.id),
                   name: String(item.name || ""),
-                  count: Math.min(memo?.counts[Number(item.id)] ?? DEFAULT_COUNT, QUOTA_MAX),
+                  count: Math.min(
+                    hasSavedCounts ? (memo!.counts[Number(item.id)] ?? 0) : DEFAULT_COUNT,
+                    QUOTA_MAX,
+                  ),
                 }))
                 .filter((item: CategoryQuotaItem) => item.id > 0)
             : [];
@@ -114,8 +126,10 @@ export default function BannerQuickModal({
       return;
     }
     const runStrategy = strategy;
+    const runAutoSync = autoSync;
     onRemember({
       strategy: runStrategy,
+      autoSync: runAutoSync,
       counts: Object.fromEntries(categories.map((item) => [item.id, item.count || 0])),
     });
     const controller = new AbortController();
@@ -146,7 +160,12 @@ export default function BannerQuickModal({
           .join("、");
         messageRef.current.warning(`部分分类没有排满：${text}`);
       }
-      onGenerated({ ...result, items: result.items || [], skipped: result.skipped || [] }, runStrategy);
+      onGenerated(
+        { ...result, items: result.items || [], skipped: result.skipped || [] },
+        runStrategy,
+        quotas,
+        runAutoSync,
+      );
     } catch {
       // 中止不提示；网络错误已由请求层提示。
       if (abortRef.current === controller) {
@@ -199,6 +218,8 @@ export default function BannerQuickModal({
           onStrategyChange={setStrategy}
           categories={categories}
           onCategoriesChange={setCategories}
+          autoSync={autoSync}
+          onAutoSyncChange={setAutoSync}
           disabled={running}
         />
       )}

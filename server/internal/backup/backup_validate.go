@@ -69,7 +69,7 @@ func validateImportPayload(req model.ConfigBackupImportRequest) error {
 			seenID[id] = struct{}{}
 		}
 	}
-	if req.Modules.Banners && b.BannerSlots == nil && b.Banners == nil {
+	if req.Modules.Banners && b.BannerSlots == nil && b.BannerQuickConfigs == nil && b.Banners == nil {
 		return errors.New("备份中缺少首页轮播")
 	}
 	if req.Modules.MappingRules {
@@ -166,4 +166,53 @@ func importBannerSlots(backup model.ConfigBackup) ([]model.BannerSlot, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// importBannerQuickConfigs 清理并校验备份中的轮播一键排片配置，仅保留现有站点与合法策略/配额。
+func importBannerQuickConfigs(backup model.ConfigBackup) []model.BannerQuickConfigBackup {
+	if len(backup.BannerQuickConfigs) == 0 {
+		return []model.BannerQuickConfigBackup{}
+	}
+	out := make([]model.BannerQuickConfigBackup, 0, len(backup.BannerQuickConfigs))
+	seenSource := make(map[string]bool, len(backup.BannerQuickConfigs))
+	for _, cfg := range backup.BannerQuickConfigs {
+		sourceID := strings.TrimSpace(cfg.SourceId)
+		if sourceID == "" || seenSource[sourceID] {
+			continue
+		}
+		if sourcecatalog.FindCollectSourceById(sourceID) == nil {
+			continue
+		}
+		strategy := strings.TrimSpace(cfg.Strategy)
+		if _, ok := banner.SnapshotStrategyKey(strategy); !ok {
+			continue
+		}
+		quotas := make([]model.BannerQuickQuota, 0, len(cfg.Quotas))
+		seenCat := make(map[int64]bool, len(cfg.Quotas))
+		for _, q := range cfg.Quotas {
+			if q.CategoryID <= 0 || q.Count <= 0 || seenCat[q.CategoryID] {
+				continue
+			}
+			count := q.Count
+			if count > banner.MaxBannerQuota {
+				count = banner.MaxBannerQuota
+			}
+			seenCat[q.CategoryID] = true
+			quotas = append(quotas, model.BannerQuickQuota{
+				CategoryID: q.CategoryID,
+				Count:      count,
+			})
+		}
+		if len(quotas) == 0 {
+			continue
+		}
+		seenSource[sourceID] = true
+		out = append(out, model.BannerQuickConfigBackup{
+			SourceId: sourceID,
+			Strategy: strategy,
+			Quotas:   quotas,
+			AutoSync: cfg.AutoSync,
+		})
+	}
+	return out
 }
