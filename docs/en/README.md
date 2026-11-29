@@ -18,6 +18,8 @@
 
 </div>
 
+Sign in to the [live demo](https://eco.fe-spark.cn) or the [admin demo](https://eco.fe-spark.cn/manage) with username `guest` and password `guest`. These credentials apply only to the demo site.
+
 > [!WARNING]
 > v3 is incompatible with v2 databases and provides no migration. Do not update directly over an existing `./data/mysql` or use "立即升级" in v2. See [Upgrading from v2 to v3](./guide/v2-to-v3.md).
 

@@ -18,6 +18,8 @@
 
 </div>
 
+查看 [在线演示](https://eco.fe-spark.cn) 或 [管理后台](https://eco.fe-spark.cn/manage) 时，使用用户名 `guest`、密码 `guest` 登录。该账号只用于演示站。
+
 > [!WARNING]
 > v3 与 v2 数据库不兼容且不提供数据迁移，请勿在已有 `./data/mysql` 上直接更新或使用 v2「立即升级」。升级请见 [从 v2 升级到 v3](./docs/guide/v2-to-v3.md)。
 
