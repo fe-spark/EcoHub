@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { SyncOutlined, VideoCameraOutlined } from "@ant-design/icons";
+import { PlayCircleFilled, SyncOutlined } from "@ant-design/icons";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import { redirectToClientLogin } from "@/lib/client-api";
 import { resolvePlayEntryPath } from "@/lib/playNavigation";
 import { playDailyIonSwap } from "./dailyIon";
 import { bindPixelHover } from "./pixelHover";
+import { DailyPoster, DailyUpdateRail } from "./DailyUpdatesCards";
 import {
   DailyFilm,
   PAGE_SIZE,
@@ -17,6 +18,7 @@ import {
   filmTitle,
 } from "./dailyTypes";
 import styles from "./DailyUpdates.module.less";
+import cardStyles from "./DailyUpdatesCards.module.less";
 
 async function fetchDailyUpdates(exclude: string): Promise<DailyFilm[]> {
   const params = new URLSearchParams({
@@ -39,70 +41,6 @@ async function fetchDailyUpdates(exclude: string): Promise<DailyFilm[]> {
     throw new Error(String(json.code));
   }
   return Array.isArray(json.data?.list) ? json.data.list : [];
-}
-
-function Poster({
-  src,
-  alt,
-  className,
-}: {
-  src?: string;
-  alt: string;
-  className?: string;
-}) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-
-  useEffect(() => {
-    const current = imgRef.current;
-    if (current && current.getAttribute("src") === (src || "") && current.complete) {
-      setLoaded(current.naturalWidth > 0);
-      setFailed(current.naturalWidth === 0);
-      return;
-    }
-    setLoaded(false);
-    setFailed(false);
-    const frame = window.requestAnimationFrame(() => {
-      const img = imgRef.current;
-      if (!img || img.getAttribute("src") !== (src || "")) {
-        return;
-      }
-      if (img.complete && img.naturalWidth > 0) {
-        setLoaded(true);
-      }
-      if (img.complete && img.naturalWidth === 0) {
-        setFailed(true);
-      }
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [src]);
-
-  return (
-    <span className={`${styles.posterSlot} ${!loaded && !failed ? styles.loadingBg : ""}`}>
-      {!failed && src ? (
-        /* 封面来自采集源动态地址，保持原生 img */
-        /* eslint-disable-next-line @next/next/no-img-element */
-        <img
-          ref={imgRef}
-          src={src}
-          alt={alt}
-          className={`${className || ""} ${loaded ? styles.posterLoaded : ""}`}
-          onLoad={() => setLoaded(true)}
-          onError={() => {
-            setFailed(true);
-            setLoaded(false);
-          }}
-        />
-      ) : null}
-      {(failed || !src) && (
-        <span className={styles.posterFallback} aria-hidden>
-          <VideoCameraOutlined />
-          <span>{alt || "暂无封面"}</span>
-        </span>
-      )}
-    </span>
-  );
 }
 
 export default function DailyUpdates() {
@@ -176,14 +114,19 @@ export default function DailyUpdates() {
       const exclude = (listRef.current ?? []).map(filmId).filter(Boolean).join(",");
       const stage = stageRef.current;
       const canvas = canvasRef.current;
-      const canIon = Boolean(hasCurrent && stage && canvas && !ionBusyRef.current);
+      const canIon = Boolean(
+        hasCurrent &&
+          stage &&
+          canvas &&
+          !ionBusyRef.current &&
+          (typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches),
+      );
 
       const loadNext = async () => {
         const next = await fetchDailyUpdates(exclude);
         if (cancelledRef.current || next.length === 0) {
           return null;
         }
-        // 获取到新数据直接更新首个影片的标题、简介与标签，无需等待图片与动画结束
         if (next[0]) {
           setCopyLead(next[0]);
         }
@@ -278,6 +221,12 @@ export default function DailyUpdates() {
     }
     const unbindHover = bindPixelHover(stage);
     const onOver = (event: PointerEvent) => {
+      if (
+        (event.pointerType && event.pointerType !== "mouse") ||
+        window.matchMedia("(max-width: 767px)").matches
+      ) {
+        return;
+      }
       const slot = (event.target as HTMLElement | null)?.closest?.("[data-pixel-hover]");
       if (!(slot instanceof HTMLElement) || !stage.contains(slot)) {
         return;
@@ -370,109 +319,98 @@ export default function DailyUpdates() {
             aria-hidden
           />
         ) : null}
+
         <div className={styles.inner}>
-        <header className={styles.head}>
-          <div className={styles.brand}>
-            <span className={styles.live} aria-hidden />
-            <div className={styles.brandCopy}>
-              <p className={styles.eyebrow}>Just in · 近 24 小时</p>
-              <h2 className={styles.title}>每日更新</h2>
+          <header className={styles.head}>
+            <div className={styles.brand}>
+              <span className={styles.live} aria-hidden />
+              <div className={styles.brandCopy}>
+                <p className={styles.eyebrow}>Just in · 近 24 小时</p>
+                <h2 className={styles.title}>每日更新</h2>
+              </div>
             </div>
-          </div>
-          <div className={styles.tools}>
-            <button
-              type="button"
-              className={styles.shuffle}
-              onClick={() => {
-                void loadRef.current(true);
-              }}
-              disabled={shuffling}
-              aria-label="换一批"
-            >
-              <SyncOutlined spin={shuffling} />
-              <span className={styles.shuffleText}>换一批</span>
-            </button>
-          </div>
-        </header>
+            <div className={styles.tools}>
+              <button
+                type="button"
+                className={styles.shuffle}
+                onClick={() => {
+                  void loadRef.current(true);
+                }}
+                disabled={shuffling}
+                aria-label="换一批"
+              >
+                <SyncOutlined spin={shuffling} />
+                <span>换一批</span>
+              </button>
+            </div>
+          </header>
 
-        <div className={styles.stage} ref={stageRef}>
-          <canvas ref={canvasRef} className={styles.ionCanvas} aria-hidden />
-          <article className={styles.lead}>
-            <button
-              type="button"
-              className={styles.leadPoster}
-              data-ion-slot
-              data-pixel-hover
-              onClick={() => goPlay(lead)}
-              aria-label={`播放 ${leadName}`}
-            >
-              <Poster src={lead.picture} alt={leadName} className={styles.posterImg} />
-              {lead.remarks ? <span className={styles.leadRemark}>{lead.remarks}</span> : null}
-              <div className={styles.leadTagGroup}>
-                {filmTags(lead).slice(0, 3).map((tag, idx) => (
-                  <span key={idx} className={styles.leadTagItem}>{tag}</span>
-                ))}
-              </div>
-              <span className={styles.cardShade} />
-              <span className={styles.cardMeta}>
-                <span className={styles.cardName}>{leadName}</span>
-              </span>
-            </button>
-
-            <div className={styles.leadSide}>
-              <div className={styles.leadCopy} key={filmId(shown)}>
-                <h3 className={styles.leadTitle}>{shownName}</h3>
-                {tags.length > 0 ? (
-                  <div className={styles.tags}>
-                    {tags.map((tag) => (
-                      <span key={tag} className={styles.tag}>
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <p className={styles.blurb} key={`blurb-${filmId(shown)}`}>
-                {shown.blurb || "近 24 小时最新更新内容，点击即可观看最新进度。"}
-              </p>
-
-              {rail.length > 0 ? (
-                <div className={styles.rail} aria-label="本批其他更新">
-                  {rail.map((item, index) => {
-                    const name = filmTitle(item.name);
-                    const itemTags = filmTags(item);
-                    return (
-                      <button
-                        key={index}
-                        type="button"
-                        className={styles.card}
-                        data-ion-slot
-                        data-pixel-hover
-                        onClick={() => goPlay(item)}
-                        aria-label={`播放 ${name}`}
-                      >
-                        <Poster src={item.picture} alt={name} className={styles.cardImg} />
-                        <span className={styles.cardShade} />
-                        {item.remarks ? <span className={styles.cardTip}>{item.remarks}</span> : null}
-                        <div className={styles.cardTagGroup}>
-                          {itemTags.slice(0, 2).map((tag, idx) => (
-                            <span key={idx} className={styles.cardTagItem}>{tag}</span>
-                          ))}
-                        </div>
-                        <span className={styles.cardMeta}>
-                          <span className={styles.cardName}>{name}</span>
-                          <span className={styles.cardTags}>
-                            {itemTags.join(" · ")}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
+          <div className={styles.stage} ref={stageRef}>
+            <canvas ref={canvasRef} className={styles.ionCanvas} aria-hidden />
+            <article className={styles.lead}>
+              <button
+                type="button"
+                className={styles.leadPoster}
+                data-ion-slot
+                data-pixel-hover
+                onClick={() => goPlay(lead)}
+                aria-label={`播放 ${leadName}`}
+              >
+                <span className={cardStyles.leadThumbBox}>
+                  <DailyPoster src={lead.picture} alt={leadName} />
+                </span>
+                {lead.remarks ? <span className={cardStyles.leadRemark}>{lead.remarks}</span> : null}
+                <div className={cardStyles.leadTagGroup}>
+                  {filmTags(lead).slice(0, 2).map((tag, idx) => (
+                    <span key={idx} className={cardStyles.leadTagItem}>{tag}</span>
+                  ))}
                 </div>
-              ) : null}
-            </div>
-          </article>
-        </div>
+                <span className={cardStyles.mobileBrief}>
+                  <span className={cardStyles.mobileName}>{leadName}</span>
+                  {lead.remarks ? (
+                    <span className={cardStyles.mobileRemark}>{lead.remarks}</span>
+                  ) : null}
+                  {filmTags(lead).length > 0 ? (
+                    <span className={cardStyles.mobileTags}>
+                      {filmTags(lead).slice(0, 2).join(" · ")}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+
+              <div className={styles.leadSide}>
+                <div className={styles.leadInfo}>
+                  <div className={styles.leadCopy} key={filmId(shown)}>
+                    <div className={styles.leadTitleRow}>
+                      <h3 className={styles.leadTitle}>{shownName}</h3>
+                      <button
+                        type="button"
+                        className={styles.leadPlayBtn}
+                        onClick={() => goPlay(shown)}
+                      >
+                        <PlayCircleFilled />
+                        <span>播放</span>
+                      </button>
+                    </div>
+                    {tags.length > 0 ? (
+                      <div className={styles.tags}>
+                        {tags.map((tag, idx) => (
+                          <span key={`${filmId(shown)}-tag-${idx}`} className={styles.tag}>
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                  <p className={styles.blurb} key={`blurb-${filmId(shown)}`}>
+                    {shown.blurb || "近 24 小时最新更新内容，点击即可观看最新进度。"}
+                  </p>
+                </div>
+
+                <DailyUpdateRail rail={rail} onPlay={goPlay} />
+              </div>
+            </article>
+          </div>
         </div>
 
         <div className={styles.progress} aria-hidden>

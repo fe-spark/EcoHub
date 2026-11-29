@@ -100,6 +100,8 @@ function extractFilmMetadata(item: FilmItem) {
 interface FilmListProps {
   list: FilmItem[];
   col?: number;
+  withAside?: boolean;
+  mobileScroll?: boolean;
   className?: string;
   loading?: boolean;
   highlightQuery?: string;
@@ -264,6 +266,8 @@ function FilmCard({
 export default function FilmList({
   list,
   col,
+  withAside = false,
+  mobileScroll = false,
   className,
   loading = false,
   highlightQuery,
@@ -282,26 +286,35 @@ export default function FilmList({
     // Use specific CSS overrides for non-perfect divisors or to lock layout at 1440px
     const classNameMap: Record<number, string> = {
       5: styles["grid-col-5"],
-      6: styles["grid-col-6"],
+      6: withAside ? styles["grid-col-aside-6"] : styles["grid-col-6"],
       7: styles["grid-col-7"],
       8: styles["grid-col-8"],
     };
 
     return {
-      props: {
-        xs: 8, // 3 columns on mobile
-        sm: 6, // 4 columns on small tablets
-        md: 6, // 4 columns on tablets
-        // At lg (992px), SideList appears on home, taking 200px.
-        // If col=6, jumping to 6 items here makes them too small (688px/6 = ~114px).
-        // Stay at 4 items (696px/4 = ~174px) until xl (1200px).
-        lg: targetCol >= 6 ? 6 : span,
-        xl: span,
-        xxl: span,
-      },
+      props: withAside
+        ? {
+            xs: 12, // <576px: 2 columns
+            sm: 8,  // >=576px: 3 columns
+            md: 6,  // >=768px: 4 columns
+            lg: 6,  // >=992px: 4 columns (alongside sidebar)
+            xl: span,
+            xxl: span,
+          }
+        : {
+            xs: 8, // 3 columns on mobile
+            sm: 6, // 4 columns on small tablets
+            md: 6, // 4 columns on tablets
+            // At lg (992px), SideList appears on home, taking 200px.
+            // If col=6, jumping to 6 items here makes them too small (688px/6 = ~114px).
+            // Stay at 4 items (696px/4 = ~174px) until xl (1200px).
+            lg: targetCol >= 6 ? 6 : span,
+            xl: span,
+            xxl: span,
+          },
       className: classNameMap[targetCol] || "",
     };
-  }, [col]);
+  }, [col, withAside]);
 
   // Loading State - global loading
   if (loading) {
@@ -333,9 +346,13 @@ export default function FilmList({
     navigate(href, "进入播放页...");
   };
 
+  const wrapperClass = [className || "", mobileScroll ? styles.mobileScrollList : ""]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <div className={className || ""}>
-      <Row gutter={[12, 12]}>
+    <div className={wrapperClass}>
+      <Row gutter={[12, 12]} className={mobileScroll ? styles.mobileScrollRow : undefined}>
         {list.map((item) => (
           <FilmCard
             key={`${item.sourceId || ""}:${item.id || 0}:${item.sourceMid || item.mid || ""}`}

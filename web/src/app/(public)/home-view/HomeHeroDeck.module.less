@@ -1,0 +1,129 @@
+.deck {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 calc(var(--deck-w) + 38px);
+  width: calc(var(--deck-w) + 38px);
+  padding-right: 38px;
+  overflow: visible;
+}
+
+.deckSwiper {
+  width: var(--deck-w);
+  height: calc(var(--deck-w) * 1.5);
+  overflow: visible !important;
+}
+
+/* SSR 与 Swiper 初始化完成前：防止多张卡片按默认 flex 横向并排闪现 */
+.deckSwiper.deckPending {
+  overflow: hidden !important;
+}
+
+.deckSlidePending {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.deckSwiper .deckSlide {
+  width: 100%;
+  height: 100%;
+  overflow: visible !important;
+}
+
+.deckSwiper .deckShadow {
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0.42) 100%);
+}
+
+.card {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--hero-card-bg);
+  cursor: grab;
+  box-shadow: 0 22px 42px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.14);
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.cardImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.cardFeaturedBadge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.bannerDots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  z-index: 8;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.bullet {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.32);
+  cursor: pointer;
+  transition: width 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+.bulletActive {
+  width: 22px;
+  background: rgba(var(--primary-color-rgb), 0.96);
+  border-color: rgba(var(--primary-color-rgb), 0.96);
+}
+
+@media (max-width: 880px) {
+  .deck {
+    order: 1;
+    flex: 0 0 auto;
+    width: calc(var(--deck-w) + 24px);
+    padding: 0 12px;
+    margin: 0 auto;
+  }
+
+  .card {
+    border-radius: 16px;
+  }
+
+  .bannerDots {
+    bottom: 12px;
+  }
+}

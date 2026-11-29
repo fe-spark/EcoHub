@@ -1,6 +1,7 @@
 package query
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -123,5 +125,23 @@ func TestQueryDashboardAndHistoricalScopedActionsAndSources(t *testing.T) {
 	}
 	if len(srcHist) != 1 || srcHist[0].Count != 7 {
 		t.Fatalf("expected persisted source calls=7 on historical day, got %+v", srcHist)
+	}
+
+	// 3. 验证历史日完整看板查询（含 AccessDailyTop 的 rank 排序）及 ORDER BY 引号转义
+	histDash, err := QueryDashboard(yStr, "web", "all", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if histDash.Day != yStr || len(histDash.PlayTops) != 1 || histDash.PlayTops[0].Key != "301" {
+		t.Fatalf("unexpected historical dashboard: %+v", histDash)
+	}
+	sqlStr := gdb.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		var rows []model.AccessDailyTop
+		return tx.Where("day = ? AND kind = ?", yStr, "web_play").
+			Order(clause.OrderByColumn{Column: clause.Column{Name: "rank"}}).
+			Limit(50).Find(&rows)
+	})
+	if !strings.Contains(sqlStr, "`rank`") && !strings.Contains(sqlStr, `"rank"`) {
+		t.Fatalf("expected quoted rank column in ORDER BY SQL, got %q", sqlStr)
 	}
 }

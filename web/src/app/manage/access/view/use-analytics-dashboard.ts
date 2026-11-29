@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiGet } from "@/lib/client-api";
+import { useAppMessage } from "@/lib/useAppMessage";
 import type { AnalyticsModule, AppPlatform, DashboardPayload, LogPageResult } from "./types";
 
 interface UseDashboardOptions {
@@ -17,6 +18,10 @@ export function useAnalyticsDashboard({
   platform,
   refreshKey,
 }: UseDashboardOptions) {
+  const { message } = useAppMessage();
+  const messageRef = useRef(message);
+  messageRef.current = message;
+
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -66,9 +71,11 @@ export function useAnalyticsDashboard({
             );
             setLogsTotal(res.data.logsTotal || 0);
           }
+        } else if (!silent) {
+          messageRef.current.error(res.msg || "数据分析加载失败");
         }
       } catch {
-        // 保持已有视图数据，不闪断界面
+        // 保持已有视图数据，HTTP 异常由请求拦截器统一提示
       } finally {
         if (seq === reqSeqRef.current) {
           inFlightRef.current = false;
@@ -103,9 +110,11 @@ export function useAnalyticsDashboard({
             })),
           );
           setLogsTotal(res.data.total || 0);
+        } else if (!silent) {
+          messageRef.current.error(res.msg || "访问流水加载失败");
         }
       } catch {
-        // ignore
+        // HTTP 异常由请求拦截器统一提示
       } finally {
         if (seq === logsReqSeqRef.current && !silent) {
           setLogsLoading(false);

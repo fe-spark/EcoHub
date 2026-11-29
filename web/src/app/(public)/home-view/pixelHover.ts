@@ -141,6 +141,19 @@ function stop(fx: Fx) {
   fx.canvas.remove();
 }
 
+function canPixelHover(event?: PointerEvent) {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  if (event?.pointerType && event.pointerType !== "mouse") {
+    return false;
+  }
+  if (window.matchMedia("(max-width: 767px)").matches) {
+    return false;
+  }
+  return window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+}
+
 export function bindPixelHover(root: HTMLElement) {
   if (prefersReducedMotion()) {
     return () => undefined;
@@ -190,6 +203,13 @@ export function bindPixelHover(root: HTMLElement) {
   };
 
   const onOver = (event: PointerEvent) => {
+    if (!canPixelHover(event)) {
+      if (fx) {
+        stop(fx);
+        fx = null;
+      }
+      return;
+    }
     const slot = (event.target as HTMLElement | null)?.closest?.("[data-pixel-hover]");
     if (!(slot instanceof HTMLElement) || !root.contains(slot)) {
       return;

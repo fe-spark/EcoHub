@@ -16,6 +16,7 @@ import (
 	"server/internal/model"
 
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm/clause"
 )
 
 // QueryTopsScope 查询指定维度的前 N 条榜单（用于仪表盘直接展示）
@@ -156,7 +157,8 @@ func loadDailyTopRows(day, kind string, limit int) ([]types.TopItem, error) {
 	}
 	var rows []model.AccessDailyTop
 	if err := db.Mdb.Where("day = ? AND kind = ?", day, kind).
-		Order("rank ASC").Limit(limit).Find(&rows).Error; err != nil {
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "rank"}}).
+		Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	items := make([]types.TopItem, 0, len(rows))

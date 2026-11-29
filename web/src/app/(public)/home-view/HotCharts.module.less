@@ -1,13 +1,12 @@
 .section {
   width: 100%;
-  margin: 0 0 42px;
+  margin: 0 0 44px;
 }
 
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 14px;
   margin-bottom: 18px;
 }
@@ -20,47 +19,97 @@
 
 .icon {
   font-size: 20px;
-  color: #ff4d4f;
+  color: #fadb14;
 }
 
 .title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 22px;
+  font-weight: 800;
   color: var(--public-text-1);
   line-height: 1.25;
 }
 
 .subTag {
   font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
+  font-weight: 700;
+  padding: 2px 10px;
   border-radius: 999px;
-  color: var(--primary-color);
-  background: rgba(var(--primary-color-rgb), 0.12);
-  border: 1px solid rgba(var(--primary-color-rgb), 0.24);
+  color: #faad14;
+  background: rgba(250, 173, 20, 0.12);
+  border: 1px solid rgba(250, 173, 20, 0.28);
 }
 
-.grid {
+.navControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.navBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--public-border-2);
+  background: var(--public-surface-2);
+  color: var(--public-text-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+
+  &:hover:not(:disabled) {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+}
+
+/* PC 端：紧凑 6 列 Netflix 巨型数字排位画廊，12 条刚好 2 屏完整切换 */
+.track {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 16px;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% - 50px) / 6);
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding: 2px 0 4px;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .card {
-  cursor: pointer;
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  scroll-snap-align: start;
 
   &:hover .posterImg {
     transform: scale(1.05);
   }
 
   &:hover .posterWrap {
-    border-color: rgba(var(--primary-color-rgb), 0.55);
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+    border-color: rgba(250, 173, 20, 0.65);
+    box-shadow: 0 12px 24px rgba(0, 0, 0, 0.28);
+  }
+
+  &:hover .giantRank {
+    transform: translateY(-3px) scale(1.04);
   }
 
   &:hover .cardTitle {
@@ -68,14 +117,86 @@
   }
 }
 
+.mobileRank,
+.mobileScore,
+.mobileRemark {
+  display: none;
+}
+
+.stageBox {
+  position: relative;
+  width: 100%;
+  padding-left: 18px;
+  box-sizing: border-box;
+}
+
+.giantRank {
+  position: absolute;
+  left: -1px;
+  bottom: -4px;
+  z-index: 3;
+  font-size: clamp(62px, 4.6vw, 78px);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 0.84;
+  letter-spacing: -0.06em;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+  color: transparent;
+  -webkit-text-stroke: 2px rgba(255, 255, 255, 0.78);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 255, 255, 0.45) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.76));
+  transition: transform 0.26s ease;
+}
+
+.giantRankDouble {
+  left: -3px;
+  font-size: clamp(50px, 3.6vw, 62px);
+  letter-spacing: -0.08em;
+}
+
+html[data-theme="light"] .giantRank {
+  -webkit-text-stroke: 2px rgba(255, 255, 255, 0.9);
+  background: linear-gradient(180deg, #1e293b 0%, #475569 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 4px 12px rgba(15, 23, 42, 0.35));
+}
+
+.giantRank.rankGold {
+  -webkit-text-stroke: 2px rgba(250, 173, 20, 0.72);
+  background: linear-gradient(180deg, #ffe58f 0%, #fa8c16 88%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.giantRank.rankSilver {
+  -webkit-text-stroke: 2px rgba(203, 213, 225, 0.68);
+  background: linear-gradient(180deg, #f8fafc 0%, #94a3b8 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.giantRank.rankBronze {
+  -webkit-text-stroke: 2px rgba(234, 152, 95, 0.68);
+  background: linear-gradient(180deg, #fed7aa 0%, #c26a36 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
 .posterWrap {
   position: relative;
+  z-index: 2;
   width: 100%;
   aspect-ratio: 3 / 4;
   border-radius: 12px;
   overflow: hidden;
   background: var(--public-surface-2);
   border: 1px solid var(--public-border-2);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -84,7 +205,7 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s ease;
+  transition: transform 0.35s ease;
 }
 
 .posterFallback {
@@ -101,41 +222,19 @@
   font-size: 12px;
 }
 
-.rankBadge {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  min-width: 24px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
-  background: rgba(12, 16, 28, 0.78);
-  backdrop-filter: blur(6px);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 12px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.rankTop {
-  background: linear-gradient(135deg, var(--primary-color), #ff6b6b);
-  color: #fff;
-}
-
 .scoreBadge {
   position: absolute;
   top: 8px;
   right: 8px;
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(12, 16, 28, 0.78);
+  background: rgba(12, 16, 28, 0.84);
   backdrop-filter: blur(6px);
-  color: #fadb14;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.4;
+  border: 1px solid rgba(250, 173, 20, 0.4);
+  color: #ffc53d;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.35;
 }
 
 .remarksBar {
@@ -152,14 +251,30 @@
   text-overflow: ellipsis;
 }
 
+.cardInfo {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .cardTitle {
+  width: 100%;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--public-text-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   transition: color 0.2s ease;
+}
+
+.cardSubRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .cardMeta {
@@ -170,25 +285,123 @@
   text-overflow: ellipsis;
 }
 
-@media (max-width: 1200px) {
-  .grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+@media (max-width: 1279px) {
+  .track {
+    grid-auto-columns: calc((100% - 40px) / 5);
   }
 }
 
-@media (max-width: 768px) {
-  .grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+@media (max-width: 1024px) {
+  .section {
+    margin-bottom: 36px;
+  }
+
+  .track {
+    grid-auto-columns: calc((100% - 30px) / 4);
+  }
+}
+
+/* 移动端：维持 App Store 式一列 3 条全宽横滑排行榜 */
+@media (max-width: 767px) {
+  .section {
+    margin-bottom: 24px;
+  }
+
+  .header {
+    margin-bottom: 12px;
   }
 
   .title {
-    font-size: 17px;
+    font-size: 18px;
   }
-}
 
-@media (max-width: 480px) {
-  .grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .navControls {
+    display: none;
+  }
+
+  .track {
+    --edge-gutter: var(--public-safe-gutter, clamp(16px, 4vw, 40px));
+    grid-auto-columns: clamp(248px, 76vw, 304px);
+    grid-template-rows: repeat(3, auto);
+    gap: 8px 12px;
+    margin-inline: calc(var(--edge-gutter) * -1);
+    padding: 0 var(--edge-gutter) 2px;
+    scroll-padding-inline: var(--edge-gutter);
+  }
+
+  .card {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px 6px 8px;
+    border-radius: 12px;
+    background: var(--public-surface-1);
+    border: 1px solid var(--public-border-1);
+  }
+
+  .mobileRank {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 22px;
+    font-size: 16px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+    color: var(--public-text-3);
+
+    &.rankGold { color: #faad14; font-size: 18px; }
+    &.rankSilver { color: #94a3b8; font-size: 17px; }
+    &.rankBronze { color: #d97745; font-size: 17px; }
+  }
+
+  .stageBox {
+    flex: 0 0 50px;
+    width: 50px;
+    padding-left: 0;
+  }
+
+  .giantRank,
+  .scoreBadge,
+  .remarksBar {
+    display: none;
+  }
+
+  .posterWrap {
+    width: 50px;
+    height: 68px;
+    aspect-ratio: auto;
+    border-radius: 8px;
+    box-shadow: none;
+  }
+
+  .cardInfo {
+    flex: 1;
+    padding-left: 0;
+    gap: 3px;
+  }
+
+  .cardTitle {
+    font-size: 13.5px;
+  }
+
+  .mobileScore {
+    display: inline-flex;
+    flex: 0 0 auto;
+    color: #ffc53d;
+    font-size: 11.5px;
+    font-weight: 800;
+  }
+
+  .cardMeta {
+    font-size: 11.5px;
+  }
+
+  .mobileRemark {
+    display: block;
+    color: var(--public-text-4);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

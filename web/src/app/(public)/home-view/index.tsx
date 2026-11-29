@@ -38,7 +38,6 @@ export default function HomePageView({
   const heroDeck = (data.banners || []).map(asHeroBanner);
   const sections = Array.isArray(data.recommends) ? data.recommends : [];
 
-  // 与 Hero 一致：走布局级 navigate，展示整页内容 loading
   const goPlay = (id: string) => {
     navigate(resolvePlayEntryPath(id), "进入播放页...");
   };
@@ -84,45 +83,51 @@ export default function HomePageView({
         const movies = section.items || [];
         const hot = section.hot || [];
         const displayTitle = section.title || nav.name;
+        const subNavs = nav.children ?? [];
 
         return (
           <section key={section.id} className={styles.section}>
             <div className={styles.sectionHeader}>
-              <div className={styles.left}>
-                {getSectionIcon(nav.name || displayTitle)}
-                <a
-                  onClick={() => {
-                    navigate(`/category?pid=${nav.id}`, "分类加载中");
-                  }}
-                  style={{ cursor: "pointer" }}
-                >
-                  {displayTitle}
-                </a>
-              </div>
-              <div className={styles.nav}>
-                {nav.children?.slice(0, 6).map((child) => (
-                  <a
-                    key={child.id}
-                    onClick={() => {
-                      navigate(
-                        `/category/filter?pid=${child.pid}&category=${child.id}`,
-                        "分类加载中",
-                      );
-                    }}
-                    style={{ cursor: "pointer" }}
+              <div className={styles.headerTop}>
+                <div className={styles.left}>
+                  {getSectionIcon(nav.name || displayTitle)}
+                  <button
+                    type="button"
+                    className={styles.titleBtn}
+                    onClick={() => navigate(`/category?pid=${nav.id}`, "分类加载中")}
                   >
-                    {child.name}
-                  </a>
-                ))}
-                <a
-                  className={styles.more}
-                  onClick={() => {
-                    navigate(`/category?pid=${nav.id}`, "分类加载中");
-                  }}
-                  style={{ cursor: "pointer" }}
-                >
-                  更多 &gt;
-                </a>
+                    {displayTitle}
+                  </button>
+                </div>
+
+                <div className={styles.headerRight}>
+                  {subNavs.length > 0 ? (
+                    <div className={styles.subNavDesktop}>
+                      {subNavs.slice(0, 6).map((child) => (
+                        <button
+                          key={child.id}
+                          type="button"
+                          className={styles.subNavLink}
+                          onClick={() =>
+                            navigate(
+                              `/category/filter?pid=${child.pid}&category=${child.id}`,
+                              "分类加载中",
+                            )
+                          }
+                        >
+                          {child.name}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={styles.more}
+                    onClick={() => navigate(`/category?pid=${nav.id}`, "分类加载中")}
+                  >
+                    更多 &gt;
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -130,40 +135,35 @@ export default function HomePageView({
               <div className={styles.filmGrid}>
                 <FilmList
                   list={movies.slice(0, 12) as any}
-                  className={styles.homeList}
                   col={6}
+                  withAside
+                  mobileScroll
                 />
               </div>
 
-              <div className={styles.sideList}>
+              <aside className={styles.sideList} aria-label={`热播${nav.name || displayTitle}`}>
                 <div className={styles.sideTitle}>
-                  <FireOutlined style={{ color: "#ff4d4f" }} />
-                  热播{nav.name || displayTitle}
+                  <FireOutlined className={styles.sideFireIcon} />
+                  <span>热播{nav.name || displayTitle}</span>
                 </div>
                 {hot.length > 0 ? (
-                  hot.slice(0, 12).map((movie, movieIndex) => (
-                    <div
-                      key={`${section.id}-hot-${movie.id}`}
-                      className={styles.hotItem}
-                      onClick={() => goPlay(String(movie.id))}
-                    >
-                      <span className={styles.rank}>{movieIndex + 1}.</span>
-                      <span className={styles.name}>{movie.name}</span>
-                    </div>
-                  ))
-                ) : (
-                  <div
-                    style={{
-                      color: "var(--public-text-3, rgba(255, 255, 255, 0.45))",
-                      fontSize: 13,
-                      padding: "24px 0",
-                      textAlign: "center",
-                    }}
-                  >
-                    暂无热播影片
+                  <div className={styles.hotGrid}>
+                    {hot.slice(0, 10).map((movie, movieIndex) => (
+                      <button
+                        key={`${section.id}-hot-${movie.id}-${movieIndex}`}
+                        type="button"
+                        className={styles.hotItem}
+                        onClick={() => goPlay(String(movie.id))}
+                      >
+                        <span className={styles.rank}>{movieIndex + 1}</span>
+                        <span className={styles.name}>{movie.name}</span>
+                      </button>
+                    ))}
                   </div>
+                ) : (
+                  <div className={styles.hotEmpty}>暂无热播影片</div>
                 )}
-              </div>
+              </aside>
             </div>
           </section>
         );

@@ -11,6 +11,7 @@ import { resolvePlayEntryPath } from "@/lib/playNavigation";
 import "swiper/css";
 import "swiper/css/effect-cards";
 import styles from "./HomeHero.module.less";
+import deckStyles from "./HomeHeroDeck.module.less";
 
 const AUTOPLAY_DELAY = 4800;
 const SLIDE_SPEED = 500;
@@ -35,24 +36,24 @@ export interface HeroBannerItem {
   hits?: number;
 }
 
-function parseClassTags(classTag?: any, limit = 1): string[] {
-  return String(classTag || "").split(/[,/，\s]+/).filter(Boolean).slice(0, limit);
-}
-
-function resolveQualityBadge(remarks?: any): string {
-  const text = String(remarks || "").toUpperCase();
-  if (text.includes("4K")) return "4K 超清";
-  if (text.includes("1080")) return "1080P";
-  if (text.includes("HD")) return "HD 高清";
-  return "4K 超清";
+function parseClassTags(classTag?: string, limit = 2): string[] {
+  return String(classTag || "")
+    .split(/[,/，\s]+/)
+    .filter(Boolean)
+    .slice(0, limit);
 }
 
 function resolveHeroSummary(item: HeroBannerItem): string {
   if (item.blurb) return String(item.blurb).trim();
   if (item.director || item.actor) {
-    return [item.director && `导演：${item.director}`, item.actor && `主演：${item.actor}`].filter(Boolean).join(" · ");
+    return [
+      item.director && `导演：${item.director}`,
+      item.actor && `主演：${item.actor}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
-  return `热播精选《${item.name || "影视"}》，高清流畅播放，点击立即畅享精彩正片。`;
+  return `热播精选《${item.name || "影视"}》，点击立即进入高清播放。`;
 }
 
 function getBackdrop(item: HeroBannerItem) {
@@ -69,6 +70,7 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
   const thumbsRef = useRef<HTMLDivElement | null>(null);
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [swiperReady, setSwiperReady] = useState(false);
 
   const covers = useMemo(() => banners.filter(Boolean), [banners]);
   const multi = covers.length > 1;
@@ -84,7 +86,6 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
             delay: AUTOPLAY_DELAY,
             disableOnInteraction: false,
             pauseOnMouseEnter: true,
-            // EffectCards 下 wrapper 不一定触发 transitionend，避免永久 paused
             waitForTransition: false,
           }
         : false,
@@ -114,21 +115,21 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
       return;
     }
     const swiper = swiperRef.current;
-    const delay = typeof swiper?.params?.speed === "number" ? swiper.params.speed : SLIDE_SPEED;
+    const delay =
+      typeof swiper?.params?.speed === "number" ? swiper.params.speed : SLIDE_SPEED;
     resumeTimerRef.current = setTimeout(() => {
       resumeTimerRef.current = null;
       const s = swiperRef.current;
       if (!s || s.destroyed || !multi) {
         return;
       }
-      // 仅在已被 stop 时重启；hover pause 保持 running，不强制 resume
       if (!s.autoplay.running) {
         s.autoplay.start();
       }
     }, delay);
   }, [clearResumeTimer, multi]);
 
-  /** 手动切到指定页：先停表，再切换，动画后重新自动轮播 */
+  /** 手动切到指定页 */
   const slideToManual = useCallback(
     (index: number) => {
       const swiper = swiperRef.current;
@@ -177,6 +178,18 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
     slideToManual(index);
   };
 
+  const remarkText = String(active.remarks || active.remark || "").trim();
+  const scoreNum = Number(active.score);
+  const metaTags = Array.from(
+    new Set(
+      [
+        active.year && String(active.year) !== "0" ? String(active.year).trim() : "",
+        active.area ? String(active.area).split(/[,，/]/)[0].trim() : "",
+        ...parseClassTags(active.classTag, 2),
+      ].filter((tag) => Boolean(tag) && tag !== remarkText && tag !== active.cName),
+    ),
+  );
+
   return (
     <section className={styles.hero} aria-label="首页推荐">
       <div className={styles.backdrop} aria-hidden>
@@ -191,19 +204,14 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
       <div className={styles.shell}>
         <div className={styles.layout}>
           <div className={styles.copy}>
-            <p className={styles.eyebrow}>本周精选 · Featured</p>
-
             <div className={styles.copyHead}>
+              <span className={styles.badgeFeatured}>本周精选</span>
               {active.cName ? (
                 <span className={styles.chip}>{active.cName}</span>
               ) : null}
-              <span className={styles.badgeFeatured}>✨ 精选推荐</span>
-              {active.score && Number(active.score) > 0 ? (
-                <span className={styles.badgeRating}>★ {Number(active.score).toFixed(1)}</span>
+              {scoreNum > 0 ? (
+                <span className={styles.badgeRating}>★ {scoreNum.toFixed(1)}</span>
               ) : null}
-              <span className={styles.badgeQuality}>
-                {resolveQualityBadge(active.remarks || active.remark)}
-              </span>
               {multi ? (
                 <span className={styles.counter}>
                   {String(safeIndex + 1).padStart(2, "0")}
@@ -215,44 +223,38 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
 
             <h2 className={styles.title}>{active.name}</h2>
 
-            <div className={styles.tags}>
-              {active.cName ? (
-                <span className={styles.tagCategory}>{active.cName}</span>
-              ) : null}
-              {active.score && Number(active.score) > 0 ? (
-                <span className={styles.tagRating}>★ {Number(active.score).toFixed(1)}</span>
-              ) : null}
-              {active.year && String(active.year) !== "0" ? (
-                <span className={styles.tag}>{String(active.year)}</span>
-              ) : null}
-              {active.area ? (
-                <span className={styles.tag}>{String(active.area)}</span>
-              ) : null}
-              {parseClassTags(active.classTag, 1).map((tag) => (
-                <span key={tag} className={styles.tag}>{tag}</span>
-              ))}
-              {active.remarks || active.remark ? (
-                <span className={styles.tagHighlight}>{String(active.remarks || active.remark)}</span>
-              ) : null}
-            </div>
+            {(metaTags.length > 0 || remarkText) ? (
+              <div className={styles.tags} key={`${active.id}-tags-${safeIndex}`}>
+                {metaTags.map((tag, idx) => (
+                  <span key={`${active.id}-${idx}-${tag}`} className={styles.tag}>
+                    {tag}
+                  </span>
+                ))}
+                {remarkText ? (
+                  <span className={styles.tagHighlight}>{remarkText}</span>
+                ) : null}
+              </div>
+            ) : null}
 
             <p className={styles.blurb}>{resolveHeroSummary(active)}</p>
 
-            <Button
-              type="primary"
-              size="large"
-              icon={<PlayCircleFilled />}
-              className={styles.playBtn}
-              onClick={() => goPlay(active.mid)}
-            >
-              立即播放
-            </Button>
+            <div className={styles.actionRow}>
+              <Button
+                type="primary"
+                size="large"
+                icon={<PlayCircleFilled />}
+                className={styles.playBtn}
+                onClick={() => goPlay(active.mid)}
+              >
+                立即播放
+              </Button>
+            </div>
 
             {multi ? (
               <div ref={thumbsRef} className={styles.thumbs} aria-label="推荐列表">
                 {covers.map((item, index) => (
                   <button
-                    key={`${item.id}-thumb`}
+                    key={`${item.id}-thumb-${index}`}
                     type="button"
                     className={`${styles.thumb} ${index === safeIndex ? styles.thumbActive : ""}`}
                     style={{ backgroundImage: `url(${getPoster(item)})` }}
@@ -265,13 +267,13 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
             ) : null}
           </div>
 
-          <div className={styles.deck}>
+          <div className={deckStyles.deck}>
             <Swiper
               modules={[Autoplay, EffectCards]}
-              className={styles.deckSwiper}
+              className={`${deckStyles.deckSwiper} ${!swiperReady ? deckStyles.deckPending : ""}`}
               effect="cards"
               cardsEffect={{
-                perSlideOffset: 16,
+                perSlideOffset: 15,
                 perSlideRotate: 3,
                 rotate: true,
                 slideShadows: true,
@@ -284,59 +286,51 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
               onSwiper={(swiper) => {
                 swiperRef.current = swiper;
                 setActiveIndex(swiper.activeIndex);
+                setSwiperReady(true);
               }}
               onSlideChange={(swiper) => setActiveIndex(swiper.activeIndex)}
               onTouchStart={() => {
-                if (!multi) {
-                  return;
-                }
-                // 按下即取消待重启，避免拖拽中途被重新计时
-                clearResumeTimer();
+                if (multi) clearResumeTimer();
               }}
               onSliderFirstMove={() => {
-                // 真正开始拖拽时中断自动轮播
-                if (multi) {
-                  stopAutoplay();
-                }
+                if (multi) stopAutoplay();
               }}
               onTouchMove={() => {
-                if (!multi) {
-                  return;
-                }
-                // 拖动全程保持中断：停表 + 清掉可能排队的重启
+                if (!multi) return;
                 clearResumeTimer();
                 stopAutoplay();
               }}
               onTouchEnd={() => {
-                if (multi) {
-                  scheduleAutoplayRestart();
-                }
+                if (multi) scheduleAutoplayRestart();
               }}
               onTransitionEnd={(swiper) => {
-                // 兜底：手动切换后若 autoplay 仍停着则重启
                 if (multi && !swiper.destroyed && !swiper.autoplay?.running) {
                   scheduleAutoplayRestart();
                 }
               }}
             >
               {covers.map((item, index) => (
-                <SwiperSlide key={`${item.id}-${index}`} className={styles.deckSlide}>
+                <SwiperSlide
+                  key={`${item.id}-${index}`}
+                  className={`${deckStyles.deckSlide} ${
+                    !swiperReady && index !== safeIndex ? deckStyles.deckSlidePending : ""
+                  }`}
+                >
                   <button
                     type="button"
-                    className={styles.card}
+                    className={deckStyles.card}
                     onClick={() => onCardClick(index, item.mid)}
                     aria-label={
                       index === safeIndex ? `播放 ${item.name}` : `切换到 ${item.name}`
                     }
                   >
                     <span
-                      className={styles.cardImg}
+                      className={deckStyles.cardImg}
                       style={{ backgroundImage: `url(${getPoster(item)})` }}
                     />
-                    <span className={styles.cardFeaturedBadge}>✨ 精选</span>
+                    <span className={deckStyles.cardFeaturedBadge}>精选</span>
                   </button>
-                  {/* 卡片效果的阴影层：Swiper 找到已有的 .swiper-slide-shadow 就不再自己创建 */}
-                  <span aria-hidden className={`swiper-slide-shadow ${styles.deckShadow}`} />
+                  <span aria-hidden className={`swiper-slide-shadow ${deckStyles.deckShadow}`} />
                 </SwiperSlide>
               ))}
             </Swiper>
@@ -345,15 +339,15 @@ export default function HomeHero({ banners }: { banners: HeroBannerItem[] }) {
       </div>
 
       {multi ? (
-        <div className={styles.bannerDots} role="tablist" aria-label="轮播进度">
+        <div className={deckStyles.bannerDots} role="tablist" aria-label="轮播进度">
           {covers.map((item, index) => (
             <button
-              key={`${item.id}-dot`}
+              key={`${item.id}-dot-${index}`}
               type="button"
               role="tab"
               aria-selected={index === safeIndex}
               aria-label={`第 ${index + 1} 张`}
-              className={`${styles.bullet} ${index === safeIndex ? styles.bulletActive : ""}`}
+              className={`${deckStyles.bullet} ${index === safeIndex ? deckStyles.bulletActive : ""}`}
               onClick={() => slideToManual(index)}
             />
           ))}
