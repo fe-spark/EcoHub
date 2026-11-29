@@ -34,7 +34,7 @@ export function useSystemLogStream(
   const shotRef = useRef<AbortController | null>(null);
   const restartRef = useRef<(mode: "snapshot" | "follow") => void>(() => undefined);
   const [cursor, setCursor] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(enabled);
   const [alive, setAlive] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -51,6 +51,7 @@ export function useSystemLogStream(
     shotRef.current?.abort();
     if (!enabled) {
       setAlive(false);
+      setLoading(false);
       return;
     }
 

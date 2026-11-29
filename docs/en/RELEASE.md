@@ -10,8 +10,9 @@ Release **v3.2.4**, image `ghcr.io/fe-spark/ecohub:v3.2.4` (`:latest` also point
 ### v3.2.4 changes
 
 - **Homepage & mobile layout**: split out `HomeHeroDeck` and `DailyUpdatesCards` to prevent pre-init card flash, disable desktop particle effects on touch screens, add horizontal scroll controls for recommendations, and support mobile horizontal category scrolling with a 10-item hot sidebar.
-- **Analytics**: quote the `rank` column in historical dashboard queries via `clause.OrderByColumn` with unit tests, and display error messages when non-silent dashboard or log requests fail.
-- **Documentation**: add initial admin password and `guest` demo account instructions across Chinese and English overview READMEs.
+- **Analytics**: quote the `rank` column in historical dashboard queries via `clause.OrderByColumn` with unit tests, display error messages when non-silent dashboard or log requests fail, and preserve chart legend selections across data refreshes.
+- **System logs**: refactor into a unified single-card console with level count filters, live keyword filtering and highlighting, line-wrap toggle, clipboard fallback and `.log` export, initial skeleton loading, and fixed-height desktop scrolling.
+- **Documentation**: add initial admin password and `guest` demo account instructions across Chinese and English overview READMEs, and move demo site details into a dedicated section.
 
 ---
 

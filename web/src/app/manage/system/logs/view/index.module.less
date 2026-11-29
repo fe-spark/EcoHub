@@ -8,108 +8,125 @@
   overflow: hidden;
 }
 
-.headerArea {
+.pageHeader {
   flex: none;
+  margin-bottom: 0 !important;
 }
 
-.statusActionBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 18px;
-  background: var(--ant-color-bg-container);
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-}
-
-.statusGroup {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  flex-wrap: wrap;
-}
-
-.statusItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.statusIcon {
-  font-size: 15px;
-}
-
-.statusLabel {
-  font-size: 13px;
-  color: var(--ant-color-text-secondary);
-}
-
-.statusValue {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ant-color-text);
-  font-family: monospace;
-}
-
-.filterCard {
-  background: var(--ant-color-bg-container);
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 10px;
-  padding: 12px 16px;
-}
-
-.filterRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.filterGroup {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.logCard {
+.consoleCard {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-bg-container);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
   overflow: hidden;
 }
 
-.logHeader {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--ant-color-border-secondary);
+.consoleToolbar {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
 }
 
-.logTitle {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ant-color-text);
+.toolbarPrimaryRow,
+.toolbarFilterRow {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.logSub {
+.toolbarLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.toolbarRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.switchGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.switchItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   color: var(--ant-color-text-secondary);
-  font-weight: normal;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toolbarDivider {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  background: var(--ant-color-border-secondary);
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: var(--ant-color-fill-quaternary);
+  border: 1px solid var(--ant-color-border-secondary);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: default;
+}
+
+.lineSummary {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.warnCountText {
+  color: var(--ant-color-warning);
+  font-weight: 600;
+}
+
+.errorCountText {
+  color: var(--ant-color-error);
+  font-weight: 600;
+}
+
+.searchWrap {
+  width: 260px;
+  flex: 0 1 260px;
+  min-width: 180px;
+}
+
+.searchIcon {
+  color: var(--ant-color-text-quaternary);
+}
+
+/* 终端视口：主题自适应，默认浅色，暗色通过 data-console-theme="dark" 切换 */
+.logViewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f8fafc;
+  color: #1e293b;
 }
 
 .logBody {
@@ -117,56 +134,241 @@
   min-height: 0;
   width: 100%;
   overflow: auto;
-  padding: 14px 16px;
-  background: #0f172a;
-  color: #e2e8f0;
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  padding: 8px 0;
+  font-family: "SFMono-Regular", ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
   font-size: 12.5px;
-  line-height: 1.75;
+  line-height: 1.65;
+}
+
+.wrapMode .lineMessage {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.nowrapMode .lineMessage {
+  white-space: pre;
 }
 
 .logLine {
   display: grid;
-  grid-template-columns: 52px 64px minmax(0, 1fr);
+  grid-template-columns: 56px 56px minmax(0, 1fr) 28px;
   gap: 8px;
   align-items: start;
-  white-space: pre-wrap;
-  word-break: break-word;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  padding: 4px 14px 4px 11px;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.04);
+  transition: background 0.12s ease;
+
+  &:hover {
+    background: rgba(15, 23, 42, 0.035);
+  }
+
+  &:hover .copyLineBtn,
+  &:focus-within .copyLineBtn {
+    opacity: 1;
+  }
 }
 
-.lineNo {
-  color: rgba(215, 227, 244, 0.38);
+.nowrapMode .logLine {
+  width: max-content;
+  min-width: 100%;
+}
+
+.lineWarn {
+  border-left-color: #faad14;
+  background: rgba(250, 173, 20, 0.055);
+
+  &:hover {
+    background: rgba(250, 173, 20, 0.11);
+  }
+}
+
+.lineError {
+  border-left-color: #ff4d4f;
+  background: rgba(255, 77, 79, 0.06);
+
+  &:hover {
+    background: rgba(255, 77, 79, 0.12);
+  }
+}
+
+.lineSeq {
+  color: #94a3b8;
   text-align: right;
   user-select: none;
-  font-family: monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
 }
 
-.level {
+.levelBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  user-select: none;
+}
+
+.badgeInfo {
+  color: #1677ff;
+  background: rgba(22, 119, 255, 0.1);
+}
+
+.badgeWarn {
+  color: #d48806;
+  background: rgba(250, 173, 20, 0.16);
+}
+
+.badgeError {
+  color: #cf1322;
+  background: rgba(255, 77, 79, 0.14);
+}
+
+.lineMessage {
   min-width: 0;
 }
 
-.message {
-  min-width: 0;
+.keywordMark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: rgba(250, 173, 20, 0.36);
+  color: inherit;
+}
+
+.lineActions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 20px;
+}
+
+.copyLineBtn {
+  opacity: 0;
+  color: var(--ant-color-text-tertiary);
+  transition: opacity 0.12s ease;
+}
+
+.loadingWrap {
+  width: 100%;
+  padding: 16px 20px;
+}
+
+.emptyWrap {
+  height: 100%;
+  min-height: 220px;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scrollBottomBtn {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  z-index: 2;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+/* 暗色主题下终端配色 */
+.logViewport[data-console-theme="dark"] {
+  background: #111318;
+  color: #e2e8f0;
+
+  .logLine {
+    border-bottom-color: rgba(255, 255, 255, 0.04);
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.04);
+    }
+  }
+
+  .lineWarn {
+    background: rgba(250, 173, 20, 0.08);
+
+    &:hover {
+      background: rgba(250, 173, 20, 0.14);
+    }
+  }
+
+  .lineError {
+    background: rgba(255, 77, 79, 0.09);
+
+    &:hover {
+      background: rgba(255, 77, 79, 0.15);
+    }
+  }
+
+  .lineSeq {
+    color: rgba(226, 232, 240, 0.4);
+  }
+
+  .badgeInfo {
+    color: #69b1ff;
+    background: rgba(22, 119, 255, 0.18);
+  }
+
+  .badgeWarn {
+    color: #ffc53d;
+    background: rgba(250, 173, 20, 0.2);
+  }
+
+  .badgeError {
+    color: #ff7875;
+    background: rgba(255, 77, 79, 0.22);
+  }
+
+  .keywordMark {
+    background: rgba(250, 173, 20, 0.34);
+    color: #fffbe6;
+  }
+
+  .copyLineBtn {
+    color: rgba(226, 232, 240, 0.55);
+  }
+}
+
+@media (max-width: 992px) {
+  .pageStack {
+    height: auto;
+    overflow: visible;
+  }
+
+  .consoleCard {
+    flex: none;
+  }
+
+  .logViewport {
+    min-height: 54vh;
+    max-height: 70vh;
+  }
 }
 
 @media (max-width: 768px) {
-  .statusActionBar {
-    flex-direction: column;
-    align-items: flex-start;
+  .consoleToolbar {
+    padding: 10px 12px;
   }
-  .filterRow {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .filterGroup {
-    width: 100%;
-  }
-  .logLine {
-    grid-template-columns: 40px minmax(0, 1fr);
-  }
-  .level {
+
+  .toolbarDivider {
     display: none;
   }
-}
 
+  .searchWrap {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .logLine {
+    grid-template-columns: 44px 48px minmax(0, 1fr) 26px;
+    gap: 6px;
+    padding: 4px 10px 4px 7px;
+  }
+
+  .copyLineBtn {
+    opacity: 0.7;
+  }
+}

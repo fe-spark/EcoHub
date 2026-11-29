@@ -30,6 +30,47 @@ interface EChartBoxProps {
   minHeight?: number;
 }
 
+const LEGEND_EVENTS = [
+  "legendselectchanged",
+  "legendselectall",
+  "legendinverseselect",
+  "legendselected",
+  "legendunselected",
+] as const;
+
+function mergeLegendSelected(
+  option: EChartsCoreOption,
+  selected: Record<string, boolean>,
+): EChartsCoreOption {
+  if (Object.keys(selected).length === 0 || !option.legend) {
+    return option;
+  }
+
+  const mergeOne = (legend: unknown) => {
+    if (!legend || typeof legend !== "object") return legend;
+    const legendObj = legend as Record<string, unknown>;
+    const baseSelected =
+      legendObj.selected && typeof legendObj.selected === "object"
+        ? (legendObj.selected as Record<string, boolean>)
+        : {};
+    return {
+      ...legendObj,
+      // 保留用户已切换的图例显隐状态，避免数据轮询或手动刷新时被 notMerge 覆盖重置
+      selected: {
+        ...baseSelected,
+        ...selected,
+      },
+    };
+  };
+
+  return {
+    ...option,
+    legend: Array.isArray(option.legend)
+      ? option.legend.map(mergeOne)
+      : mergeOne(option.legend),
+  };
+}
+
 export default function EChartBox({
   option,
   height = 260,
@@ -38,6 +79,7 @@ export default function EChartBox({
 }: EChartBoxProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const legendSelectedRef = useRef<Record<string, boolean>>({});
   const { effective } = useThemeMode();
 
   useEffect(() => {
@@ -49,12 +91,34 @@ export default function EChartBox({
     });
     chartRef.current = instance;
 
+    const handleLegendChange = (params: unknown) => {
+      if (
+        params &&
+        typeof params === "object" &&
+        "selected" in params &&
+        params.selected &&
+        typeof params.selected === "object"
+      ) {
+        legendSelectedRef.current = {
+          ...legendSelectedRef.current,
+          ...(params.selected as Record<string, boolean>),
+        };
+      }
+    };
+
+    for (const eventName of LEGEND_EVENTS) {
+      instance.on(eventName, handleLegendChange);
+    }
+
     const ro = new ResizeObserver(() => {
       instance.resize();
     });
     ro.observe(el);
 
     return () => {
+      for (const eventName of LEGEND_EVENTS) {
+        instance.off(eventName, handleLegendChange);
+      }
       ro.disconnect();
       instance.dispose();
       chartRef.current = null;
@@ -64,10 +128,11 @@ export default function EChartBox({
   useEffect(() => {
     const instance = chartRef.current;
     if (!instance) return;
+    const mergedOption = mergeLegendSelected(option, legendSelectedRef.current);
     instance.setOption(
       {
         backgroundColor: "transparent",
-        ...option,
+        ...mergedOption,
       },
       { notMerge: true, lazyUpdate: true },
     );
