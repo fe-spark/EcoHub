@@ -18,6 +18,8 @@
 
 </div>
 
+Sign in to the [live demo](https://eco.fe-spark.cn) or the [admin demo](https://eco.fe-spark.cn/manage) with username `guest` and password `guest`. These credentials apply only to the demo site.
+
 > [!WARNING]
 > v3 is incompatible with v2 databases and provides no migration. Do not update directly over an existing `./data/mysql` or use "立即升级" in v2. See [Upgrading from v2 to v3](./guide/v2-to-v3.md).
 
@@ -59,7 +61,21 @@ curl -fsSL https://raw.githubusercontent.com/fe-spark/EcoHub/main/scripts/instal
   | ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.3 sh
 ```
 
-The installer outputs the URLs, initial credentials, and subscription endpoints (default web port `3000`, directory `~/ecohub`, managed via `ecohub`). For passwords, 1Panel, manual runs, reverse proxies, and environment variables, see the [Deploy guide](./guide/deploy.md) and [Operations](./guide/operations.md).
+After installation, the terminal prints the URLs, initial credentials, and subscription endpoints. The default web port is `3000`, the install directory is `~/ecohub`, and day-to-day maintenance uses the `ecohub` command.
+
+### Admin sign-in
+
+Open `http://<server-ip>:3000/manage`. An unauthenticated visit opens `/login`.
+
+The first startup creates only the super user `admin`. The password is the value of `ECOHUB_ADMIN_PASSWORD` at that time. When the variable is unset, the password is `admin`.
+
+1. Set the password before the first startup: place `ECOHUB_ADMIN_PASSWORD='use-a-strong-password'` before `sh` in the install command. The install script writes that value into `.env` in the install directory.
+2. Change the password after the account exists: open "系统运维" (System operations) → "账号管理" (Accounts), click "编辑" (Edit) for `admin`, enter the new password, and click "保存" (Save). Changing `ECOHUB_ADMIN_PASSWORD` and restarting after that does not update the existing password.
+
+> [!WARNING]
+> Change the default password `admin` before public exposure.
+
+For 1Panel, manual deployment, reverse proxies, and the remaining environment variables, see the [Deploy guide](./guide/deploy.md) and [Operations](./guide/operations.md).
 
 ## Documentation
 
