@@ -21,6 +21,13 @@
 > [!WARNING]
 > v3 is incompatible with v2 databases and provides no migration. Do not update directly over an existing `./data/mysql` or use "立即升级" in v2. See [Upgrading from v2 to v3](./guide/v2-to-v3.md).
 
+## Live demo
+
+| Entry | URL | Account |
+| --- | --- | --- |
+| Site | [https://eco.fe-spark.cn](https://eco.fe-spark.cn) | No sign-in required |
+| Admin | [https://eco.fe-spark.cn/manage](https://eco.fe-spark.cn/manage) | Username `guest`, password `guest` |
+
 ## Recommendations
 
 | Kind | Provider | Notes | Link |
@@ -64,10 +71,6 @@ After installation, the terminal prints the URLs, initial credentials, and subsc
 ### Admin sign-in
 
 Open `http://<server-ip>:3000/manage`. An unauthenticated visit opens `/login`.
-
-> To view the [admin demo](https://eco.fe-spark.cn/manage), use the following demo account:
-> - Username: `guest`
-> - Password: `guest`
 
 The first startup creates only the super user `admin`. The password is the value of `ECOHUB_ADMIN_PASSWORD` at that time. When the variable is unset, the password is `admin`.
 

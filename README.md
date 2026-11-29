@@ -21,6 +21,13 @@
 > [!WARNING]
 > v3 与 v2 数据库不兼容且不提供数据迁移，请勿在已有 `./data/mysql` 上直接更新或使用 v2「立即升级」。升级请见 [从 v2 升级到 v3](./docs/guide/v2-to-v3.md)。
 
+## 在线演示
+
+| 入口 | 地址 | 账号 |
+| --- | --- | --- |
+| 前台 | [https://eco.fe-spark.cn](https://eco.fe-spark.cn) | 无需登录 |
+| 管理后台 | [https://eco.fe-spark.cn/manage](https://eco.fe-spark.cn/manage) | 用户名 `guest`，密码 `guest` |
+
 ## 推荐
 
 | 类型 | 服务商 | 说明 | 链接 |
@@ -64,10 +71,6 @@ curl -fsSL https://raw.githubusercontent.com/fe-spark/EcoHub/main/scripts/instal
 ### 后台登录
 
 打开 `http://<服务器IP>:3000/manage`。未登录时进入 `/login`。
-
-> 查看[管理后台](https://eco.fe-spark.cn/manage) 时，演示站可使用以下账号查看
->  - 用户名：`guest`
->  - 密码：`guest`
 
 首次启动只创建超级用户 `admin`。密码取首次启动时的 `ECOHUB_ADMIN_PASSWORD`，未设置时为 `admin`。
 
