@@ -59,7 +59,21 @@ curl -fsSL https://raw.githubusercontent.com/fe-spark/EcoHub/main/scripts/instal
   | ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.3 sh
 ```
 
-安装完成后终端将输出访问地址、初始账号与订阅地址（默认端口 `3000`、数据目录 `~/ecohub`），日常维护使用 `ecohub` 命令。密码设置、1Panel、手动部署、反向代理与环境变量见 [部署指南](./docs/guide/deploy.md) 与 [运维与配置](./docs/guide/operations.md)。
+安装完成后，终端输出访问地址、初始账号与订阅地址。默认 Web 端口为 `3000`，安装目录为 `~/ecohub`，日常维护使用 `ecohub` 命令。
+
+### 后台登录
+
+打开 `http://<服务器IP>:3000/manage`。未登录时进入 `/login`。
+
+首次启动只创建超级用户 `admin`。密码取首次启动时的 `ECOHUB_ADMIN_PASSWORD`，未设置时为 `admin`。
+
+1. 在首次启动前设置密码：将 `ECOHUB_ADMIN_PASSWORD='请改成强密码'` 写在安装命令的 `sh` 之前。安装脚本会将该值写入安装目录的 `.env`。
+2. 账号已存在后修改密码：打开「系统运维」→「账号管理」，对 `admin` 点击「编辑」，填写新密码后点击「保存」。此后修改 `ECOHUB_ADMIN_PASSWORD` 并重启不会更新已有密码。
+
+> [!WARNING]
+> 公网开放前请修改默认密码 `admin`。
+
+1Panel、手动部署、反向代理与其余环境变量见 [部署指南](./docs/guide/deploy.md) 与 [运维与配置](./docs/guide/operations.md)。
 
 ## 文档
 
