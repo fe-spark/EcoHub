@@ -18,8 +18,6 @@
 
 </div>
 
-Sign in to the [live demo](https://eco.fe-spark.cn) or the [admin demo](https://eco.fe-spark.cn/manage) with username `guest` and password `guest`. These credentials apply only to the demo site.
-
 > [!WARNING]
 > v3 is incompatible with v2 databases and provides no migration. Do not update directly over an existing `./data/mysql` or use "立即升级" in v2. See [Upgrading from v2 to v3](./guide/v2-to-v3.md).
 
@@ -58,7 +56,7 @@ Requirements: Docker 20+ and Docker Compose, with 2 CPU cores and 2 GB RAM or mo
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/fe-spark/EcoHub/main/scripts/install-release.sh \
-  | ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.3 sh
+  | ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.4 sh
 ```
 
 After installation, the terminal prints the URLs, initial credentials, and subscription endpoints. The default web port is `3000`, the install directory is `~/ecohub`, and day-to-day maintenance uses the `ecohub` command.
@@ -66,6 +64,10 @@ After installation, the terminal prints the URLs, initial credentials, and subsc
 ### Admin sign-in
 
 Open `http://<server-ip>:3000/manage`. An unauthenticated visit opens `/login`.
+
+> To view the [admin demo](https://eco.fe-spark.cn/manage), use the following demo account:
+> - Username: `guest`
+> - Password: `guest`
 
 The first startup creates only the super user `admin`. The password is the value of `ECOHUB_ADMIN_PASSWORD` at that time. When the variable is unset, the password is `admin`.
 

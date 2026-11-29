@@ -1,3 +1,20 @@
+正式版 **v3.2.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.4`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.4 更新内容
+
+- **首页与移动端**：拆分轮播与今日更新卡片模块以消除初始化前闪现，触控端禁用桌面粒子特效，精选推荐新增横向滑轨与翻页控制，分类片单支持移动端横向滑动与 10 条热播侧栏。
+- **数据分析**：历史日看板 `rank` 排序改用 `clause.OrderByColumn` 引号转义并补充单测，看板与实时流水非静默请求失败时提示具体错误信息。
+- **文档**：补齐中英文总览中的后台初始密码与演示站 `guest` 账号说明。
+
+---
+
 正式版 **v3.2.3**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.3`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

@@ -1,3 +1,20 @@
+Release **v3.2.4**, image `ghcr.io/fe-spark/ecohub:v3.2.4` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.4 changes
+
+- **Homepage & mobile layout**: split out `HomeHeroDeck` and `DailyUpdatesCards` to prevent pre-init card flash, disable desktop particle effects on touch screens, add horizontal scroll controls for recommendations, and support mobile horizontal category scrolling with a 10-item hot sidebar.
+- **Analytics**: quote the `rank` column in historical dashboard queries via `clause.OrderByColumn` with unit tests, and display error messages when non-silent dashboard or log requests fail.
+- **Documentation**: add initial admin password and `guest` demo account instructions across Chinese and English overview READMEs.
+
+---
+
 Release **v3.2.3**, image `ghcr.io/fe-spark/ecohub:v3.2.3` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
