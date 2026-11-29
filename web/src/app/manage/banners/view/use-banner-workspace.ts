@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { API_CONFLICT, ApiDelete, ApiGet, ApiPut } from "@/lib/client-api";
+import { API_CONFLICT, ApiDelete, ApiGet, ApiPatch, ApiPost, ApiPut } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useManagePermission } from "@/lib/manage-permission";
 import { useBannerDeck } from "./use-banner-deck";
-import { BannerListView, BannerRecord, BannerSourceOption } from "./types";
+import {
+  BannerListView,
+  BannerQuickConfigData,
+  BannerRecord,
+  BannerSourceOption,
+  BannerSyncResult,
+} from "./types";
 
 interface UseBannerWorkspaceOptions {
   targetSourceId: string;
@@ -42,8 +48,11 @@ export function useBannerWorkspace({
   } = useBannerDeck();
 
   const [resolvedSourceId, setResolvedSourceId] = useState(targetSourceId);
+  const [quickConfig, setQuickConfig] = useState<BannerQuickConfigData | null>(null);
   const [loading, setLoading] = useState(false);
   const [orderSaving, setOrderSaving] = useState(false);
+  const [syncingQuick, setSyncingQuick] = useState(false);
+  const [togglingAutoSync, setTogglingAutoSync] = useState(false);
 
   const revisionRef = useRef("");
   const sourceIdRef = useRef(resolvedSourceId);
@@ -82,6 +91,7 @@ export function useBannerWorkspace({
           sourceIdRef.current = nextId;
           setResolvedSourceId(nextId);
           revisionRef.current = resp.data.revision || "";
+          setQuickConfig(resp.data.quickConfig ?? null);
           if (nextId !== prevSelected) {
             replaceList(resp.data.items || []);
           } else {
@@ -215,23 +225,85 @@ export function useBannerWorkspace({
   const applyPublishedDeck = useCallback(
     (view: BannerListView) => {
       revisionRef.current = view.revision;
+      setQuickConfig(view.quickConfig ?? null);
       replaceList(view.items || []);
     },
     [replaceList],
   );
 
+  const handleSyncQuick = useCallback(async () => {
+    const activeSourceId = sourceIdRef.current;
+    const activePrimaryId = primaryIdRef.current;
+    if (!canWrite || !activeSourceId) return;
+    setSyncingQuick(true);
+    try {
+      const resp = await ApiPost<BannerSyncResult>("/manage/banners/sync", {
+        sourceId: activeSourceId,
+      });
+      const stillHere =
+        sourceIdRef.current === activeSourceId && primaryIdRef.current === activePrimaryId;
+      if (resp.code === 0 && resp.data?.view) {
+        if (stillHere) {
+          applyPublishedDeck(resp.data.view);
+        }
+        message.success(`已按配置重新排片（${resp.data.matchedCount} 部）`);
+        return;
+      }
+      message.error(resp.msg || "按配置重排失败");
+    } catch {
+      message.error("网络异常，按配置重排失败");
+    } finally {
+      setSyncingQuick(false);
+    }
+  }, [applyPublishedDeck, canWrite, message]);
+
+  const handleToggleAutoSync = useCallback(
+    async (autoSync: boolean) => {
+      const activeSourceId = sourceIdRef.current;
+      const activePrimaryId = primaryIdRef.current;
+      if (!canWrite || !activeSourceId) return;
+      setTogglingAutoSync(true);
+      try {
+        const resp = await ApiPatch<BannerQuickConfigData>("/manage/banners/quick-config", {
+          sourceId: activeSourceId,
+          autoSync,
+        });
+        const stillHere =
+          sourceIdRef.current === activeSourceId && primaryIdRef.current === activePrimaryId;
+        if (resp.code === 0 && resp.data) {
+          if (stillHere) {
+            setQuickConfig(resp.data);
+          }
+          message.success(autoSync ? "已开启采集后自动重排" : "已关闭采集后自动重排");
+          return;
+        }
+        message.error(resp.msg || "更新自动重排配置失败");
+      } catch {
+        message.error("网络异常，更新自动重排配置失败");
+      } finally {
+        setTogglingAutoSync(false);
+      }
+    },
+    [canWrite, message],
+  );
+
   return {
     sourceId: resolvedSourceId || targetSourceId,
     banners,
+    quickConfig,
     orderDirty,
     loading,
     orderSaving,
+    syncingQuick,
+    togglingAutoSync,
     canWrite,
     refreshAfterWrite,
     handleSortList,
     handleMoveOrder,
     handleSaveOrder,
     handleDelete,
+    handleSyncQuick,
+    handleToggleAutoSync,
     discardOrder,
     applyPublishedDeck,
   };

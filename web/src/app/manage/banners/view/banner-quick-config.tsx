@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef } from "react";
-import { Button, InputNumber } from "antd";
+import { Button, InputNumber, Switch } from "antd";
 import {
   CompassOutlined,
   FieldTimeOutlined,
@@ -16,9 +16,10 @@ export type QuickStrategy = "latest" | "hot" | "score" | "random" | "douban";
 // 一键排片单个分类最多排几部，和后端 bannerQuotaMax 一致。
 export const QUOTA_MAX = 5;
 
-// 上次排片用的配置，按站点记在页面内存里，重新打开弹窗时沿用。
+// 上次排片用的配置，按站点记在页面内存或服务端，重新打开弹窗时沿用。
 export interface QuickConfigMemo {
   strategy: QuickStrategy;
+  autoSync?: boolean;
   counts: Record<number, number>;
 }
 
@@ -34,13 +35,15 @@ interface BannerQuickConfigProps {
   onStrategyChange: (value: QuickStrategy) => void;
   categories: CategoryQuotaItem[];
   onCategoriesChange: (next: CategoryQuotaItem[]) => void;
+  autoSync?: boolean;
+  onAutoSyncChange?: (checked: boolean) => void;
   disabled?: boolean;
   quotaTitle?: string;
   quotaMax?: number;
   fillPresets?: { label: string; count: number }[];
 }
 
-const STRATEGY_OPTIONS: {
+export const STRATEGY_OPTIONS: {
   value: QuickStrategy;
   title: string;
   desc: string;
@@ -52,6 +55,10 @@ const STRATEGY_OPTIONS: {
   { value: "random", title: "随机排片", desc: "按分类随机抽取影片", icon: <RetweetOutlined /> },
   { value: "douban", title: "豆瓣推荐", desc: "按豆瓣热映/热门榜单反查本地可播影片", icon: <CompassOutlined /> },
 ];
+
+export const QUICK_STRATEGY_LABEL: Record<QuickStrategy, string> = Object.fromEntries(
+  STRATEGY_OPTIONS.map((opt) => [opt.value, opt.title]),
+) as Record<QuickStrategy, string>;
 
 const FILL_PRESETS = [
   { label: "每类 1 部", count: 1 },
@@ -65,6 +72,8 @@ export default function BannerQuickConfig({
   onStrategyChange,
   categories,
   onCategoriesChange,
+  autoSync,
+  onAutoSyncChange,
   disabled = false,
   quotaTitle = "分类数量配额",
   quotaMax = QUOTA_MAX,
@@ -137,6 +146,24 @@ export default function BannerQuickConfig({
           })}
         </div>
       </div>
+
+      {onAutoSyncChange ? (
+        <div className={styles.autoSyncBar}>
+          <div className={styles.autoSyncText}>
+            <span className={styles.autoSyncTitle}>采集完成后自动重新排片</span>
+            <span className={styles.autoSyncDesc}>
+              开启后，每次采集完成（含定时采集）将按本次选择的排序策略与分类配额自动重排
+            </span>
+          </div>
+          <Switch
+            checked={Boolean(autoSync)}
+            disabled={disabled}
+            checkedChildren="自动"
+            unCheckedChildren="仅手动"
+            onChange={onAutoSyncChange}
+          />
+        </div>
+      ) : null}
 
       {/* 2. 分类数量配额网格 */}
       <div className={styles.configGroup}>

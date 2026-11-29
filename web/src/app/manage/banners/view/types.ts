@@ -58,12 +58,31 @@ export type BannerSourceOption = {
   state?: boolean;
 };
 
+export type BannerQuickQuota = {
+  categoryId: number;
+  count: number;
+};
+
+export type BannerQuickConfigData = {
+  strategy: "latest" | "hot" | "score" | "random" | "douban";
+  quotas: BannerQuickQuota[];
+  autoSync: boolean;
+  lastSyncedAt?: string;
+};
+
 export type BannerListView = {
   sourceId: string;
   primarySourceId: string;
   sources?: BannerSourceOption[];
   revision: string;
   items: BannerRecord[];
+  quickConfig?: BannerQuickConfigData;
+};
+
+export type BannerSyncResult = {
+  view: BannerListView;
+  matchedCount: number;
+  skipped: BannerSkipped[];
 };
 
 export type BannerSkipped = {

@@ -14,20 +14,12 @@ import {
 } from "@ant-design/icons";
 import { API_CONFLICT, ApiPut } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
-import { BannerListView, BannerRecord } from "./types";
+import { BannerListView, BannerQuickQuota, BannerRecord } from "./types";
 import { deckItemFields } from "./banner-modal-utils";
-import { QuickStrategy } from "./banner-quick-config";
+import { QUICK_STRATEGY_LABEL, QuickStrategy } from "./banner-quick-config";
 import BannerQuickCard from "./banner-quick-card";
 import TmdbModal from "@/app/manage/film/components/tmdb-modal";
 import styles from "./banner-quick.module.less";
-
-const STRATEGY_LABEL: Record<QuickStrategy, string> = {
-  latest: "最近更新",
-  hot: "最热排片",
-  score: "评分优先",
-  random: "随机排片",
-  douban: "豆瓣推荐",
-};
 
 interface BannerQuickDrawerProps {
   open: boolean;
@@ -36,6 +28,8 @@ interface BannerQuickDrawerProps {
   revision: string;
   deck: BannerRecord[];
   strategy: QuickStrategy;
+  quotas: BannerQuickQuota[];
+  autoSync: boolean;
   tmdbEnabled?: boolean;
   onClose: () => void;
   onRedo: () => void;
@@ -53,6 +47,8 @@ export default function BannerQuickDrawer({
   revision,
   deck,
   strategy,
+  quotas,
+  autoSync,
   tmdbEnabled = false,
   onClose,
   onRedo,
@@ -167,6 +163,9 @@ export default function BannerQuickDrawer({
         sourceId,
         revision,
         items: deck.map(deckItemFields),
+        strategy,
+        quotas,
+        autoSync,
       });
       if (resp.code === 0 && resp.data) {
         message.success("发布成功");
@@ -197,7 +196,7 @@ export default function BannerQuickDrawer({
           <CompassOutlined style={{ color: "var(--ant-color-primary)", fontSize: 18 }} />
           <span style={{ fontSize: 16, fontWeight: 600 }}>排片结果</span>
           <Tag color="blue" style={{ borderRadius: 4, margin: 0 }}>
-            {STRATEGY_LABEL[strategy]}
+            {QUICK_STRATEGY_LABEL[strategy]}
           </Tag>
           <Tag color="success" icon={<CheckCircleOutlined />} style={{ borderRadius: 4, margin: 0 }}>
             待发布
@@ -231,7 +230,7 @@ export default function BannerQuickDrawer({
               总排片数: <strong>{deck.length}</strong>
             </span>
             <span>
-              策略: <strong>{STRATEGY_LABEL[strategy]}</strong>
+              策略: <strong>{QUICK_STRATEGY_LABEL[strategy]}</strong>
             </span>
           </div>
         </div>

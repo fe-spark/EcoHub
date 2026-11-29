@@ -40,6 +40,7 @@ func setupBackupTestDB(t *testing.T) *gorm.DB {
 		&model.PrimaryState{},
 		&model.CrontabRecord{},
 		&model.BannerSlot{},
+		&model.BannerQuickConfig{},
 		&model.FilmIndex{},
 		&model.FilmSourcePlaylist{},
 		&model.MappingRule{},
@@ -97,10 +98,20 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 		t.Fatalf("replace collect sources: %v", err)
 	}
 
-	if err := banner.ReplaceAllBannerSlots([]model.BannerSlot{
-		{Id: "b1", SourceId: srcList[0].Id, Mid: 1001, Sort: 1, ImageMode: model.BannerImageFollow},
-	}); err != nil {
-		t.Fatalf("save banner slots: %v", err)
+	if err := banner.ReplaceAllBannerBackup(
+		[]model.BannerSlot{
+			{Id: "b1", SourceId: srcList[0].Id, Mid: 1001, Sort: 1, ImageMode: model.BannerImageFollow},
+		},
+		[]model.BannerQuickConfigBackup{
+			{
+				SourceId: srcList[0].Id,
+				Strategy: "douban",
+				Quotas:   []model.BannerQuickQuota{{CategoryID: 1, Count: 2}, {CategoryID: 2, Count: 1}},
+				AutoSync: true,
+			},
+		},
+	); err != nil {
+		t.Fatalf("save banner slots and quick configs: %v", err)
 	}
 
 	proxyCfg := model.ProxyConfig{
@@ -165,10 +176,17 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 	if len(backup.BannerSlots) != 1 || backup.BannerSlots[0].Mid != 1001 || backup.BannerSlots[0].SourceId != srcList[0].Id {
 		t.Fatalf("banner slots export mismatch: %+v", backup.BannerSlots)
 	}
+	if len(backup.BannerQuickConfigs) != 1 ||
+		backup.BannerQuickConfigs[0].SourceId != srcList[0].Id ||
+		backup.BannerQuickConfigs[0].Strategy != "douban" ||
+		!backup.BannerQuickConfigs[0].AutoSync ||
+		len(backup.BannerQuickConfigs[0].Quotas) != 2 {
+		t.Fatalf("banner quick configs export mismatch: %+v", backup.BannerQuickConfigs)
+	}
 	if backup.Banners != nil {
 		t.Fatalf("legacy banners should not be exported: %+v", backup.Banners)
 	}
-	// 排片配置不再保存，导出里不能再出现 bannerConfig。
+	// 旧版废弃字段 bannerConfig 不能再出现。
 	raw, err := json.Marshal(backup)
 	if err != nil {
 		t.Fatalf("marshal backup: %v", err)
@@ -292,6 +310,59 @@ func TestImportConfig_BannerSlotsRoundTrip(t *testing.T) {
 	}
 	if all, _ := banner.ListAllBannerSlots(); len(all) != 3 {
 		t.Fatalf("slots of unknown sites or missing films should be dropped: %+v", all)
+	}
+}
+
+func TestImportConfig_BannerQuickConfigsRoundTrip(t *testing.T) {
+	setupBackupTestDB(t)
+	if err := collect.ReplaceCollectSources([]model.FilmSource{
+		{Id: "srcA", Name: "A", Uri: "http://a.test", State: true, Sort: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 预先存在旧站点配置，导入不含新配置的备份应清理掉旧配置。
+	if err := banner.ReplaceAllBannerBackup(nil, []model.BannerQuickConfigBackup{
+		{SourceId: "srcA", Strategy: "hot", Quotas: []model.BannerQuickQuota{{CategoryID: 1, Count: 1}}, AutoSync: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	backup := model.ConfigBackup{
+		Version:     model.ConfigBackupVersion,
+		BannerSlots: []model.BannerSlot{},
+		BannerQuickConfigs: []model.BannerQuickConfigBackup{
+			{
+				SourceId: "srcA",
+				Strategy: "score",
+				Quotas: []model.BannerQuickQuota{
+					{CategoryID: 1, Count: 99}, // 超上限应截断为 MaxBannerQuota
+					{CategoryID: 1, Count: 2},  // 重复分类应忽略
+					{CategoryID: 0, Count: 2},  // 非法分类应忽略
+					{CategoryID: 2, Count: 0},  // 数量为 0 应忽略
+				},
+				AutoSync: true,
+			},
+			{
+				SourceId: "missing_src",
+				Strategy: "hot",
+				Quotas:   []model.BannerQuickQuota{{CategoryID: 1, Count: 1}},
+				AutoSync: true,
+			},
+		},
+	}
+	req := model.ConfigBackupImportRequest{Modules: model.ConfigBackupModules{Banners: true}, Backup: backup}
+	if err := BackupSvc.ImportConfig(req); err != nil {
+		t.Fatalf("import quick configs: %v", err)
+	}
+	got, err := banner.ListAllBannerQuickConfigs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].SourceId != "srcA" || got[0].Strategy != "score" || !got[0].AutoSync {
+		t.Fatalf("unexpected imported quick configs: %+v", got)
+	}
+	if len(got[0].Quotas) != 1 || got[0].Quotas[0].CategoryID != 1 || got[0].Quotas[0].Count != banner.MaxBannerQuota {
+		t.Fatalf("unexpected imported quotas: %+v", got[0].Quotas)
 	}
 }
 

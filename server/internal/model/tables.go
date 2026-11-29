@@ -17,6 +17,7 @@ const (
 	TableCrontabRecord      = "crontab_record"
 	TableSiteConfig         = "site_config_record"
 	TableBannerSlot         = "banner_slot"
+	TableBannerQuickConfig  = "banner_quick_config"
 	TableHomeRecommendGroup = "home_recommend_group"
 	TableHomeRecommendItem  = "home_recommend_item"
 	TableFileInfo           = "files"
@@ -57,6 +58,7 @@ var AllModels = []any{
 	&PrimaryState{},
 	&MovieSourceMapping{},
 	&BannerSlot{},
+	&BannerQuickConfig{},
 	&HomeRecommendGroup{},
 	&HomeRecommendItem{},
 	&MappingRule{},

@@ -46,6 +46,7 @@ interface ConfigBackup {
   site?: unknown;
   filmSources?: unknown[];
   bannerSlots?: unknown[];
+  bannerQuickConfigs?: unknown[];
   /** 旧版备份的轮播，导入时按站点归属转换。 */
   banners?: unknown[];
   notify?: unknown;
@@ -84,7 +85,10 @@ function availableModulesFromBackup(backup: ConfigBackup | null): ConfigBackupMo
   return {
     site: Boolean(backup.site),
     filmSources: Array.isArray(backup.filmSources),
-    banners: Array.isArray(backup.bannerSlots) || Array.isArray(backup.banners),
+    banners:
+      Array.isArray(backup.bannerSlots) ||
+      Array.isArray(backup.bannerQuickConfigs) ||
+      Array.isArray(backup.banners),
     notify: Boolean(backup.notify),
     mappingRules: Array.isArray(backup.mappingRules),
     proxy: Boolean(backup.proxy),
@@ -126,6 +130,9 @@ function summarizeBackup(backup: ConfigBackup | null): string {
   const bannerRows = Array.isArray(backup.bannerSlots) ? backup.bannerSlots : backup.banners;
   if (Array.isArray(bannerRows)) {
     parts.push(`轮播 ${bannerRows.length}`);
+  }
+  if (Array.isArray(backup.bannerQuickConfigs) && backup.bannerQuickConfigs.length > 0) {
+    parts.push(`轮播排片规则 ${backup.bannerQuickConfigs.length}`);
   }
   if (Array.isArray(backup.mappingRules)) {
     parts.push(`映射规则 ${backup.mappingRules.length}`);

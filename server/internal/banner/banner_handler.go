@@ -159,6 +159,9 @@ type bannerDeckReq struct {
 	SourceId string         `json:"sourceId"`
 	Revision string         `json:"revision"`
 	Items    []BannerFields `json:"items"`
+	Strategy string         `json:"strategy"`
+	Quotas   []BannerQuota  `json:"quotas"`
+	AutoSync *bool          `json:"autoSync"`
 }
 
 // BannerDeck PUT /manage/banners/deck 发布排片，整组替换指定采集站轮播。revision 不一致返回 409。
@@ -168,10 +171,50 @@ func (h *BannerHandler) BannerDeck(c *gin.Context) {
 		dto.Failed("请求参数异常", c)
 		return
 	}
-	view, err := BannerSvc.PublishDeck(req.SourceId, req.Revision, req.Items)
+	var cfgInput *BannerQuickConfigInput
+	if req.Strategy != "" || len(req.Quotas) > 0 {
+		cfgInput = &BannerQuickConfigInput{
+			Strategy: req.Strategy,
+			Quotas:   req.Quotas,
+			AutoSync: req.AutoSync,
+		}
+	}
+	view, err := BannerSvc.PublishDeckWithConfig(req.SourceId, req.Revision, req.Items, cfgInput)
 	if err != nil {
 		bannerFail(err, c)
 		return
 	}
 	dto.Success(view, "排片已发布", c)
+}
+
+// BannerSync POST /manage/banners/sync 按已保存的排片配置立即重新排片。
+func (h *BannerHandler) BannerSync(c *gin.Context) {
+	var req struct {
+		SourceId string `json:"sourceId"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	res, err := BannerSvc.SyncSourceBanner(c.Request.Context(), req.SourceId)
+	if err != nil {
+		bannerFail(err, c)
+		return
+	}
+	dto.Success(res, "已按配置重新排片", c)
+}
+
+// BannerQuickConfigUpdate PATCH /manage/banners/quick-config 更新采集后自动重排开关。
+func (h *BannerHandler) BannerQuickConfigUpdate(c *gin.Context) {
+	var req struct {
+		SourceId string `json:"sourceId"`
+		AutoSync *bool  `json:"autoSync"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.AutoSync == nil {
+		dto.Failed("请求参数异常", c)
+		return
+	}
+	cfg, err := BannerSvc.UpdateQuickAutoSync(c.Request.Context(), req.SourceId, *req.AutoSync)
+	if err != nil {
+		bannerFail(err, c)
+		return
+	}
+	dto.Success(cfg, "配置已更新", c)
 }

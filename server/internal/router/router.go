@@ -145,6 +145,8 @@ func SetupRouter() *gin.Engine {
 			bannerRoute.PUT(`/order`, banner.BannerHd.BannerOrder)
 			bannerRoute.POST(`/generate`, banner.BannerHd.BannerGenerate)
 			bannerRoute.PUT(`/deck`, banner.BannerHd.BannerDeck)
+			bannerRoute.POST(`/sync`, banner.BannerHd.BannerSync)
+			bannerRoute.PATCH(`/quick-config`, banner.BannerHd.BannerQuickConfigUpdate)
 			bannerRoute.PATCH(`/:id`, banner.BannerHd.BannerUpdate)
 			bannerRoute.DELETE(`/:id`, banner.BannerHd.BannerDelete)
 		}

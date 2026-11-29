@@ -317,41 +317,7 @@ func ReorderBannerSlots(sourceID, revision string, ids []string) error {
 
 // ReplaceBannerSlots 整组替换该站轮播（一键排片发布）。
 func ReplaceBannerSlots(sourceID, revision string, slots []model.BannerSlot) error {
-	bannerWriteMu.Lock()
-	defer bannerWriteMu.Unlock()
-	gdb, err := bannerDB()
-	if err != nil {
-		return err
-	}
-	err = gdb.Transaction(func(tx *gorm.DB) error {
-		if err := lockBannerSource(tx, sourceID); err != nil {
-			return err
-		}
-		current, err := listBannerSlotsTx(tx, sourceID)
-		if err != nil {
-			return err
-		}
-		if BannerRevision(current) != strings.TrimSpace(revision) {
-			return ErrBannerRevisionConflict
-		}
-		if err := tx.Where("source_id = ?", sourceID).Delete(&model.BannerSlot{}).Error; err != nil {
-			return err
-		}
-		if len(slots) == 0 {
-			return nil
-		}
-		if err := tx.CreateInBatches(&slots, 200).Error; err != nil {
-			if isDuplicateKeyErr(err) {
-				return ErrBannerDuplicateFilm
-			}
-			return err
-		}
-		return nil
-	})
-	if err == nil {
-		repobase.ClearIndexPageCache()
-	}
-	return err
+	return ReplaceBannerSlotsWithConfig(sourceID, revision, slots, nil)
 }
 
 // ReplaceAllBannerSlots 用备份整体替换全部站点的轮播。
