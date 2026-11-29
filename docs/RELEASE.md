@@ -1,3 +1,21 @@
+正式版 **v3.2.5**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.5`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- 首次启动自动创建 `banner_quick_config` 表并为主站空轮播初始化默认 `douban` 排片配置。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.5 更新内容
+
+- **轮播排片配置**：持久化保存各源站一键排片策略与分类配额，支持随系统配置备份导出恢复，并优化后台轮播管理页与自动同步开关交互。
+- **自动重排与初始化**：首次启动为主站自动生成默认 `douban` 排片配置，每次采集及检索索引完成后按当前配置策略自动重排轮播并记录系统日志。
+- **并发安全性**：新增 `ConfigVersion` 乐观锁守卫拦截过时自动排片覆盖，并移除检索完成监听器中的跨模块同步锁检查以消除锁序死锁风险。
+
+---
+
 正式版 **v3.2.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.4`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

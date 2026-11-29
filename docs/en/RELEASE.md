@@ -1,3 +1,21 @@
+Release **v3.2.5**, image `ghcr.io/fe-spark/ecohub:v3.2.5` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- First startup automatically creates the `banner_quick_config` table and initializes a default `douban` quick-arrange config when the primary source has no banners.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.5 changes
+
+- **Banner arrangement persistence**: persist per-source quick-arrange strategies and category quotas with backup export/restore support and an auto-sync toggle in the banner workspace.
+- **Auto-rearrange & startup init**: initialize a default `douban` arrangement config for empty primary sources on startup, automatically rearrange banners after collection or search-index completion across all strategies, and emit system logs.
+- **Concurrency safety**: add optimistic `ConfigVersion` guards on auto-rearrange writes and remove synchronous cross-module lock checks from search-index completion listeners.
+
+---
+
 Release **v3.2.4**, image `ghcr.io/fe-spark/ecohub:v3.2.4` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
