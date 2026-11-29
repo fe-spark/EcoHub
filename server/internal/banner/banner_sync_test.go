@@ -3,9 +3,11 @@ package banner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"server/internal/film/catalog"
 	"server/internal/film/snapshot"
@@ -274,5 +276,70 @@ func TestEnsureDefaultPrimaryBannerConfig_InitializesDoubanAndRespectsExisting(t
 	cfgAfter, err := GetBannerQuickConfig(context.Background(), "src1")
 	if err != nil || cfgAfter != nil {
 		t.Fatalf("should not create quickConfig when manual slots already exist: cfg=%+v err=%v", cfgAfter, err)
+	}
+}
+
+func TestReplaceBannerSlotsAuto_GuardRejectsStaleConfig(t *testing.T) {
+	gdb := setupBannerSvcDB(t)
+	_ = gdb.Create(&[]model.SourceCategory{
+		{SourceId: "src1", SourceTypeId: 22, RawName: "电影", Sort: 1},
+	}).Error
+	seedBannerFilm(t, gdb, 301, "src1", 22, "旧片", 100)
+	seedBannerFilm(t, gdb, 302, "src1", 22, "新片", 200)
+
+	// 1. 发布初始豆瓣配置，记录初始 ConfigVersion
+	cur, _ := BannerSvc.List("src1")
+	if _, err := BannerSvc.PublishDeckWithConfig(
+		"src1",
+		cur.Revision,
+		[]BannerFields{{Mid: i64Ptr(301)}},
+		&BannerQuickConfigInput{
+			Strategy: "douban",
+			Quotas:   []BannerQuota{{CategoryID: 22, Count: 1}},
+		},
+	); err != nil {
+		t.Fatalf("initial publish: %v", err)
+	}
+	cfg1, err := GetBannerQuickConfig(context.Background(), "src1")
+	if err != nil || cfg1 == nil {
+		t.Fatalf("load config: %v", err)
+	}
+	staleGuard := &BannerAutoSyncGuard{
+		ExpectedStrategy: cfg1.Strategy,
+		ExpectedVersion:  cfg1.ConfigVersion,
+		RequireAutoSync:  true,
+	}
+	staleSlots := []model.BannerSlot{
+		{Id: "stale-302", SourceId: "src1", Mid: 302, Sort: 1, ImageMode: model.BannerImageFollow},
+	}
+
+	// 2. 模拟重排耗时窗口内管理员关闭自动重排：滞后写入必须被拒绝
+	if _, err := BannerSvc.UpdateQuickAutoSync(context.Background(), "src1", false); err != nil {
+		t.Fatalf("disable auto sync: %v", err)
+	}
+	changed, err := ReplaceBannerSlotsAuto(context.Background(), "src1", staleSlots, time.Now(), staleGuard)
+	if !errors.Is(err, ErrBannerAutoSyncStale) || changed {
+		t.Fatalf("expected ErrBannerAutoSyncStale when autoSync disabled, got changed=%v err=%v", changed, err)
+	}
+	afterDisable, _ := BannerSvc.List("src1")
+	if fmt.Sprint(bannerMidList(afterDisable.Items)) != "[301]" {
+		t.Fatalf("stale sync must not overwrite [301], got %v", bannerMidList(afterDisable.Items))
+	}
+
+	// 3. 模拟管理员重排期间发布全新策略配置：旧版本号写入同样被拒绝
+	if _, err := BannerSvc.PublishDeckWithConfig(
+		"src1",
+		afterDisable.Revision,
+		[]BannerFields{{Mid: i64Ptr(301)}},
+		&BannerQuickConfigInput{
+			Strategy: "douban",
+			Quotas:   []BannerQuota{{CategoryID: 22, Count: 1}},
+		},
+	); err != nil {
+		t.Fatalf("republish douban: %v", err)
+	}
+	changed, err = ReplaceBannerSlotsAuto(context.Background(), "src1", staleSlots, time.Now(), staleGuard)
+	if !errors.Is(err, ErrBannerAutoSyncStale) || changed {
+		t.Fatalf("expected ErrBannerAutoSyncStale when config version bumped, got changed=%v err=%v", changed, err)
 	}
 }

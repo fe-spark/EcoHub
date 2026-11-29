@@ -89,10 +89,10 @@ func Wire() {
 			}
 		})
 		filmsnapshot.AddSearchIndexProgressListener(func(p filmsnapshot.SearchIndexProgress) {
-			if p.Status != "done" || collect.IsCollecting() {
+			if p.Status != "done" {
 				return
 			}
-			// 检索索引加载或重建完成后异步触发，避免阻塞 NotifySearchIndexProgress 持锁广播栈。
+			// 仅触发异步防抖定时器，不在 searchRebuild.mu 持锁广播栈内同步调用 collect.IsCollecting() 获取 collectLifecycle.mu。
 			scheduleHomeAutoSync()
 		})
 		collectctl.OnPrimarySwitched = func(targetSourceID string) error {

@@ -14,12 +14,23 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// ErrBannerAutoSyncStale 自动/手动重排期间排片配置已变更或自动重排已被关闭，放弃本次落库。
+var ErrBannerAutoSyncStale = errors.New("排片配置已变更，已放弃覆盖当前轮播")
+
+// BannerAutoSyncGuard 异步重排落库前的乐观并发校验条件。
+type BannerAutoSyncGuard struct {
+	ExpectedStrategy string
+	ExpectedVersion  int64
+	RequireAutoSync  bool
+}
+
 // BannerQuickConfigView 返回给前端的轮播一键排片已保存配置。
 type BannerQuickConfigView struct {
-	Strategy     string        `json:"strategy"`
-	Quotas       []BannerQuota `json:"quotas"`
-	AutoSync     bool          `json:"autoSync"`
-	LastSyncedAt *time.Time    `json:"lastSyncedAt,omitempty"`
+	Strategy      string        `json:"strategy"`
+	Quotas        []BannerQuota `json:"quotas"`
+	AutoSync      bool          `json:"autoSync"`
+	ConfigVersion int64         `json:"-"`
+	LastSyncedAt  *time.Time    `json:"lastSyncedAt,omitempty"`
 }
 
 // BannerQuickConfigInput 发布排片时附带提交的配置快照。
@@ -66,10 +77,11 @@ func decodeQuickConfigRow(row model.BannerQuickConfig) *BannerQuickConfigView {
 		quotas = make([]BannerQuota, 0)
 	}
 	return &BannerQuickConfigView{
-		Strategy:     strings.TrimSpace(row.Strategy),
-		Quotas:       quotas,
-		AutoSync:     row.AutoSync,
-		LastSyncedAt: row.LastSyncedAt,
+		Strategy:      strings.TrimSpace(row.Strategy),
+		Quotas:        quotas,
+		AutoSync:      row.AutoSync,
+		ConfigVersion: row.ConfigVersion,
+		LastSyncedAt:  row.LastSyncedAt,
 	}
 }
 
@@ -166,11 +178,12 @@ func EnsureDefaultBannerQuickConfig(ctx context.Context, sourceID string, catego
 			return nil
 		}
 		row := model.BannerQuickConfig{
-			SourceId:   sourceID,
-			Strategy:   "douban",
-			QuotasJSON: string(quotasBytes),
-			AutoSync:   true,
-			UpdatedAt:  time.Now(),
+			SourceId:      sourceID,
+			Strategy:      "douban",
+			QuotasJSON:    string(quotasBytes),
+			AutoSync:      true,
+			ConfigVersion: 1,
+			UpdatedAt:     time.Now(),
 		}
 		if err := tx.Create(&row).Error; err != nil {
 			if isDuplicateKeyErr(err) {
@@ -184,77 +197,6 @@ func EnsureDefaultBannerQuickConfig(ctx context.Context, sourceID string, catego
 	return created, err
 }
 
-// ListAllBannerQuickConfigs 读取全部站点的轮播排片配置，用于配置备份导出。
-func ListAllBannerQuickConfigs() ([]model.BannerQuickConfigBackup, error) {
-	gdb, err := bannerDB()
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]model.BannerQuickConfig, 0)
-	if err := gdb.Order("source_id ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]model.BannerQuickConfigBackup, 0, len(rows))
-	for _, row := range rows {
-		view := decodeQuickConfigRow(row)
-		out = append(out, model.BannerQuickConfigBackup{
-			SourceId: strings.TrimSpace(row.SourceId),
-			Strategy: view.Strategy,
-			Quotas:   view.Quotas,
-			AutoSync: view.AutoSync,
-		})
-	}
-	return out, nil
-}
-
-// ReplaceAllBannerBackup 用备份整体替换全部站点的轮播与排片配置。
-func ReplaceAllBannerBackup(slots []model.BannerSlot, configs []model.BannerQuickConfigBackup) error {
-	bannerWriteMu.Lock()
-	defer bannerWriteMu.Unlock()
-	gdb, err := bannerDB()
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	rows := make([]model.BannerQuickConfig, 0, len(configs))
-	for _, c := range configs {
-		quotasBytes, err := json.Marshal(c.Quotas)
-		if err != nil {
-			return err
-		}
-		rows = append(rows, model.BannerQuickConfig{
-			SourceId:   strings.TrimSpace(c.SourceId),
-			Strategy:   strings.TrimSpace(c.Strategy),
-			QuotasJSON: string(quotasBytes),
-			AutoSync:   c.AutoSync,
-			UpdatedAt:  now,
-		})
-	}
-	err = gdb.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.BannerSlot{}).Error; err != nil {
-			return err
-		}
-		if len(slots) > 0 {
-			if err := tx.CreateInBatches(&slots, 200).Error; err != nil {
-				return err
-			}
-		}
-		if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.BannerQuickConfig{}).Error; err != nil {
-			return err
-		}
-		if len(rows) > 0 {
-			if err := tx.CreateInBatches(&rows, 200).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		repobase.ClearIndexPageCache()
-	}
-	return err
-}
-
 func saveBannerQuickConfigTx(tx *gorm.DB, sourceID string, cfg *BannerQuickConfigView) error {
 	if cfg == nil {
 		return nil
@@ -263,18 +205,27 @@ func saveBannerQuickConfigTx(tx *gorm.DB, sourceID string, cfg *BannerQuickConfi
 	if err != nil {
 		return err
 	}
+	sourceID = strings.TrimSpace(sourceID)
+	var existing model.BannerQuickConfig
+	nextVer := int64(1)
+	if err := tx.Select("config_version").Where("source_id = ?", sourceID).First(&existing).Error; err == nil {
+		nextVer = existing.ConfigVersion + 1
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
 	now := time.Now()
 	row := model.BannerQuickConfig{
-		SourceId:     strings.TrimSpace(sourceID),
-		Strategy:     cfg.Strategy,
-		QuotasJSON:   string(quotasBytes),
-		AutoSync:     cfg.AutoSync,
-		LastSyncedAt: cfg.LastSyncedAt,
-		UpdatedAt:    now,
+		SourceId:      sourceID,
+		Strategy:      cfg.Strategy,
+		QuotasJSON:    string(quotasBytes),
+		AutoSync:      cfg.AutoSync,
+		ConfigVersion: nextVer,
+		LastSyncedAt:  cfg.LastSyncedAt,
+		UpdatedAt:     now,
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "source_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"strategy", "quotas_json", "auto_sync", "last_synced_at", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"strategy", "quotas_json", "auto_sync", "config_version", "last_synced_at", "updated_at"}),
 	}).Create(&row).Error
 }
 
@@ -306,15 +257,18 @@ func UpdateBannerQuickAutoSync(ctx context.Context, sourceID string, autoSync bo
 			return bannerInputErr("当前采集站排片策略配置无效")
 		}
 		now := time.Now()
+		nextVer := row.ConfigVersion + 1
 		if err := tx.Model(&model.BannerQuickConfig{}).
 			Where("source_id = ?", sourceID).
 			Updates(map[string]any{
-				"auto_sync":  autoSync,
-				"updated_at": now,
+				"auto_sync":      autoSync,
+				"config_version": nextVer,
+				"updated_at":     now,
 			}).Error; err != nil {
 			return err
 		}
 		row.AutoSync = autoSync
+		row.ConfigVersion = nextVer
 		row.UpdatedAt = now
 		saved = row
 		return nil
@@ -369,8 +323,9 @@ func ReplaceBannerSlotsWithConfig(sourceID, revision string, slots []model.Banne
 }
 
 // ReplaceBannerSlotsAuto 自动/手动同步重排轮播：保留已有同片自定义覆盖项，并刷新最近同步时间。
+// 当提供 guard 时，在写事务内重校验排片配置未发生变化且仍满足自动同步条件（防外部耗时期间的并发覆盖）。
 // 返回值 changed 表示实际轮播片单或顺序是否发生变化。
-func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.BannerSlot, syncedAt time.Time) (bool, error) {
+func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.BannerSlot, syncedAt time.Time, guards ...*BannerAutoSyncGuard) (bool, error) {
 	bannerWriteMu.Lock()
 	defer bannerWriteMu.Unlock()
 	gdb, err := bannerDB()
@@ -380,11 +335,33 @@ func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	var guard *BannerAutoSyncGuard
+	if len(guards) > 0 {
+		guard = guards[0]
+	}
 	sourceID = strings.TrimSpace(sourceID)
 	slotsChanged := true
 	err = gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockBannerSource(tx, sourceID); err != nil {
 			return err
+		}
+		if guard != nil {
+			var curCfg model.BannerQuickConfig
+			if err := tx.Where("source_id = ?", sourceID).First(&curCfg).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrBannerAutoSyncStale
+				}
+				return err
+			}
+			if guard.RequireAutoSync && !curCfg.AutoSync {
+				return ErrBannerAutoSyncStale
+			}
+			if guard.ExpectedStrategy != "" && strings.TrimSpace(curCfg.Strategy) != guard.ExpectedStrategy {
+				return ErrBannerAutoSyncStale
+			}
+			if guard.ExpectedVersion > 0 && curCfg.ConfigVersion != guard.ExpectedVersion {
+				return ErrBannerAutoSyncStale
+			}
 		}
 		existing, err := listBannerSlotsTx(tx, sourceID)
 		if err != nil {

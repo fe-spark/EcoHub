@@ -46,12 +46,13 @@ type BannerQuickConfigBackup struct {
 // BannerQuickConfig 采集站的首页轮播一键排片配置。
 // 当 AutoSync 为 true 时，每次采集完成后按该配置中的排序策略与分类配额自动重新排片。
 type BannerQuickConfig struct {
-	SourceId     string     `gorm:"primaryKey;size:32" json:"sourceId"`
-	Strategy     string     `gorm:"size:16;not null;default:'hot'" json:"strategy"`
-	QuotasJSON   string     `gorm:"type:text;not null" json:"-"`
-	AutoSync     bool       `gorm:"not null;default:false" json:"autoSync"`
-	LastSyncedAt *time.Time `json:"lastSyncedAt,omitempty"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
+	SourceId      string     `gorm:"primaryKey;size:32" json:"sourceId"`
+	Strategy      string     `gorm:"size:16;not null;default:'hot'" json:"strategy"`
+	QuotasJSON    string     `gorm:"type:text;not null" json:"-"`
+	AutoSync      bool       `gorm:"not null;default:false" json:"autoSync"`
+	ConfigVersion int64      `gorm:"not null;default:1" json:"-"`
+	LastSyncedAt  *time.Time `json:"lastSyncedAt,omitempty"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
 }
 
 func (BannerQuickConfig) TableName() string {

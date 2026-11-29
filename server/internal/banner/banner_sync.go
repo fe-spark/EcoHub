@@ -3,6 +3,7 @@ package banner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -93,8 +94,17 @@ func (s *BannerService) SyncSourceBanner(ctx context.Context, sourceID string) (
 
 	dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer dbCancel()
-	changed, err := ReplaceBannerSlotsAuto(dbCtx, src.Id, slots, time.Now())
+	guard := &BannerAutoSyncGuard{
+		ExpectedStrategy: cfg.Strategy,
+		ExpectedVersion:  cfg.ConfigVersion,
+		RequireAutoSync:  false,
+	}
+	changed, err := ReplaceBannerSlotsAuto(dbCtx, src.Id, slots, time.Now(), guard)
 	if err != nil {
+		if errors.Is(err, ErrBannerAutoSyncStale) {
+			syslog.Warnf("[Banner] 手动重排期间配置已变更，放弃本次覆盖 source=%s", src.Id)
+			return BannerSyncResult{}, bannerInputErr("排片配置在重排期间已被修改，请重试")
+		}
 		syslog.Errorf("[Banner] 手动按配置重排落库失败 source=%s strategy=%s: %v", src.Id, cfg.Strategy, err)
 		return BannerSyncResult{}, err
 	}
@@ -167,9 +177,18 @@ func (s *BannerService) SyncAllAutoBanners() {
 					continue
 				}
 				dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
-				changed, err := ReplaceBannerSlotsAuto(dbCtx, sourceID, slots, time.Now())
+				guard := &BannerAutoSyncGuard{
+					ExpectedStrategy: strategy,
+					ExpectedVersion:  cfg.ConfigVersion,
+					RequireAutoSync:  true,
+				}
+				changed, err := ReplaceBannerSlotsAuto(dbCtx, sourceID, slots, time.Now(), guard)
 				dbCancel()
 				if err != nil {
+					if errors.Is(err, ErrBannerAutoSyncStale) {
+						syslog.Infof("[Banner] 自动重排期间配置已变更或关闭，跳过覆盖 source=%s strategy=%s", sourceID, strategy)
+						continue
+					}
 					syslog.Errorf("[Banner] 采集后自动重排落库失败 source=%s strategy=%s: %v", sourceID, strategy, err)
 					continue
 				}
