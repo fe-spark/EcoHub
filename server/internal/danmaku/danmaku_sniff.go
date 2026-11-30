@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,18 +20,6 @@ import (
 	"server/internal/repobase"
 	"server/internal/utils"
 )
-
-var epNumRe = regexp.MustCompile(`\d{1,4}`)
-var titleCleanRe = regexp.MustCompile(`(?i)(?:【[^】]*】|\[[^\]]*\]|\([^\)]*\)|4k|1080p|720p|hd|bd|tc|ts|h264|h265|x264|x265|国语|国漫|中字|双字|普通话|粤语|先行版|抢先版|预告片)`)
-
-func cleanSearchTitle(title string) string {
-	cleaned := titleCleanRe.ReplaceAllString(title, " ")
-	cleaned = strings.Join(strings.Fields(cleaned), " ")
-	if strings.TrimSpace(cleaned) == "" {
-		return strings.TrimSpace(title)
-	}
-	return cleaned
-}
 
 func signDandanplayRequest(req *http.Request, appID, appSecret, apiPath string) {
 	appID = strings.TrimSpace(appID)
@@ -66,8 +53,10 @@ type sniffResult struct {
 	Status       string // networkOK | networkEmpty | networkError
 	Reason       string
 	Cached       bool
-	AnimeTitle   string // 匹配到的作品名（缓存命中时为空）
-	EpisodeTitle string // 匹配到的分集名（缓存命中时为空）
+	AnimeTitle   string   // 匹配到的作品名（缓存命中时为空）
+	EpisodeTitle string   // 匹配到的分集名（缓存命中时为空）
+	MatchBasis   string   // 匹配依据（供后台测试诊断）
+	Candidates   []string // 候选作品标题列表（供后台测试诊断）
 }
 
 // danmakuUpstreamError 带给人看的原因；原始错误只写日志，避免把接口地址或 token 回给前端
@@ -121,11 +110,10 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 		return sniffResult{Status: networkError, Reason: "未配置自建弹幕接口，也没有填写弹弹play AppId"}
 	}
 	baseURL := resolveDanmuBaseURL(cfg)
-	normalizedTitle := cleanSearchTitle(title)
-	if normalizedTitle == "" {
+	if cleanSearchTitle(title) == "" {
 		return sniffResult{Status: networkEmpty, Reason: "缺少有效片名"}
 	}
-	cacheKey := fmt.Sprintf("%s:Danmaku:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), normalizedTitle, episode)
+	cacheKey := fmt.Sprintf("%s:Danmaku:v2:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), cacheTitleKey(title), episode)
 	if useCache && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, cacheKey).Result(); err == nil && data != "" {
 			var cached []model.DanmakuItem
@@ -143,16 +131,31 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 			return sniffResult{Status: networkError, Reason: "弹幕嗅探并发繁忙，请稍后重试"}, nil
 		}
 
-		match, err := searchDandanplayEpisode(cfg, baseURL, normalizedTitle, episode)
+		match, err := searchDandanplayEpisode(cfg, baseURL, title, episode)
 		if err != nil {
 			return sniffResult{Status: networkError, Reason: upstreamReason(err)}, nil
 		}
 		if match.EpisodeID <= 0 {
-			return sniffResult{Status: networkEmpty, Reason: "没有匹配到这部片"}, nil
+			reason := match.Reason
+			if reason == "" {
+				reason = "没有匹配到这部片"
+			}
+			return sniffResult{
+				Status:     networkEmpty,
+				Reason:     reason,
+				AnimeTitle: match.AnimeTitle,
+				MatchBasis: match.Basis,
+				Candidates: match.Candidates,
+			}, nil
 		}
 
 		items, err := loadDandanplayComments(cfg, baseURL, match.EpisodeID)
-		res := sniffResult{AnimeTitle: match.AnimeTitle, EpisodeTitle: match.EpisodeTitle}
+		res := sniffResult{
+			AnimeTitle:   match.AnimeTitle,
+			EpisodeTitle: match.EpisodeTitle,
+			MatchBasis:   match.Basis,
+			Candidates:   match.Candidates,
+		}
 		if err != nil {
 			res.Status, res.Reason = networkError, upstreamReason(err)
 			return res, nil
@@ -172,11 +175,14 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 	return val.(sniffResult)
 }
 
-// dandanMatch 搜索匹配到的分集
+// dandanMatch 搜索匹配到的分集与诊断信息
 type dandanMatch struct {
 	EpisodeID    int64
 	AnimeTitle   string
 	EpisodeTitle string
+	Basis        string
+	Reason       string
+	Candidates   []string
 }
 
 type dandanEpisode struct {
@@ -187,34 +193,6 @@ type dandanEpisode struct {
 type dandanAnime struct {
 	AnimeTitle string          `json:"animeTitle"`
 	Episodes   []dandanEpisode `json:"episodes"`
-}
-
-func parseEpisodeNumber(raw string) int {
-	indices := epNumRe.FindAllStringIndex(raw, -1)
-	result := 0
-	for _, loc := range indices {
-		start, end := loc[0], loc[1]
-		numStr := raw[start:end]
-		num, err := strconv.Atoi(numStr)
-		if err != nil || num <= 0 || num > 2000 {
-			continue
-		}
-		// 排除 1080P / 720P / 4K / 2160P 等清晰度数字
-		if end < len(raw) {
-			after := raw[end]
-			if after == 'p' || after == 'P' || after == 'k' || after == 'K' {
-				continue
-			}
-		}
-		if start > 0 {
-			before := raw[start-1]
-			if before == 'p' || before == 'P' || before == 'k' || before == 'K' {
-				continue
-			}
-		}
-		result = num
-	}
-	return result
 }
 
 // danmakuHTTPClient 按后台「网络代理」的弹幕模块开关选择出口：
@@ -236,11 +214,12 @@ func danmakuHTTPClient(timeout time.Duration) (*http.Client, error) {
 }
 
 func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int) (dandanMatch, error) {
-	if cleaned := cleanSearchTitle(title); cleaned != "" {
-		title = cleaned
+	searchTitle := cleanSearchTitle(title)
+	if searchTitle == "" {
+		searchTitle = strings.TrimSpace(title)
 	}
 	apiPath := "/api/v2/search/episodes"
-	apiURL := fmt.Sprintf("%s/search/episodes?anime=%s", baseURL, url.QueryEscape(title))
+	apiURL := fmt.Sprintf("%s/search/episodes?anime=%s", baseURL, url.QueryEscape(searchTitle))
 	req, err := http.NewRequest("GET", apiURL, nil)
 	if err != nil {
 		return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口地址无效"}
@@ -256,7 +235,7 @@ func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, tar
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Printf("[Danmaku] 请求弹幕搜索失败 title=%s err=%v", title, err)
+		log.Printf("[Danmaku] 请求弹幕搜索失败 title=%s err=%v", searchTitle, err)
 		return dandanMatch{}, requestFailure(err)
 	}
 	defer resp.Body.Close()
@@ -286,28 +265,20 @@ func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, tar
 		return dandanMatch{}, nil
 	}
 
-	// 1. 各候选剧集标题精确匹配集号
-	for _, anime := range res.Animes {
-		for _, ep := range anime.Episodes {
-			if parseEpisodeNumber(ep.EpisodeTitle) == targetEpisode {
-				return dandanMatch{EpisodeID: ep.EpisodeID, AnimeTitle: anime.AnimeTitle, EpisodeTitle: ep.EpisodeTitle}, nil
-			}
+	candidates := make([]string, 0, min(len(res.Animes), 20))
+	for i, anime := range res.Animes {
+		if i >= 20 {
+			break
+		}
+		if t := strings.TrimSpace(anime.AnimeTitle); t != "" {
+			candidates = append(candidates, t)
 		}
 	}
 
-	// 2. 兜底：第一个条目按序取
-	if len(res.Animes[0].Episodes) > 0 {
-		idx := targetEpisode - 1
-		if idx < 0 {
-			idx = 0
-		}
-		if idx >= len(res.Animes[0].Episodes) {
-			idx = len(res.Animes[0].Episodes) - 1
-		}
-		ep := res.Animes[0].Episodes[idx]
-		return dandanMatch{EpisodeID: ep.EpisodeID, AnimeTitle: res.Animes[0].AnimeTitle, EpisodeTitle: ep.EpisodeTitle}, nil
-	}
-	return dandanMatch{}, nil
+	match, reason := selectDandanplayEpisode(title, targetEpisode, res.Animes)
+	match.Reason = reason
+	match.Candidates = candidates
+	return match, nil
 }
 
 func truncateRunes(s string, n int) string {
