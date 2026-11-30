@@ -9,6 +9,12 @@ import (
 	"server/internal/utils"
 )
 
+const (
+	// 标题边缘分隔符。剥装饰和拆续作编号共用，避免两处各写一套。
+	titleSeparators = " ·-_/：:．。、,，"
+	titleTokenTrim  = titleSeparators + "[【("
+)
+
 type sequelKind int
 
 const (
@@ -33,18 +39,21 @@ type danmakuTitleInfo struct {
 }
 
 var (
-	trailingBracketSourceRe = regexp.MustCompile(`(?i)([\])】])\s*(?:from|来源[:：]?)\s*([a-z0-9_\-\x{4e00}-\x{9fa5}]+)\s*$`)
-	trailingKnownSourceRe   = regexp.MustCompile(`(?i)[\s\-_·]+(?:来源[:：]?\s*([a-z0-9_\-\x{4e00}-\x{9fa5}]+)|from\s+(360|qq|tencent|iqiyi|qiyi|youku|mgtv|mango|bilibili|bili|acfun|sohu|letv|leshi|pptv|migu|xigua|1905|cctv|cntv|hanju|renren|rr|douban))\s*$`)
-	trailingBracketYrRe     = regexp.MustCompile(`[\s\-_·/]*[\[【(]\s*((?:19|20)\d{2})\s*[\]】)]\s*$`)
-	trailingCategoryRe      = regexp.MustCompile(`(?i)[\s\-_·/]*[\[【(]\s*(?:电视剧|电影|动漫|动画|番剧|剧集|综艺|纪录片|短剧|网剧|国漫|日漫|美剧|韩剧|港剧|台剧|陆剧)\s*[\]】)]\s*$`)
-	trailingTechLangRe      = regexp.MustCompile(`(?i)[\s\-_·/]*(?:[\[【(]\s*(?:4k|8k|2160p|1080p|720p|480p|hd|bd|bdrip|bluray|web-?dl|uhd|国语|国漫|中字|双字|中英双字|双语|普通话|粤语|英语|日语|韩语|原声|高清|超清|蓝光)\s*[\]】)]|\b(?:4k|8k|2160p|1080p|720p|480p|h264|h265|x264|x265|hevc|hd|bd)\b|(?:国语|中字|双字|普通话|粤语))\s*$`)
-	trailingEditionRe       = regexp.MustCompile(`(?i)[\s\-_·/]*(?:[\[【(]\s*(dvd版|tv版|网络版|未删减版|无删减版|完整版|加长版|修复版|重制版|重置版|蓝光版|抢先版|先行版|公映版|导演剪辑版)\s*[\]】)]|(dvd版|tv版|网络版|未删减版|无删减版|完整版|加长版|修复版|重制版|重置版|蓝光版|抢先版|先行版|公映版|导演剪辑版))\s*$`)
+	// 英文续作记号必须自成一词，分隔符在记号前面，避免把 Avengers 末尾的 s 当成 S2。
+	sequelEngRe    = regexp.MustCompile(`(?i)^(.+?)(?:[\s·\-_/：:．。、,，]+|[\[【(]\s*)(season|series|part|vol|volume)\s*([0-9]{1,2})\s*[\]】)]?$`)
+	sequelShortSRe = regexp.MustCompile(`(?i)^(.+?)(?:[\s·\-_/：:．。、,，]+|[\[【(]\s*)s\s*([0-9]{1,2})\s*[\]】)]?$`)
+	sequelRomanRe  = regexp.MustCompile(`(?i)^(.+?)(?:[\s·\-_/：:]+)(i|ii|iii|iv|v|vi|vii|viii|ix|x)$`)
 
-	sequelUnitRe    = regexp.MustCompile(`(?i)^(.+?)[\s·\-_/：:．。、,，]*[\[【(]?\s*第?([一二三四五六七八九十百千万零两〇0-9]+)(季|部|期|篇|章|卷|弹)\s*[\]】)]?$`)
-	sequelEngRe     = regexp.MustCompile(`(?i)^(.+?)[\s·\-_/：:．。、,，]*[\[【(]?\s*(season|series|part|vol|volume)\s*([0-9]{1,2})\s*[\]】)]?$`)
-	sequelShortSRe  = regexp.MustCompile(`(?i)^(.+?)[\s·\-_/：:．。、,，]*[\[【(]?\s*s\s*([0-9]{1,2})\s*[\]】)]?$`)
-	sequelBareNumRe = regexp.MustCompile(`^(.+?)[\s·\-_/：:．。、,，]*([0-9]{1,2})$`)
-	sequelRomanRe   = regexp.MustCompile(`(?i)^(.+?)(?:[\s·\-_/：:]+)(i|ii|iii|iv|v|vi|vii|viii|ix|x)$`)
+	// 续作单位是语法标记，不是片名名单。中文数字必须带「第」才算序号。
+	sequelUnitKind = map[rune]sequelKind{
+		'季': sequelSeason,
+		'部': sequelPart,
+		'期': sequelIssue,
+		'篇': sequelArc,
+		'章': sequelArc,
+		'卷': sequelArc,
+		'弹': sequelArc,
+	}
 
 	searchYearTagRe = regexp.MustCompile(`[\[【(]\s*(?:19|20)\d{2}\s*[\]】)]`)
 	searchNoiseRe   = regexp.MustCompile(`(?i)(?:【[^】]*】|\[[^\]]*\]|\b(?:4k|8k|2160p|1080p|720p|480p|hd|bd|tc|ts|h264|h265|x264|x265)\b|国语|国漫|中字|双字|普通话|粤语|先行版|抢先版|预告片)`)
@@ -139,81 +148,14 @@ func parseDanmakuTitle(raw string) danmakuTitleInfo {
 		FullNorm: compactTitleKey(norm),
 	}
 
-	// 1. 剥离末尾非身份元信息（来源、年份、分类、清晰度/语种），保留版本修饰词（如 DVD版/TV版）
-	cur := norm
-	for {
-		prev := cur
-		if m := trailingBracketSourceRe.FindStringSubmatchIndex(cur); len(m) == 6 {
-			if info.SourceTag == "" {
-				info.SourceTag = strings.TrimSpace(cur[m[4]:m[5]])
-			}
-			// m[3] 为闭合括号结束字节偏移，保证 UTF-8 边界安全
-			cur = strings.TrimSpace(cur[:m[3]])
-		}
-		if m := trailingKnownSourceRe.FindStringSubmatchIndex(cur); len(m) == 6 {
-			tag := ""
-			if m[2] >= 0 && m[3] > m[2] {
-				tag = cur[m[2]:m[3]]
-			} else if m[4] >= 0 && m[5] > m[4] {
-				tag = cur[m[4]:m[5]]
-			}
-			if tag != "" && info.SourceTag == "" {
-				info.SourceTag = strings.TrimSpace(tag)
-			}
-			cur = strings.TrimSpace(cur[:m[0]])
-		}
-		if m := trailingCategoryRe.FindStringSubmatchIndex(cur); len(m) == 2 {
-			cur = strings.TrimSpace(cur[:m[0]])
-		}
-		if m := trailingBracketYrRe.FindStringSubmatchIndex(cur); len(m) == 4 {
-			candidate := strings.TrimSpace(cur[:m[0]])
-			if candidate != "" {
-				if info.Year == 0 {
-					info.Year, _ = strconv.Atoi(cur[m[2]:m[3]])
-				}
-				cur = candidate
-			}
-		}
-		if m := trailingTechLangRe.FindStringSubmatchIndex(cur); len(m) == 2 {
-			candidate := strings.TrimSpace(cur[:m[0]])
-			if candidate != "" {
-				cur = candidate
-			}
-		}
-		cur = strings.TrimRight(cur, " ·-_/：:．。、,，")
-		if cur == prev {
-			break
-		}
-	}
-
+	// 只从末尾往回剥装饰。版别先摘下来，比较用的 NoMetaNorm 再按原顺序贴回去。
+	cur, editions := peelTrailingDecorations(norm, &info)
 	if cur == "" {
 		cur = norm
 	}
-	info.NoMetaNorm = compactTitleKey(cur)
+	info.NoMetaNorm = compactTitleKey(joinEditions(cur, editions))
 
-	// 2. 剥离末尾封装/版本词并记录 EditionTags，再提取末尾续作编号与主体名称
-	baseCur := cur
-	for {
-		m := trailingEditionRe.FindStringSubmatch(baseCur)
-		loc := trailingEditionRe.FindStringIndex(baseCur)
-		if len(loc) != 2 || len(m) < 3 {
-			break
-		}
-		candidate := strings.TrimSpace(baseCur[:loc[0]])
-		if candidate == "" {
-			break
-		}
-		tag := m[1]
-		if tag == "" {
-			tag = m[2]
-		}
-		if tag != "" {
-			info.EditionTags = appendUniqueStr(info.EditionTags, tag)
-		}
-		baseCur = strings.TrimRight(candidate, " ·-_/：:．。、,，")
-	}
-
-	basePart, seqNum, seqKind := extractTrailingSequel(baseCur)
+	basePart, seqNum, seqKind := extractTrailingSequel(cur)
 	info.BaseNorm = compactTitleKey(basePart)
 	info.SequelNum = seqNum
 	info.SequelKind = seqKind
@@ -230,70 +172,161 @@ func extractTrailingSequel(title string) (string, int, sequelKind) {
 	if title == "" {
 		return "", 0, sequelNone
 	}
-
-	if m := sequelUnitRe.FindStringSubmatch(title); len(m) == 4 {
-		base := strings.TrimSpace(m[1])
-		num, ok := parseChineseOrArabicInt(m[2])
-		if base != "" && ok && num > 0 && num <= 50 {
-			return base, num, mapUnitToSequelKind(m[3])
-		}
+	if base, num, kind, ok := splitUnitSequel(title); ok {
+		return base, num, kind
 	}
+	if base, num, kind, ok := splitLexicalSequel(title); ok {
+		return base, num, kind
+	}
+	if base, num, ok := splitBareSequel(title); ok {
+		return base, num, sequelBare
+	}
+	return title, 0, sequelNone
+}
+
+func splitUnitSequel(title string) (string, int, sequelKind, bool) {
+	s := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(title), ")]】"))
+	runes := []rune(s)
+	if len(runes) < 2 {
+		return "", 0, sequelNone, false
+	}
+	kind, isUnit := sequelUnitKind[runes[len(runes)-1]]
+	if !isUnit {
+		return "", 0, sequelNone, false
+	}
+	base, numRaw, marked, separated, ok := takeTrailingNumber(string(runes[:len(runes)-1]))
+	if !ok {
+		return "", 0, sequelNone, false
+	}
+	num, parsed := parseChineseOrArabicInt(numRaw)
+	if !parsed || num <= 0 || num > 50 {
+		return "", 0, sequelNone, false
+	}
+	if !marked && (!isASCIIDigits(numRaw) || asciiNumberGlued(base, separated, numRaw)) {
+		return "", 0, sequelNone, false
+	}
+	return base, num, kind, true
+}
+
+func splitLexicalSequel(title string) (string, int, sequelKind, bool) {
 	if m := sequelEngRe.FindStringSubmatch(title); len(m) == 4 {
 		base := strings.TrimSpace(m[1])
 		num, err := strconv.Atoi(m[3])
 		if base != "" && err == nil && num > 0 && num <= 50 {
 			kind := sequelSeason
-			if strings.EqualFold(m[2], "part") {
+			switch {
+			case strings.EqualFold(m[2], "part"):
 				kind = sequelPart
-			} else if strings.HasPrefix(strings.ToLower(m[2]), "vol") {
+			case strings.HasPrefix(strings.ToLower(m[2]), "vol"):
 				kind = sequelArc
 			}
-			return base, num, kind
+			return base, num, kind, true
 		}
 	}
 	if m := sequelShortSRe.FindStringSubmatch(title); len(m) == 3 {
 		base := strings.TrimSpace(m[1])
 		num, err := strconv.Atoi(m[2])
 		if base != "" && err == nil && num > 0 && num <= 50 {
-			return base, num, sequelSeason
+			return base, num, sequelSeason, true
 		}
 	}
 	if m := sequelRomanRe.FindStringSubmatch(title); len(m) == 3 {
 		base := strings.TrimSpace(m[1])
 		if num, ok := romanMap[strings.ToLower(m[2])]; ok && base != "" {
-			return base, num, sequelBare
+			return base, num, sequelBare, true
 		}
 	}
-	if m := sequelBareNumRe.FindStringSubmatch(title); len(m) == 3 {
-		base := strings.TrimSpace(m[1])
-		num, err := strconv.Atoi(m[2])
-		// 仅允许合理的续作序号（1..30），且紧贴在主体后时要求主体末字符非 ASCII 字母（排除 mp3/ps5/h264 等型号词）
-		if base != "" && err == nil && num >= 1 && num <= 30 {
-			runes := []rune(base)
-			last := runes[len(runes)-1]
-			if !isASCIIAlpha(last) || strings.HasSuffix(title, " "+m[2]) || strings.ContainsAny(string(title[len(m[1]):len(title)-len(m[2])]), " ·-_/:：") {
-				return base, num, sequelBare
-			}
+	return "", 0, sequelNone, false
+}
+
+// splitBareSequel 只认末尾 1 到 2 位阿拉伯数字。更长的数字是片名的一部分。
+func splitBareSequel(title string) (string, int, bool) {
+	h := []rune(strings.TrimSpace(title))
+	end := len(h)
+	start := end
+	for start > 0 && end-start < 2 && isASCIIDigit(h[start-1]) {
+		start--
+	}
+	if start == end {
+		return "", 0, false
+	}
+	numRaw := string(h[start:end])
+	prefixEnd := start
+	separated := false
+	for prefixEnd > 0 && strings.ContainsRune(titleSeparators, h[prefixEnd-1]) {
+		separated = true
+		prefixEnd--
+	}
+	base := strings.TrimSpace(string(h[:prefixEnd]))
+	num, err := strconv.Atoi(numRaw)
+	if base == "" || err != nil || num < 1 || num > 30 || asciiNumberGlued(base, separated, numRaw) {
+		return "", 0, false
+	}
+	return base, num, true
+}
+
+// takeTrailingNumber 取末尾能解析的最长数字。「第」算序号标记，不算进主体。
+func takeTrailingNumber(head string) (base, numRaw string, marked, separated, ok bool) {
+	h := []rune(strings.TrimSpace(head))
+	if len(h) == 0 {
+		return
+	}
+	end := len(h)
+	start := end
+	for start > 0 {
+		if _, parsed := parseChineseOrArabicInt(string(h[start-1 : end])); !parsed {
+			break
+		}
+		start--
+	}
+	if start == end {
+		return
+	}
+	numRaw = string(h[start:end])
+	prefix := h[:start]
+	for len(prefix) > 0 && prefix[len(prefix)-1] == ' ' {
+		prefix = prefix[:len(prefix)-1]
+	}
+	if len(prefix) > 0 && prefix[len(prefix)-1] == '第' {
+		marked = true
+		prefix = prefix[:len(prefix)-1]
+	}
+	rawPrefix := string(prefix)
+	trimmed := strings.TrimRight(rawPrefix, titleTokenTrim)
+	base = strings.TrimSpace(trimmed)
+	if base == "" {
+		return "", "", false, false, false
+	}
+	return base, numRaw, marked, trimmed != rawPrefix, true
+}
+
+// asciiNumberGlued 为真表示数字粘在英文或更长数字上，例如 mp3、2012。
+func asciiNumberGlued(base string, separated bool, numRaw string) bool {
+	if separated || !isASCIIDigits(numRaw) {
+		return false
+	}
+	runes := []rune(base)
+	if len(runes) == 0 {
+		return false
+	}
+	last := runes[len(runes)-1]
+	return isASCIIAlpha(last) || isASCIIDigit(last)
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !isASCIIDigit(r) {
+			return false
 		}
 	}
-	return title, 0, sequelNone
+	return true
 }
 
 func isASCIIAlpha(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-}
-
-func mapUnitToSequelKind(unit string) sequelKind {
-	switch unit {
-	case "季":
-		return sequelSeason
-	case "部":
-		return sequelPart
-	case "期":
-		return sequelIssue
-	default:
-		return sequelArc
-	}
 }
 
 func parseChineseOrArabicInt(raw string) (int, bool) {
@@ -334,13 +367,4 @@ func parseChineseOrArabicInt(raw string) (int, bool) {
 	}
 	total += section + number
 	return total, total > 0
-}
-
-func appendUniqueStr(list []string, item string) []string {
-	for _, v := range list {
-		if v == item {
-			return list
-		}
-	}
-	return append(list, item)
 }

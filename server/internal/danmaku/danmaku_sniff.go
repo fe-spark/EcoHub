@@ -175,26 +175,6 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 	return val.(sniffResult)
 }
 
-// dandanMatch 搜索匹配到的分集与诊断信息
-type dandanMatch struct {
-	EpisodeID    int64
-	AnimeTitle   string
-	EpisodeTitle string
-	Basis        string
-	Reason       string
-	Candidates   []string
-}
-
-type dandanEpisode struct {
-	EpisodeID    int64  `json:"episodeId"`
-	EpisodeTitle string `json:"episodeTitle"`
-}
-
-type dandanAnime struct {
-	AnimeTitle string          `json:"animeTitle"`
-	Episodes   []dandanEpisode `json:"episodes"`
-}
-
 // danmakuHTTPClient 按后台「网络代理」的弹幕模块开关选择出口：
 // 代理开启且弹幕模块开启时走代理，否则用共享直连 Transport（不读 HTTPS_PROXY 等环境变量）。
 // 播放页嗅探和后台「测试」都经过这里。
@@ -262,7 +242,7 @@ func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, tar
 		return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口报错：" + truncateRunes(res.ErrorMessage, 60)}
 	}
 	if len(res.Animes) == 0 {
-		return dandanMatch{}, nil
+		return dandanMatch{Candidates: []string{}}, nil
 	}
 
 	candidates := make([]string, 0, min(len(res.Animes), 20))
