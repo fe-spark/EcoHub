@@ -1,3 +1,21 @@
+Release **v3.2.6**, image `ghcr.io/fe-spark/ecohub:v3.2.6` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- First startup automatically adds `manual_mode`, `auto_scrape`, and `filter_unscraped` to `banner_quick_configs` along with `banner_slots.tmdb_id`.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.6 changes
+
+- **Unified banner settings & manual mode isolation**: consolidate strategy, category quotas, `autoSync`, `autoScrape`, and `filterUnscraped` into Banner Settings with backup export/import support; add `manualMode` to restrict sites to manual arrangement/scraping and isolate them from auto-rearrange and global TMDB config updates.
+- **On-demand TMDB scraping & live SSE progress**: add high-confidence TMDB auto-matching (normalized title/subtitle match, media-type check, and ±1 year tolerance) across quick-generate, slot film replacement, and auto-rearrange, with live SSE progress streaming via `/api/manage/banners/progress-stream`.
+- **Per-slot scrape state & full reset rearrange**: determine banner scraped status and filtering strictly from each slot's own `tmdb_id` without inheriting library-wide scrape history, add full slot reset when confirming clear-and-rearrange, and serialize per-source sync workers with immediate stop checks when `manualMode` or `autoScrape` changes.
+
+---
+
 Release **v3.2.5**, image `ghcr.io/fe-spark/ecohub:v3.2.5` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English

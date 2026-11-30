@@ -1,3 +1,21 @@
+正式版 **v3.2.6**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.6`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- 首次启动自动补充 `banner_quick_configs` 表的 `manual_mode`、`auto_scrape`、`filter_unscraped` 字段及 `banner_slots.tmdb_id` 列，无需停服锁表。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.6 更新内容
+
+- **独立轮播设置与手动模式隔离**：将排片策略、分类配额、自动重排（`autoSync`）、排片后自动 TMDB 刮削（`autoScrape`）与过滤未刮削影片（`filterUnscraped`）收口至轮播设置并支持配置备份导入导出；新增手动排片开关（`manualMode`），开启后仅允许手动排片与手动刮削，隔离自动重排、后台刮削与全局 TMDB 配置变更。
+- **按需 TMDB 刮削与实时进度**：新增高置信度 TMDB 自动匹配（支持片名/副标题精确匹配、类型一致与年份 ±1 容差），一键排片、换片与采集自动重排按需补全，并通过 `/api/manage/banners/progress-stream` SSE 实时推送排片与刮削进度。
+- **槽位独立判定与清空重排**：轮播“已刮削”状态与前台过滤严格按轮播槽位自身 `tmdb_id` 独立判定，不再继承片库历史刮削状态；弹窗确认“清空重排”支持全量重置旧槽位覆盖项与 `tmdb_id` 后再重排，并强化单站/批量排片串行互斥与后台刮削开关即时中止。
+
+---
+
 正式版 **v3.2.5**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.5`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
