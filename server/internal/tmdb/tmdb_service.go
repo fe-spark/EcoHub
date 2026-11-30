@@ -8,9 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"server/internal/model"
@@ -21,6 +21,18 @@ import (
 type TMDBService struct{}
 
 var TMDBSvc = new(TMDBService)
+
+var (
+	configUpdatedHookMu sync.RWMutex
+	configUpdatedHook   func()
+)
+
+// RegisterConfigUpdatedHook 注册 TMDB 全局配置保存成功后的回调（由 bootstrap 装配）。
+func RegisterConfigUpdatedHook(fn func()) {
+	configUpdatedHookMu.Lock()
+	configUpdatedHook = fn
+	configUpdatedHookMu.Unlock()
+}
 
 const (
 	httpTimeout             = 8 * time.Second
@@ -42,24 +54,6 @@ func readLimitedTMDBBody(r io.Reader, limit int64) ([]byte, error) {
 
 var (
 	tmdbAPIBaseURL = "https://api.themoviedb.org/3"
-)
-
-var (
-	// 清洗影视标题中常见的噪音标签
-	noiseRegexes = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\[.*?\]`),
-		regexp.MustCompile(`(?i)【.*?】`),
-		regexp.MustCompile(`(?i)[（(]?\b(4k|1080p|720p|2160p|hd|bd|tc|ts|dvd|web-dl|bluray|uhd|remux|h264|h265|x264|x265|hevc|aac)\b[）)]?`),
-		regexp.MustCompile(`(?i)[0-9]+(帧|fps)`),
-		regexp.MustCompile(`(?i)[-_—·\s\x{3000}]*(预告片|预告|先导片|先导预告|片花|花絮|特辑|彩蛋|幕后|采访|纯享版|精编版|精华版|速看版|解说版|正片)`),
-		regexp.MustCompile(`(?i)[-_—·\s\x{3000}]+(trailer|teaser|pv|preview|sp)\b`),
-		regexp.MustCompile(`(?i)[-_—·\s\x{3000}]*(普通话版|普通话|国粤双语|国语版|国语|粤语版|粤语|英语版|原声版|中配版|中配|配音版|译制版|重制版|重置版|真人版|剧场版|电影版|特别篇)`),
-		regexp.MustCompile(`(?i)[-_—·\s\x{3000}]*(动态漫画|动态漫|有声漫|短剧|微短剧|竖屏剧)`),
-		regexp.MustCompile(`(?i)(中文字幕|中英双字|双语字幕|抢先版|枪版|高清版|超清版|蓝光版|完整版|未删减版|无删减版|未删减|无删减|修复版|加长版|导演剪辑版|公映版)`),
-		regexp.MustCompile(`(?i)(第[0-9一二三四五六七八九十]+[集期话]|更新至[0-9]+[集期话]|全[0-9]+[集期话]|完结|连载中|(Episode|EP)[0-9]+)`),
-	}
-	bracketYearRegex   = regexp.MustCompile(`[（(]\s*(19\d{2}|20\d{2})\s*[）)]`)
-	emptyBracketsRegex = regexp.MustCompile(`[（(]\s*[）)]|[【\[]\s*[】\]]`)
 )
 
 func getHTTPClient() (*http.Client, error) {
@@ -129,6 +123,12 @@ func (s *TMDBService) UpdateConfig(cfg model.TMDBConfig) error {
 	if err := SaveTMDBConfig(cfg); err != nil {
 		return err
 	}
+	configUpdatedHookMu.RLock()
+	hook := configUpdatedHook
+	configUpdatedHookMu.RUnlock()
+	if hook != nil {
+		hook()
+	}
 
 	return nil
 }
@@ -176,31 +176,6 @@ func (s *TMDBService) TestConnection(cfg model.TMDBConfig) error {
 	return nil
 }
 
-// prepareManualSearch 只去掉采集噪音。片名正文里的数字保留，仅提取括号中的年份。
-func prepareManualSearch(query, year string) (string, string) {
-	rawQuery := strings.TrimSpace(query)
-	searchQuery := rawQuery
-	detectedYear := ""
-	if match := bracketYearRegex.FindStringSubmatch(searchQuery); len(match) > 1 {
-		detectedYear = match[1]
-		searchQuery = bracketYearRegex.ReplaceAllString(searchQuery, " ")
-	}
-	for _, reg := range noiseRegexes {
-		searchQuery = reg.ReplaceAllString(searchQuery, " ")
-	}
-	searchQuery = emptyBracketsRegex.ReplaceAllString(searchQuery, " ")
-	searchQuery = strings.Trim(searchQuery, " \t\r\n\u3000-_·—:：.~～〜!！?？")
-	searchQuery = regexp.MustCompile(`[\s\x{3000}]+`).ReplaceAllString(searchQuery, " ")
-	if searchQuery == "" {
-		searchQuery = rawQuery
-	}
-	year = strings.TrimSpace(year)
-	if year == "" {
-		year = detectedYear
-	}
-	return searchQuery, year
-}
-
 // Search 供刮削弹窗检索。只去噪，并严格使用调用方传入的年份，只请求一次。
 func (s *TMDBService) Search(query, year, mediaType string) ([]model.TMDBCandidate, error) {
 	cfg, err := GetTMDBConfig()
@@ -211,10 +186,13 @@ func (s *TMDBService) Search(query, year, mediaType string) ([]model.TMDBCandida
 		return nil, errors.New("尚未配置或未启用 TMDB 刮削功能，请前往「系统设置 → 刮削配置」完成设置")
 	}
 	searchQuery, year := prepareManualSearch(query, year)
-	return s.fetchTMDBCandidates(cfg, searchQuery, year, mediaType)
+	return s.fetchTMDBCandidates(context.Background(), cfg, searchQuery, year, mediaType)
 }
 
-func (s *TMDBService) fetchTMDBCandidates(cfg model.TMDBConfig, kw, year, mediaType string) ([]model.TMDBCandidate, error) {
+func (s *TMDBService) fetchTMDBCandidates(ctx context.Context, cfg model.TMDBConfig, kw, year, mediaType string) ([]model.TMDBCandidate, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	kw = strings.TrimSpace(kw)
 	if kw == "" {
 		return nil, nil
@@ -246,7 +224,7 @@ func (s *TMDBService) fetchTMDBCandidates(cfg model.TMDBConfig, kw, year, mediaT
 	}
 
 	reqURL := fmt.Sprintf("%s%s?%s", tmdbAPIBaseURL, endpoint, qVals.Encode())
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -346,6 +324,14 @@ func parseCandidates(results []model.RawTMDBItem, mediaType, filterYear, imagePr
 
 // FetchDetail 拉取影片/剧集详情与演职员表
 func (s *TMDBService) FetchDetail(tmdbID int64, mediaType string) (*model.TMDBDetail, error) {
+	return s.FetchDetailCtx(context.Background(), tmdbID, mediaType)
+}
+
+// FetchDetailCtx 支持传入上下文的 TMDB 详情拉取入口。
+func (s *TMDBService) FetchDetailCtx(ctx context.Context, tmdbID int64, mediaType string) (*model.TMDBDetail, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg, err := GetTMDBConfig()
 	if err != nil {
 		return nil, err
@@ -369,7 +355,7 @@ func (s *TMDBService) FetchDetail(tmdbID int64, mediaType string) (*model.TMDBDe
 	qVals.Set("append_to_response", "credits")
 
 	reqURL := fmt.Sprintf("%s/%s/%d?%s", tmdbAPIBaseURL, mediaType, tmdbID, qVals.Encode())
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

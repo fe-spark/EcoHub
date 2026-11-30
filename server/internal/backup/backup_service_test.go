@@ -104,10 +104,12 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 		},
 		[]model.BannerQuickConfigBackup{
 			{
-				SourceId: srcList[0].Id,
-				Strategy: "douban",
-				Quotas:   []model.BannerQuickQuota{{CategoryID: 1, Count: 2}, {CategoryID: 2, Count: 1}},
-				AutoSync: true,
+				SourceId:        srcList[0].Id,
+				Strategy:        "douban",
+				Quotas:          []model.BannerQuickQuota{{CategoryID: 1, Count: 2}, {CategoryID: 2, Count: 1}},
+				AutoSync:        true,
+				AutoScrape:      true,
+				FilterUnscraped: true,
 			},
 		},
 	); err != nil {
@@ -180,6 +182,8 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 		backup.BannerQuickConfigs[0].SourceId != srcList[0].Id ||
 		backup.BannerQuickConfigs[0].Strategy != "douban" ||
 		!backup.BannerQuickConfigs[0].AutoSync ||
+		!backup.BannerQuickConfigs[0].AutoScrape ||
+		!backup.BannerQuickConfigs[0].FilterUnscraped ||
 		len(backup.BannerQuickConfigs[0].Quotas) != 2 {
 		t.Fatalf("banner quick configs export mismatch: %+v", backup.BannerQuickConfigs)
 	}
@@ -340,13 +344,17 @@ func TestImportConfig_BannerQuickConfigsRoundTrip(t *testing.T) {
 					{CategoryID: 0, Count: 2},  // 非法分类应忽略
 					{CategoryID: 2, Count: 0},  // 数量为 0 应忽略
 				},
-				AutoSync: true,
+				AutoSync:        true,
+				AutoScrape:      true,
+				FilterUnscraped: true,
 			},
 			{
 				SourceId: "missing_src",
 				Strategy: "hot",
 				Quotas:   []model.BannerQuickQuota{{CategoryID: 1, Count: 1}},
-				AutoSync: true,
+				AutoSync:        true,
+				AutoScrape:      true,
+				FilterUnscraped: true,
 			},
 		},
 	}
@@ -358,7 +366,7 @@ func TestImportConfig_BannerQuickConfigsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].SourceId != "srcA" || got[0].Strategy != "score" || !got[0].AutoSync {
+	if len(got) != 1 || got[0].SourceId != "srcA" || got[0].Strategy != "score" || !got[0].AutoSync || !got[0].AutoScrape || !got[0].FilterUnscraped {
 		t.Fatalf("unexpected imported quick configs: %+v", got)
 	}
 	if len(got[0].Quotas) != 1 || got[0].Quotas[0].CategoryID != 1 || got[0].Quotas[0].Count != banner.MaxBannerQuota {

@@ -14,7 +14,7 @@ import {
 } from "@ant-design/icons";
 import { API_CONFLICT, ApiPut } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
-import { BannerListView, BannerQuickQuota, BannerRecord } from "./types";
+import { BannerListView, BannerRecord } from "./types";
 import { deckItemFields } from "./banner-modal-utils";
 import { QUICK_STRATEGY_LABEL, QuickStrategy } from "./banner-quick-config";
 import BannerQuickCard from "./banner-quick-card";
@@ -28,8 +28,7 @@ interface BannerQuickDrawerProps {
   revision: string;
   deck: BannerRecord[];
   strategy: QuickStrategy;
-  quotas: BannerQuickQuota[];
-  autoSync: boolean;
+  redoing?: boolean;
   tmdbEnabled?: boolean;
   onClose: () => void;
   onRedo: () => void;
@@ -47,8 +46,7 @@ export default function BannerQuickDrawer({
   revision,
   deck,
   strategy,
-  quotas,
-  autoSync,
+  redoing = false,
   tmdbEnabled = false,
   onClose,
   onRedo,
@@ -98,8 +96,10 @@ export default function BannerQuickDrawer({
       pendingScrape: true,
       scrapeState: "scraped",
     };
-    if (data.id || data.tmdbId) {
-      patch.tmdbId = Number(data.id || data.tmdbId);
+    const nextTmdbId = Number(data.id || data.tmdbId);
+    if (nextTmdbId > 0) {
+      patch.tmdbId = nextTmdbId;
+      patch.isScraped = true;
     }
     if (data.mediaType) {
       patch.mediaType = data.mediaType;
@@ -163,9 +163,6 @@ export default function BannerQuickDrawer({
         sourceId,
         revision,
         items: deck.map(deckItemFields),
-        strategy,
-        quotas,
-        autoSync,
       });
       if (resp.code === 0 && resp.data) {
         message.success("发布成功");
@@ -205,16 +202,16 @@ export default function BannerQuickDrawer({
       }
       extra={
         <Space size={8}>
-          <Button onClick={onClose} disabled={publishing}>
+          <Button onClick={onClose} disabled={publishing || redoing}>
             取消
           </Button>
-          <Button onClick={onRedo} disabled={publishing}>
+          <Button loading={redoing} disabled={publishing} onClick={onRedo}>
             重新排片
           </Button>
           <Button
             type="primary"
             loading={publishing}
-            disabled={publishing || deck.length === 0}
+            disabled={publishing || redoing || deck.length === 0}
             onClick={() => void handlePublish()}
           >
             发布
@@ -248,7 +245,7 @@ export default function BannerQuickDrawer({
               index={idx}
               total={deck.length}
               isScrapingThis={false}
-              isAnyBusy={publishing}
+              isAnyBusy={publishing || redoing}
               onMove={handleMove}
               onRemove={handleRemove}
               onScrape={tmdbEnabled ? handleSingleScrape : undefined}

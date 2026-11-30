@@ -63,11 +63,28 @@ export type BannerQuickQuota = {
   count: number;
 };
 
+export type BannerTaskProgress = {
+  sourceId: string;
+  phase: "idle" | "arranging" | "scraping" | "done" | "error";
+  total: number;
+  current: number;
+  scraped: number;
+  linked: number;
+  failed: number;
+  message?: string;
+  updatedAt?: number;
+};
+
 export type BannerQuickConfigData = {
-  strategy: "latest" | "hot" | "score" | "random" | "douban";
+  strategy: "latest" | "hot" | "score" | "random" | "douban" | "";
   quotas: BannerQuickQuota[];
+  manualMode?: boolean;
   autoSync: boolean;
+  autoScrape: boolean;
+  filterUnscraped: boolean;
   lastSyncedAt?: string;
+  rearranged?: boolean;
+  syncWarning?: string;
 };
 
 export type BannerListView = {
@@ -87,6 +104,7 @@ export type BannerSyncResult = {
 
 export type BannerSkipped = {
   categoryId: number;
+  categoryName?: string;
   reason: "not_site_category" | "not_enough";
   requested: number;
   got: number;
@@ -129,7 +147,6 @@ export type FilmOption = {
   actor?: string;
   label: string;
   value: number;
-  isScraped?: boolean;
   score?: number;
   hits?: number;
 };

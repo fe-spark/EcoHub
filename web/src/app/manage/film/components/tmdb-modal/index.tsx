@@ -113,6 +113,9 @@ export default function TmdbModal({
     setDetailLoading(true);
     // 先赋予基础兜底信息
     setPreviewDetail({
+      id: item.id,
+      tmdbId: item.id,
+      mediaType: item.mediaType,
       name: item.title,
       subTitle: item.originalTitle,
       picture: item.poster,
@@ -128,7 +131,12 @@ export default function TmdbModal({
         type: item.mediaType,
       });
       if (resp.code === 0 && resp.data) {
-        setPreviewDetail(resp.data);
+        setPreviewDetail({
+          ...resp.data,
+          id: resp.data.id || resp.data.tmdbId || item.id,
+          tmdbId: resp.data.tmdbId || resp.data.id || item.id,
+          mediaType: resp.data.mediaType || item.mediaType,
+        });
       }
     } catch {
       // 保持基础数据
@@ -146,8 +154,14 @@ export default function TmdbModal({
     setSubmitting(true);
     try {
       if (onPrefill) {
+        const withIdentity = (raw: any) => ({
+          ...raw,
+          id: raw?.id || raw?.tmdbId || selectedCandidate.id,
+          tmdbId: raw?.tmdbId || raw?.id || selectedCandidate.id,
+          mediaType: raw?.mediaType || selectedCandidate.mediaType,
+        });
         if (previewDetail) {
-          onPrefill(previewDetail, selectedFields);
+          onPrefill(withIdentity(previewDetail), selectedFields);
           onClose();
           return;
         }
@@ -156,7 +170,7 @@ export default function TmdbModal({
           type: selectedCandidate.mediaType,
         });
         if (resp.code === 0 && resp.data) {
-          onPrefill(resp.data, selectedFields);
+          onPrefill(withIdentity(resp.data), selectedFields);
           onClose();
         } else {
           message.error(resp.msg || "获取预填数据失败");

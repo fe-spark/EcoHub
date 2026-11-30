@@ -25,10 +25,13 @@ func ListAllBannerQuickConfigs() ([]model.BannerQuickConfigBackup, error) {
 	for _, row := range rows {
 		view := decodeQuickConfigRow(row)
 		out = append(out, model.BannerQuickConfigBackup{
-			SourceId: strings.TrimSpace(row.SourceId),
-			Strategy: view.Strategy,
-			Quotas:   view.Quotas,
-			AutoSync: view.AutoSync,
+			SourceId:        strings.TrimSpace(row.SourceId),
+			Strategy:        view.Strategy,
+			Quotas:          view.Quotas,
+			ManualMode:      view.ManualMode,
+			AutoSync:        view.AutoSync,
+			AutoScrape:      view.AutoScrape,
+			FilterUnscraped: view.AutoScrape && view.FilterUnscraped,
 		})
 	}
 	return out, nil
@@ -50,12 +53,15 @@ func ReplaceAllBannerBackup(slots []model.BannerSlot, configs []model.BannerQuic
 			return err
 		}
 		rows = append(rows, model.BannerQuickConfig{
-			SourceId:      strings.TrimSpace(c.SourceId),
-			Strategy:      strings.TrimSpace(c.Strategy),
-			QuotasJSON:    string(quotasBytes),
-			AutoSync:      c.AutoSync,
-			ConfigVersion: 1,
-			UpdatedAt:     now,
+			SourceId:        strings.TrimSpace(c.SourceId),
+			Strategy:        strings.TrimSpace(c.Strategy),
+			QuotasJSON:      string(quotasBytes),
+			ManualMode:      c.ManualMode,
+			AutoSync:        c.AutoSync,
+			AutoScrape:      c.AutoScrape,
+			FilterUnscraped: c.AutoScrape && c.FilterUnscraped,
+			ConfigVersion:   1,
+			UpdatedAt:       now,
 		})
 	}
 	err = gdb.Transaction(func(tx *gorm.DB) error {

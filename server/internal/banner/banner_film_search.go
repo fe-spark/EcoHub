@@ -26,7 +26,6 @@ type BannerFilmOption struct {
 	Actor        string  `json:"actor"`
 	Score        float64 `json:"score"`
 	Hits         int64   `json:"hits"`
-	IsScraped    bool    `json:"isScraped"`
 }
 
 func escapeBannerLikeNeedle(s string) string {
@@ -235,18 +234,6 @@ func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword, sortField s
 		posterByMid[snap.Mid] = snap
 	}
 
-	scrapedSet := make(map[int64]bool, len(rowMids))
-	if len(rowMids) > 0 {
-		var scrapeMids []int64
-		if err := db.Mdb.WithContext(ctx).Model(&model.FilmTMDBScrape{}).
-			Where("mid IN ? AND tmdb_id > 0", rowMids).
-			Pluck("mid", &scrapeMids).Error; err == nil {
-			for _, mid := range scrapeMids {
-				scrapedSet[mid] = true
-			}
-		}
-	}
-
 	out := make([]BannerFilmOption, 0, len(rows))
 	for _, r := range rows {
 		pic := strings.TrimSpace(r.Picture)
@@ -277,7 +264,6 @@ func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword, sortField s
 			Actor:        strings.TrimSpace(r.Actor),
 			Score:        r.Score,
 			Hits:         r.Hits,
-			IsScraped:    scrapedSet[r.Mid],
 		})
 	}
 	return out, nil

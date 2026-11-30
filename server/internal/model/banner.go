@@ -37,22 +37,31 @@ type BannerQuickQuota struct {
 
 // BannerQuickConfigBackup 配置备份里单个采集站的轮播一键排片配置。
 type BannerQuickConfigBackup struct {
-	SourceId string             `json:"sourceId"`
-	Strategy string             `json:"strategy"`
-	Quotas   []BannerQuickQuota `json:"quotas"`
-	AutoSync bool               `json:"autoSync"`
+	SourceId        string             `json:"sourceId"`
+	Strategy        string             `json:"strategy"`
+	Quotas          []BannerQuickQuota `json:"quotas"`
+	ManualMode      bool               `json:"manualMode"`
+	AutoSync        bool               `json:"autoSync"`
+	AutoScrape      bool               `json:"autoScrape"`
+	FilterUnscraped bool               `json:"filterUnscraped"`
 }
 
 // BannerQuickConfig 采集站的首页轮播一键排片配置。
+// 当 ManualMode 为 true 时，仅手动添加轮播与手动刮削，不自动重排、不自动刮削且不受系统 TMDB 开关影响。
 // 当 AutoSync 为 true 时，每次采集完成后按该配置中的排序策略与分类配额自动重新排片。
+// 当 AutoScrape 为 true 且系统已启用 TMDB 时，手动与自动排片完成后为未刮削影片补全 TMDB 元数据；
+// 当同时开启 FilterUnscraped 时，仅保留并展示已刮削成功的影片。
 type BannerQuickConfig struct {
-	SourceId      string     `gorm:"primaryKey;size:32" json:"sourceId"`
-	Strategy      string     `gorm:"size:16;not null;default:'hot'" json:"strategy"`
-	QuotasJSON    string     `gorm:"type:text;not null" json:"-"`
-	AutoSync      bool       `gorm:"not null;default:false" json:"autoSync"`
-	ConfigVersion int64      `gorm:"not null;default:1" json:"-"`
-	LastSyncedAt  *time.Time `json:"lastSyncedAt,omitempty"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
+	SourceId        string     `gorm:"primaryKey;size:32" json:"sourceId"`
+	Strategy        string     `gorm:"size:16;not null;default:'hot'" json:"strategy"`
+	QuotasJSON      string     `gorm:"type:text;not null" json:"-"`
+	ManualMode      bool       `gorm:"not null;default:false" json:"manualMode"`
+	AutoSync        bool       `gorm:"not null;default:false" json:"autoSync"`
+	AutoScrape      bool       `gorm:"not null;default:false" json:"autoScrape"`
+	FilterUnscraped bool       `gorm:"not null;default:false" json:"filterUnscraped"`
+	ConfigVersion   int64      `gorm:"not null;default:1" json:"-"`
+	LastSyncedAt    *time.Time `json:"lastSyncedAt,omitempty"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
 }
 
 func (BannerQuickConfig) TableName() string {

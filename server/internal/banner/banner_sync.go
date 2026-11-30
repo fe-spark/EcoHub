@@ -2,21 +2,13 @@ package banner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"server/internal/film/catalog"
 	"server/internal/infra/syslog"
 	"server/internal/sourcecatalog"
-)
-
-var (
-	bannerAutoSyncMu      sync.Mutex
-	bannerAutoSyncRunning bool
-	bannerAutoSyncPending bool
 )
 
 // BannerSyncResult 手动触发按配置重新排片的返回结果。
@@ -55,154 +47,237 @@ func (s *BannerService) EnsureDefaultPrimaryBannerConfig(ctx context.Context) er
 		return err
 	}
 	if created {
-		syslog.Infof("[Banner] 已按主站分类初始化默认轮播排片配置 source=%s strategy=douban quotas=%d autoSync=true", sourceID, len(cats))
+		syslog.Infof("[Banner] 已按主站分类初始化默认轮播排片配置 source=%s strategy=douban quotas=%d autoSync=true autoScrape=true", sourceID, len(cats))
 	}
 	return nil
 }
 
-// SyncSourceBanner 立即按指定采集站保存的一键排片配置重新排片。
-func (s *BannerService) SyncSourceBanner(ctx context.Context, sourceID string) (BannerSyncResult, error) {
+func (s *BannerService) validateSyncSourceConfig(ctx context.Context, sourceID string) (string, *BannerQuickConfigView, error) {
 	src, _, _, err := resolveBannerSource(sourceID, true)
 	if err != nil {
-		return BannerSyncResult{}, err
+		return "", nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	cfg, err := GetBannerQuickConfig(ctx, src.Id)
 	if err != nil {
-		return BannerSyncResult{}, err
+		return "", nil, err
+	}
+	if cfg != nil && cfg.ManualMode {
+		return "", nil, bannerInputErr("当前为手动排片模式，请先关闭手动排片")
 	}
 	if cfg == nil || len(cfg.Quotas) == 0 {
-		return BannerSyncResult{}, bannerInputErr("当前采集站尚未保存一键排片配置")
+		return "", nil, bannerInputErr("当前采集站尚未保存一键排片配置")
 	}
 	if _, ok := bannerStrategies[strings.TrimSpace(cfg.Strategy)]; !ok {
-		return BannerSyncResult{}, bannerInputErr("当前采集站排片策略配置无效")
+		return "", nil, bannerInputErr("当前采集站排片策略配置无效")
 	}
+	return src.Id, cfg, nil
+}
 
-	syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	slots, skipped, err := generateQuickSlots(syncCtx, src.Id, cfg.Strategy, cfg.Quotas)
+// SyncSourceBanner 立即按指定采集站保存的一键排片配置增量重排（保留同片自定义覆盖项与已刮削标识）。
+func (s *BannerService) SyncSourceBanner(ctx context.Context, sourceID string) (BannerSyncResult, error) {
+	return s.SyncSourceBannerWithReset(ctx, sourceID, false)
+}
+
+// SyncSourceBannerWithReset 立即按指定采集站保存的一键排片配置重新排片；reset 为 true 时清空旧槽位状态后全量重排。
+func (s *BannerService) SyncSourceBannerWithReset(ctx context.Context, sourceID string, reset bool) (BannerSyncResult, error) {
+	src, _, _, err := resolveBannerSource(sourceID, true)
 	if err != nil {
-		syslog.Errorf("[Banner] 手动按配置重排失败 source=%s strategy=%s: %v", src.Id, cfg.Strategy, err)
 		return BannerSyncResult{}, err
 	}
-	if len(slots) == 0 {
-		syslog.Warnf("[Banner] 手动按配置重排未命中可播影片，保留现有轮播 source=%s strategy=%s", src.Id, cfg.Strategy)
-		return BannerSyncResult{}, bannerInputErr("未匹配到可播影片，已保留当前轮播")
+	unlock := lockSourceBannerExec(src.Id)
+	defer unlock()
+
+	resolvedID, cfg, err := s.validateSyncSourceConfig(ctx, src.Id)
+	if err != nil {
+		return BannerSyncResult{}, err
 	}
 
-	dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer dbCancel()
-	guard := &BannerAutoSyncGuard{
-		ExpectedStrategy: cfg.Strategy,
-		ExpectedVersion:  cfg.ConfigVersion,
-		RequireAutoSync:  false,
-	}
-	changed, err := ReplaceBannerSlotsAuto(dbCtx, src.Id, slots, time.Now(), guard)
+	matchedCount, skipped, err := syncConfiguredBannerSlots(ctx, resolvedID, cfg.Strategy, cfg.Quotas, cfg.AutoScrape, cfg.FilterUnscraped, cfg.ConfigVersion, false, reset)
 	if err != nil {
 		if errors.Is(err, ErrBannerAutoSyncStale) {
-			syslog.Warnf("[Banner] 手动重排期间配置已变更，放弃本次覆盖 source=%s", src.Id)
+			syslog.Warnf("[Banner] 手动重排期间配置已变更，放弃本次覆盖 source=%s", resolvedID)
 			return BannerSyncResult{}, bannerInputErr("排片配置在重排期间已被修改，请重试")
 		}
-		syslog.Errorf("[Banner] 手动按配置重排落库失败 source=%s strategy=%s: %v", src.Id, cfg.Strategy, err)
 		return BannerSyncResult{}, err
 	}
-	syslog.Infof("[Banner] 手动按配置重排完成 source=%s strategy=%s matched=%d updated=%t", src.Id, cfg.Strategy, len(slots), changed)
-	view, err := s.List(src.Id)
+	view, err := s.List(resolvedID)
 	if err != nil {
 		return BannerSyncResult{}, err
 	}
 	return BannerSyncResult{
 		View:         view,
-		MatchedCount: len(slots),
+		MatchedCount: matchedCount,
 		Skipped:      skipped,
 	}, nil
 }
 
-// SyncAllAutoBanners 在采集及检索封口完成后，按各站点已保存的排片策略与配额自动重新排片（串行防重入，连续触发自动合并）。
-func (s *BannerService) SyncAllAutoBanners() {
-	bannerAutoSyncMu.Lock()
-	if bannerAutoSyncRunning {
-		bannerAutoSyncPending = true
-		bannerAutoSyncMu.Unlock()
-		return
+// SyncSourceBannerAsync 校验已保存配置后立即在后台按配置增量重排并推送 SSE 进度。
+func (s *BannerService) SyncSourceBannerAsync(ctx context.Context, sourceID string) error {
+	return s.SyncSourceBannerAsyncWithReset(ctx, sourceID, false)
+}
+
+// SyncSourceBannerAsyncWithReset 校验已保存配置后立即在后台按配置重排；reset 为 true 时不继承旧槽位覆盖与刮削标识。
+func (s *BannerService) SyncSourceBannerAsyncWithReset(ctx context.Context, sourceID string, reset bool) error {
+	resolvedID, _, err := s.validateSyncSourceConfig(ctx, sourceID)
+	if err != nil {
+		return err
 	}
-	bannerAutoSyncRunning = true
-	bannerAutoSyncMu.Unlock()
-	defer func() {
-		bannerAutoSyncMu.Lock()
-		bannerAutoSyncRunning = false
-		bannerAutoSyncPending = false
-		bannerAutoSyncMu.Unlock()
-	}()
+	publishBannerProgress(BannerTaskProgress{
+		SourceId: resolvedID,
+		Phase:    "arranging",
+	})
+	scheduleSourceBannerSync(resolvedID, reset)
+	return nil
+}
 
-	for {
-		listCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		configs, err := ListAutoSyncBannerConfigs(listCtx)
-		cancel()
-		if err != nil {
-			syslog.Errorf("[Banner] 查询自动排片配置失败: %v", err)
-		} else if len(configs) > 0 {
-			syslog.Infof("[Banner] 开始执行采集后自动重排 sites=%d", len(configs))
-			for _, cfg := range configs {
-				sourceID := strings.TrimSpace(cfg.SourceId)
-				strategy := strings.TrimSpace(cfg.Strategy)
-				if sourceID == "" || sourcecatalog.IsSourceDeleting(sourceID) {
-					syslog.Warnf("[Banner] 跳过采集后自动重排：采集站不可用或正在删除 source=%s", sourceID)
-					continue
-				}
-				if _, ok := bannerStrategies[strategy]; !ok {
-					syslog.Warnf("[Banner] 跳过采集后自动重排：排片策略无效 source=%s strategy=%s", sourceID, strategy)
-					continue
-				}
-				if _, _, _, err := resolveBannerSource(sourceID, true); err != nil {
-					syslog.Warnf("[Banner] 跳过采集后自动重排：解析采集站失败 source=%s: %v", sourceID, err)
-					continue
-				}
-				var quotas []BannerQuota
-				if err := json.Unmarshal([]byte(cfg.QuotasJSON), &quotas); err != nil || len(quotas) == 0 {
-					syslog.Warnf("[Banner] 跳过采集后自动重排：分类配额配置无效 source=%s", sourceID)
-					continue
-				}
-				syncCtx, syncCancel := context.WithTimeout(context.Background(), 15*time.Second)
-				slots, _, err := generateQuickSlots(syncCtx, sourceID, strategy, quotas)
-				syncCancel()
-				if err != nil {
-					syslog.Errorf("[Banner] 采集后自动重排失败 source=%s strategy=%s: %v", sourceID, strategy, err)
-					continue
-				}
-				if len(slots) == 0 {
-					syslog.Warnf("[Banner] 采集后自动重排未命中可播影片，保留现有轮播 source=%s strategy=%s", sourceID, strategy)
-					continue
-				}
-				dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
-				guard := &BannerAutoSyncGuard{
-					ExpectedStrategy: strategy,
-					ExpectedVersion:  cfg.ConfigVersion,
-					RequireAutoSync:  true,
-				}
-				changed, err := ReplaceBannerSlotsAuto(dbCtx, sourceID, slots, time.Now(), guard)
-				dbCancel()
-				if err != nil {
-					if errors.Is(err, ErrBannerAutoSyncStale) {
-						syslog.Infof("[Banner] 自动重排期间配置已变更或关闭，跳过覆盖 source=%s strategy=%s", sourceID, strategy)
-						continue
-					}
-					syslog.Errorf("[Banner] 采集后自动重排落库失败 source=%s strategy=%s: %v", sourceID, strategy, err)
-					continue
-				}
-				syslog.Infof("[Banner] 采集后自动重排完成 source=%s strategy=%s matched=%d updated=%t", sourceID, strategy, len(slots), changed)
-			}
+type quickSettingsSyncMode int
+
+const (
+	quickSettingsSyncSkip quickSettingsSyncMode = iota
+	quickSettingsSyncBlocking
+	quickSettingsSyncAsync
+)
+
+// SaveQuickSettings 保存指定采集站的轮播设置并同步重排（供服务端测试与同步流程调用）。
+func (s *BannerService) SaveQuickSettings(ctx context.Context, sourceID string, in BannerQuickSettingsInput) (*BannerQuickConfigView, error) {
+	return s.saveQuickSettings(ctx, sourceID, in, quickSettingsSyncBlocking)
+}
+
+// SaveQuickSettingsAsync 保存指定采集站的轮播设置后立即返回，重排与刮削通过后台队列与 SSE 推进。
+func (s *BannerService) SaveQuickSettingsAsync(ctx context.Context, sourceID string, in BannerQuickSettingsInput) (*BannerQuickConfigView, error) {
+	return s.saveQuickSettings(ctx, sourceID, in, quickSettingsSyncAsync)
+}
+
+// SaveQuickSettingsOnly 仅保存指定采集站的轮播设置，不立即重排，供前端先保存后询问是否清空重排。
+func (s *BannerService) SaveQuickSettingsOnly(ctx context.Context, sourceID string, in BannerQuickSettingsInput) (*BannerQuickConfigView, error) {
+	return s.saveQuickSettings(ctx, sourceID, in, quickSettingsSyncSkip)
+}
+
+func (s *BannerService) saveQuickSettings(ctx context.Context, sourceID string, in BannerQuickSettingsInput, mode quickSettingsSyncMode) (*BannerQuickConfigView, error) {
+	src, _, _, err := resolveBannerSource(sourceID, true)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := SaveBannerQuickSettings(ctx, src.Id, in)
+	if err != nil {
+		return nil, err
+	}
+	syslog.Infof("[Banner] 保存轮播设置 source=%s manualMode=%t strategy=%s quotas=%d autoSync=%t autoScrape=%t filterUnscraped=%t mode=%d",
+		src.Id, cfg.ManualMode, cfg.Strategy, len(cfg.Quotas), cfg.AutoSync, cfg.AutoScrape, cfg.FilterUnscraped, mode)
+	if cfg.ManualMode {
+		cancelBannerTMDBEnrich(src.Id)
+		clearBannerProgress(src.Id)
+		return cfg, nil
+	}
+	if !cfg.AutoScrape {
+		cancelBannerTMDBEnrich(src.Id)
+	}
+	if mode == quickSettingsSyncSkip {
+		return cfg, nil
+	}
+	if strings.TrimSpace(cfg.Strategy) != "" && len(cfg.Quotas) > 0 {
+		if mode == quickSettingsSyncAsync {
+			publishBannerProgress(BannerTaskProgress{
+				SourceId: src.Id,
+				Phase:    "arranging",
+			})
+			scheduleSourceBannerSync(src.Id, false)
+		} else if _, syncErr := s.SyncSourceBanner(ctx, src.Id); syncErr != nil {
+			syslog.Warnf("[Banner] 保存轮播设置后立即重排跳过 source=%s: %v", src.Id, syncErr)
+			cfg.SyncWarning = syncErr.Error()
+		} else {
+			cfg.Rearranged = true
 		}
+	} else if in.AutoScrape != nil && *in.AutoScrape && isGlobalTMDBReady() {
+		if slots, listErr := ListBannerSlotsCtx(ctx, src.Id); listErr == nil && len(slots) > 0 {
+			scheduleBannerTMDBEnrich(src.Id, slots)
+		}
+	}
+	return cfg, nil
+}
 
-		bannerAutoSyncMu.Lock()
-		if !bannerAutoSyncPending {
-			bannerAutoSyncRunning = false
-			bannerAutoSyncMu.Unlock()
+func syncConfiguredBannerSlots(
+	ctx context.Context,
+	sourceID, strategy string,
+	quotas []BannerQuota,
+	autoScrape, filterUnscrapedCfg bool,
+	configVersion int64,
+	requireAutoSync, resetSlots bool,
+) (int, []BannerSkipped, error) {
+	publishBannerProgress(BannerTaskProgress{
+		SourceId: sourceID,
+		Phase:    "arranging",
+	})
+	failProgress := func(err error) {
+		if errors.Is(err, ErrBannerAutoSyncStale) {
+			clearBannerProgress(sourceID)
 			return
 		}
-		bannerAutoSyncPending = false
-		bannerAutoSyncMu.Unlock()
+		publishBannerProgress(BannerTaskProgress{
+			SourceId: sourceID,
+			Phase:    "error",
+			Message:  err.Error(),
+		})
 	}
+	syncCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	slots, skipped, err := generateQuickSlots(syncCtx, sourceID, strategy, quotas)
+	if err != nil {
+		failProgress(err)
+		return 0, nil, err
+	}
+	if len(slots) == 0 {
+		err := bannerInputErr("未匹配到可播影片，已保留当前轮播")
+		failProgress(err)
+		return 0, nil, err
+	}
+	tmdbReady := isGlobalTMDBReady()
+	filterUnscraped := autoScrape && filterUnscrapedCfg && tmdbReady
+	if filterUnscraped {
+		enrichSlotsSync(syncCtx, sourceID, slots, false, true)
+		slots = filterScrapedSlots(syncCtx, slots)
+		if len(slots) == 0 {
+			err := bannerInputErr("未匹配到已刮削成功的影片，已保留当前轮播")
+			failProgress(err)
+			return 0, nil, err
+		}
+	}
+
+	dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dbCancel()
+	guard := &BannerAutoSyncGuard{
+		ExpectedStrategy: strategy,
+		ExpectedVersion:  configVersion,
+		RequireAutoSync:  requireAutoSync,
+		ResetSlots:       resetSlots,
+	}
+	changed, err := ReplaceBannerSlotsAuto(dbCtx, sourceID, slots, time.Now(), guard)
+	if err != nil {
+		failProgress(err)
+		return 0, nil, err
+	}
+	syslog.Infof("[Banner] 按配置重排完成 source=%s strategy=%s matched=%d updated=%t autoScrape=%t filterUnscraped=%t",
+		sourceID, strategy, len(slots), changed, autoScrape, filterUnscraped)
+	if autoScrape && !filterUnscraped && tmdbReady && len(extractUnscrapedBannerMIDs(slots)) > 0 {
+		scheduleBannerTMDBEnrich(sourceID, slots)
+	} else {
+		publishBannerProgress(BannerTaskProgress{
+			SourceId: sourceID,
+			Phase:    "done",
+		})
+	}
+	return len(slots), skipped, nil
+}
+
+// SyncAllAutoBanners 在采集及检索封口完成后，按各站点已保存的排片策略与配额自动重新排片（串行防重入，连续触发自动合并）。
+func (s *BannerService) SyncAllAutoBanners() {
+	s.runBatchBannerSync(false)
+}
+
+// SyncAllNonManualBanners 在全局 TMDB 刮削配置变更后，对所有非手动排片且已配置策略的站点重新排片一次。
+func (s *BannerService) SyncAllNonManualBanners() {
+	s.runBatchBannerSync(true)
 }

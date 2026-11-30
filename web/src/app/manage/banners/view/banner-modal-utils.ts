@@ -190,7 +190,6 @@ export function bannerRecordToFilmOption(record: BannerRecord | null): FilmOptio
     actor: record.actor || "",
     label: record.name || "",
     value: record.mid,
-    isScraped: Boolean(record.isScraped),
     score: Number(record.library?.score ?? record.score ?? 0),
   };
 }
@@ -237,7 +236,7 @@ export function computeBannerPreview({
   const previewArea = (isReplacingFilm ? selectedFilm?.area : (selectedFilm?.area || currentRow?.area)) || "未知地区";
   const previewDirector = (isReplacingFilm ? selectedFilm?.director : (selectedFilm?.director || currentRow?.director)) || "暂无";
   const previewActor = (isReplacingFilm ? selectedFilm?.actor : (selectedFilm?.actor || currentRow?.actor)) || "暂无";
-  const isScraped = Boolean(isReplacingFilm ? selectedFilm?.isScraped : (selectedFilm?.isScraped ?? currentRow?.isScraped));
+  const isScraped = Boolean(!isReplacingFilm && currentRow?.isScraped);
 
   const filmPic = (selectedFilm?.picture || "").trim();
   const filmSlideRaw = (selectedFilm?.pictureSlide || "").trim();

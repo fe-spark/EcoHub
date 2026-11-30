@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Empty, Space, Spin, Switch, Tag, Tooltip } from "antd";
+import { Alert, Button, Empty, Progress, Space, Spin, Switch, Tag, Tooltip } from "antd";
 import {
   DesktopOutlined,
   PlusOutlined,
-  SyncOutlined,
+  SettingOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 
 import { useAppMessage } from "@/lib/useAppMessage";
@@ -16,9 +17,10 @@ import BannerDrawer from "./banner-drawer";
 import BannerQuickDrawer from "./banner-quick-drawer";
 import BannerQuickModal from "./banner-quick-modal";
 import BannerGrid from "./banner-grid";
-import { QUICK_STRATEGY_LABEL, QuickConfigMemo, QuickStrategy } from "./banner-quick-config";
+import { QUICK_STRATEGY_LABEL, QuickStrategy } from "./banner-quick-config";
 import { useBannerWorkspace } from "./use-banner-workspace";
-import { BannerQuickQuota, BannerRecord, BannerSourceOption, EditorMode } from "./types";
+import { useBannerProgress } from "./use-banner-progress";
+import { BannerQuickConfigData, BannerRecord, BannerSourceOption, EditorMode } from "./types";
 import styles from "./index.module.less";
 
 interface BannersTabViewProps {
@@ -51,15 +53,12 @@ export default function BannersTabView({
     messageRef.current = message;
   }, [message]);
 
-  const [quickModalOpen, setQuickModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [quickDrawerOpen, setQuickDrawerOpen] = useState(false);
-  const [quickConfigMap, setQuickConfigMap] = useState<Record<string, QuickConfigMemo>>({});
   const [quickDeck, setQuickDeck] = useState<BannerRecord[]>([]);
   const [quickRevision, setQuickRevision] = useState("");
   const [quickSourceId, setQuickSourceId] = useState("");
-  const [quickStrategy, setQuickStrategy] = useState<QuickStrategy>("hot");
-  const [quickQuotas, setQuickQuotas] = useState<BannerQuickQuota[]>([]);
-  const [quickAutoSync, setQuickAutoSync] = useState(true);
+  const [quickStrategy, setQuickStrategy] = useState<QuickStrategy>("douban");
 
   // 手动添加/编辑弹窗状态
   const [editorVisible, setEditorVisible] = useState(false);
@@ -71,7 +70,7 @@ export default function BannersTabView({
     if (warnMessage) {
       messageRef.current.warning(warnMessage);
     }
-    setQuickModalOpen(false);
+    setSettingsModalOpen(false);
     setQuickDrawerOpen(false);
     setQuickDeck([]);
     setQuickSourceId("");
@@ -92,16 +91,19 @@ export default function BannersTabView({
     orderDirty,
     loading,
     orderSaving,
-    syncingQuick,
-    togglingAutoSync,
+    generatingQuick,
+    switchingManualMode,
     canWrite,
     refreshAfterWrite,
     handleSortList,
     handleMoveOrder,
     handleSaveOrder,
     handleDelete,
-    handleSyncQuick,
-    handleToggleAutoSync,
+    handleClearBanners,
+    handleGenerateQuick,
+    handleAutoSyncQuick,
+    handleToggleManualMode,
+    updateQuickConfig,
     discardOrder,
     applyPublishedDeck,
   } = useBannerWorkspace({
@@ -109,7 +111,7 @@ export default function BannersTabView({
     primaryId,
     primaryLoading,
     onSourcesSync,
-    hasPendingModal: editorVisible || quickDrawerOpen || quickModalOpen,
+    hasPendingModal: editorVisible || quickDrawerOpen || settingsModalOpen,
     onResetModals: resetModals,
   });
 
@@ -118,8 +120,8 @@ export default function BannersTabView({
   }, [onDirtyChange, orderDirty]);
 
   useEffect(() => {
-    onBusyChange(loading || orderSaving || syncingQuick || togglingAutoSync);
-  }, [loading, onBusyChange, orderSaving, syncingQuick, togglingAutoSync]);
+    onBusyChange(loading || orderSaving || generatingQuick || switchingManualMode);
+  }, [generatingQuick, loading, onBusyChange, orderSaving, switchingManualMode]);
 
   useEffect(() => {
     if (!orderDirty) return;
@@ -148,19 +150,111 @@ export default function BannersTabView({
     [sourceId],
   );
 
+  const runQuickGenerate = useCallback(async () => {
+    const result = await handleGenerateQuick();
+    if (!result) return;
+    const targetSource = result.sourceId || sourceId;
+    if (targetSource !== sourceId) return;
+    const usedStrategy: QuickStrategy = quickConfig?.strategy || "douban";
+    setQuickDeck(result.items);
+    setQuickRevision(result.revision);
+    setQuickSourceId(targetSource);
+    setQuickStrategy(usedStrategy);
+    setQuickDrawerOpen(true);
+  }, [handleGenerateQuick, quickConfig?.strategy, sourceId]);
+
   const isCurrentPrimary = Boolean(sourceId && primaryId && sourceId === primaryId);
-  const hasQuickConfig = Boolean(quickConfig && quickConfig.quotas.length > 0);
-  const strategyTitle = quickConfig
+  const manualMode = Boolean(quickConfig?.manualMode);
+  const bannerProgress = useBannerProgress({
+    sourceId,
+    enabled: Boolean(sourceId && !manualMode),
+    onRefresh: () => refreshAfterWrite(sourceId, primaryId),
+  });
+  const hasQuickConfig = Boolean(quickConfig && quickConfig.quotas.length > 0 && quickConfig.strategy);
+  const strategyTitle = quickConfig?.strategy
     ? QUICK_STRATEGY_LABEL[quickConfig.strategy] || quickConfig.strategy
     : "";
-  const serverQuickMemo: QuickConfigMemo | undefined = quickConfig
-    ? {
-        strategy: quickConfig.strategy,
-        autoSync: quickConfig.autoSync,
-        counts: Object.fromEntries(quickConfig.quotas.map((q) => [q.categoryId, q.count])),
+
+  const promptAfterConfigSave = useCallback(
+    (savedCfg: BannerQuickConfigData) => {
+      const nextManual = Boolean(savedCfg.manualMode);
+      const canAutoRearrange =
+        !nextManual && Boolean(savedCfg.strategy) && (savedCfg.quotas?.length || 0) > 0;
+
+      if (banners.length === 0) {
+        if (canAutoRearrange) {
+          void handleAutoSyncQuick();
+        }
+        return;
       }
-    : undefined;
-  const effectiveQuickMemo = (sourceId ? quickConfigMap[sourceId] : undefined) ?? serverQuickMemo;
+
+      if (nextManual || !canAutoRearrange) {
+        modal.confirm({
+          title: "是否清空当前轮播？",
+          okText: "清空轮播",
+          okButtonProps: { danger: true },
+          cancelText: "暂不",
+          onOk: () => {
+            discardOrder();
+            void handleClearBanners();
+          },
+        });
+        return;
+      }
+
+      modal.confirm({
+        title: "是否清空并重新排片？",
+        okText: "清空重排",
+        cancelText: "暂不",
+        onOk: () => {
+          discardOrder();
+          void handleAutoSyncQuick(true);
+        },
+      });
+    },
+    [banners.length, discardOrder, handleAutoSyncQuick, handleClearBanners, modal],
+  );
+
+  const handleManualModeChange = async (checked: boolean) => {
+    if (checked) {
+      setSettingsModalOpen(false);
+    }
+    const saved = await handleToggleManualMode(checked);
+    if (saved) {
+      promptAfterConfigSave(saved);
+    }
+  };
+
+  const handleQuickGenerateClick = () => {
+    const run = () => {
+      if (manualMode) {
+        void runQuickGenerate();
+        return;
+      }
+      if (!hasQuickConfig) {
+        messageRef.current.warning("请先保存轮播设置");
+        setSettingsModalOpen(true);
+        return;
+      }
+      discardOrder();
+      void handleAutoSyncQuick();
+    };
+    if (!orderDirty) {
+      run();
+      return;
+    }
+    modal.confirm({
+      title: "放弃未保存的排序？",
+      content: "当前排片顺序尚未保存，继续排片将覆盖它。",
+      okText: "继续",
+      cancelText: "返回",
+      onOk: run,
+    });
+  };
+
+  const openQuickSettings = () => {
+    setSettingsModalOpen(true);
+  };
 
   return (
     <div>
@@ -169,87 +263,83 @@ export default function BannersTabView({
         title="已排轮播"
         count={banners.length}
         extra={
-          isCurrentPrimary || hasQuickConfig ? (
+          isCurrentPrimary || manualMode || hasQuickConfig || (tmdbEnabled && Boolean(quickConfig)) ? (
             <Space size={8} wrap>
               {isCurrentPrimary ? (
                 <Tag color="gold" style={{ margin: 0 }}>
                   当前前台展示
                 </Tag>
               ) : null}
-              {hasQuickConfig ? (
-                <Space size={6} align="center">
-                  <Tooltip
-                    title={
-                      quickConfig?.autoSync
-                        ? `已开启：每次采集完成后将按「${strategyTitle}」与已保存配额自动重新排片`
-                        : `已关闭自动重排，当前保留「${strategyTitle}」手动重排配置`
-                    }
-                  >
-                    <Tag color={quickConfig?.autoSync ? "blue" : "default"} style={{ margin: 0 }}>
-                      {strategyTitle} · {quickConfig?.autoSync ? "自动重排" : "仅手动"}
-                    </Tag>
-                  </Tooltip>
-                  <Tooltip title="开关：采集完成后按当前策略与配额自动重新排片">
-                    <Switch
-                      size="small"
-                      checked={Boolean(quickConfig?.autoSync)}
-                      loading={togglingAutoSync}
-                      disabled={!canWrite || !sourceId || syncingQuick}
-                      onChange={(checked) => void handleToggleAutoSync(checked)}
-                    />
-                  </Tooltip>
-                </Space>
-              ) : null}
+              {manualMode ? (
+                <Tag color="default" style={{ margin: 0 }}>
+                  手动排片
+                </Tag>
+              ) : (
+                <>
+                  {hasQuickConfig ? (
+                    <Tooltip
+                      title={
+                        quickConfig?.autoSync
+                          ? `已开启：每次采集完成后将按「${strategyTitle}」与已保存配额自动重新排片`
+                          : `已关闭自动重排，可在「轮播设置」修改策略与配额`
+                      }
+                    >
+                      <Tag color={quickConfig?.autoSync ? "blue" : "default"} style={{ margin: 0 }}>
+                        {strategyTitle} · {quickConfig?.autoSync ? "自动重排" : "仅手动"}
+                      </Tag>
+                    </Tooltip>
+                  ) : null}
+                  {tmdbEnabled && quickConfig ? (
+                    <Tooltip
+                      title={
+                        quickConfig.autoScrape
+                          ? quickConfig.filterUnscraped
+                            ? "已开启：排片仅保留已刮削成功的影片"
+                            : "已开启：排片后自动为未刮削影片补全 TMDB 数据"
+                          : "已关闭：排片后不自动请求 TMDB 刮削"
+                      }
+                    >
+                      <Tag color={quickConfig.autoScrape ? "cyan" : "default"} style={{ margin: 0 }}>
+                        {quickConfig.autoScrape
+                          ? quickConfig.filterUnscraped
+                            ? "自动刮削 · 仅展示已刮削"
+                            : "自动刮削"
+                          : "不自动刮削"}
+                      </Tag>
+                    </Tooltip>
+                  ) : null}
+                </>
+              )}
             </Space>
           ) : null
         }
         actions={
-          <Space size={8} wrap>
-            {hasQuickConfig ? (
-              <Button
-                icon={<SyncOutlined />}
-                loading={syncingQuick}
-                disabled={!canWrite || !sourceId || togglingAutoSync}
-                onClick={() => {
-                  if (!orderDirty) {
-                    void handleSyncQuick();
-                    return;
-                  }
-                  modal.confirm({
-                    title: "放弃未保存的排序？",
-                    content: "当前排片顺序尚未保存，按配置重排将覆盖它。",
-                    okText: "继续",
-                    cancelText: "返回",
-                    onOk: () => void handleSyncQuick(),
-                  });
-                }}
-              >
-                按配置重排
-              </Button>
-            ) : null}
+          <Space size={12} wrap>
+            <Space size={6}>
+              <span style={{ fontSize: 13, color: "var(--ant-color-text-secondary)" }}>
+                手动排片
+              </span>
+              <Switch
+                size="small"
+                checked={manualMode}
+                loading={switchingManualMode}
+                disabled={!canWrite || !sourceId || generatingQuick || orderSaving}
+                onChange={(checked) => void handleManualModeChange(checked)}
+              />
+            </Space>
             <Button
-              icon={<PlusOutlined />}
-              disabled={!canWrite || !sourceId || syncingQuick}
-              onClick={openCreateEditor}
+              icon={<SettingOutlined />}
+              disabled={!canWrite || !sourceId || generatingQuick || switchingManualMode}
+              onClick={openQuickSettings}
             >
-              添加影片
+              轮播设置
             </Button>
             <Button
               type="primary"
-              disabled={!canWrite || !sourceId || syncingQuick}
-              onClick={() => {
-                if (!orderDirty) {
-                  setQuickModalOpen(true);
-                  return;
-                }
-                modal.confirm({
-                  title: "放弃未保存的排序？",
-                  content: "当前排片顺序尚未保存，发布一键排片将覆盖它。",
-                  okText: "继续",
-                  cancelText: "返回",
-                  onOk: () => setQuickModalOpen(true),
-                });
-              }}
+              icon={<ThunderboltOutlined />}
+              loading={generatingQuick}
+              disabled={!canWrite || !sourceId || switchingManualMode}
+              onClick={handleQuickGenerateClick}
             >
               一键排片
             </Button>
@@ -257,6 +347,52 @@ export default function BannersTabView({
         }
         bodyPadding
       >
+        {!manualMode && bannerProgress && bannerProgress.phase !== "idle" ? (
+          <div className={styles.progressBannerWrap}>
+            <Alert
+              showIcon
+              closable={bannerProgress.phase === "error"}
+              className={styles.progressBanner}
+              type={
+                bannerProgress.phase === "done"
+                  ? "success"
+                  : bannerProgress.phase === "error"
+                    ? "error"
+                    : "info"
+              }
+              title={
+                bannerProgress.phase === "arranging"
+                  ? "排片中..."
+                  : bannerProgress.phase === "scraping"
+                    ? `TMDB 刮削中 (${bannerProgress.current}/${bannerProgress.total})`
+                    : bannerProgress.phase === "done"
+                      ? bannerProgress.total > 0
+                        ? `排片与刮削完成（${bannerProgress.scraped + bannerProgress.linked}/${bannerProgress.total}）`
+                        : "排片完成"
+                      : bannerProgress.message || "排片失败"
+              }
+              description={
+                bannerProgress.phase === "arranging" ? (
+                  <Progress percent={100} status="active" showInfo={false} size="small" />
+                ) : bannerProgress.phase === "scraping" ? (
+                  <Progress
+                    percent={
+                      bannerProgress.total > 0
+                        ? Math.min(
+                            100,
+                            Math.round((bannerProgress.current / bannerProgress.total) * 100),
+                          )
+                        : 0
+                    }
+                    status="active"
+                    size="small"
+                  />
+                ) : undefined
+              }
+            />
+          </div>
+        ) : null}
+
         {loading && banners.length === 0 ? (
           <div className={styles.emptyCard}>
             <Spin description="加载中..." />
@@ -267,19 +403,32 @@ export default function BannersTabView({
               description={sourceId ? "当前采集站暂无轮播" : "暂无可用采集站"}
               image={Empty.PRESENTED_IMAGE_SIMPLE}
             >
-              <Button
-                type="primary"
-                disabled={!canWrite || !sourceId}
-                onClick={openCreateEditor}
-              >
-                添加影片
-              </Button>
+              <Space size={8}>
+                {manualMode ? (
+                  <Button
+                    icon={<PlusOutlined />}
+                    disabled={!canWrite || !sourceId || generatingQuick || switchingManualMode}
+                    onClick={openCreateEditor}
+                  >
+                    添加影片
+                  </Button>
+                ) : null}
+                <Button
+                  type="primary"
+                  loading={generatingQuick}
+                  disabled={!canWrite || !sourceId || switchingManualMode}
+                  onClick={handleQuickGenerateClick}
+                >
+                  一键排片
+                </Button>
+              </Space>
             </Empty>
           </div>
         ) : (
           <BannerGrid
             banners={banners}
             canWrite={canWrite && !orderSaving}
+            canAdd={manualMode}
             onSortList={handleSortList}
             onEdit={openEditEditor}
             onDelete={handleDelete}
@@ -290,25 +439,16 @@ export default function BannersTabView({
       </ContentSectionCard>
 
       <BannerQuickModal
-        open={quickModalOpen}
+        open={settingsModalOpen}
         sourceId={sourceId}
-        lastConfig={effectiveQuickMemo}
-        onRemember={(config) => {
-          if (!sourceId) return;
-          setQuickConfigMap((prev) => ({ ...prev, [sourceId]: config }));
-        }}
-        onClose={() => setQuickModalOpen(false)}
-        onGenerated={(result, strategy, quotas, autoSync) => {
-          const targetSource = result.sourceId || sourceId;
-          if (targetSource !== sourceId) return;
-          setQuickDeck(result.items);
-          setQuickRevision(result.revision);
-          setQuickSourceId(targetSource);
-          setQuickStrategy(strategy);
-          setQuickQuotas(quotas);
-          setQuickAutoSync(autoSync);
-          setQuickModalOpen(false);
-          setQuickDrawerOpen(true);
+        manualMode={manualMode}
+        tmdbEnabled={tmdbEnabled}
+        savedConfig={quickConfig}
+        onClose={() => setSettingsModalOpen(false)}
+        onSaved={(cfg) => {
+          updateQuickConfig(cfg);
+          setSettingsModalOpen(false);
+          promptAfterConfigSave(cfg);
         }}
       />
 
@@ -318,31 +458,18 @@ export default function BannersTabView({
         revision={quickRevision}
         deck={quickDeck}
         strategy={quickStrategy}
-        quotas={quickQuotas}
-        autoSync={quickAutoSync}
+        redoing={generatingQuick}
         tmdbEnabled={tmdbEnabled}
         onClose={() => {
           setQuickDrawerOpen(false);
           setQuickDeck([]);
           setQuickSourceId("");
         }}
-        onRedo={() => {
-          setQuickDrawerOpen(false);
-          setQuickDeck([]);
-          setQuickSourceId("");
-          setQuickModalOpen(true);
-        }}
+        onRedo={() => void runQuickGenerate()}
         onChange={setQuickDeck}
         onSuccess={(view) => {
           if (view.sourceId && view.sourceId !== sourceId) return;
           applyPublishedDeck(view);
-          if (sourceId) {
-            setQuickConfigMap((prev) => {
-              const next = { ...prev };
-              delete next[sourceId];
-              return next;
-            });
-          }
           setQuickDrawerOpen(false);
           setQuickDeck([]);
           setQuickSourceId("");

@@ -3,7 +3,9 @@ package banner
 import (
 	"errors"
 	"net/http"
+	"time"
 
+	"server/internal/httpx"
 	"server/internal/model/dto"
 	"server/internal/sourcecatalog"
 
@@ -125,6 +127,15 @@ type bannerOrderReq struct {
 	Ids      []string `json:"ids"`
 }
 
+// BannerClear DELETE /manage/banners 清空指定采集站的全部轮播。
+func (h *BannerHandler) BannerClear(c *gin.Context) {
+	if err := BannerSvc.ClearAll(c.Query("sourceId")); err != nil {
+		bannerFail(err, c)
+		return
+	}
+	dto.SuccessOnlyMsg("轮播已清空", c)
+}
+
 // BannerOrder PUT /manage/banners/order 只提交顺序。revision 不一致返回 409。
 func (h *BannerHandler) BannerOrder(c *gin.Context) {
 	var req bannerOrderReq
@@ -191,9 +202,19 @@ func (h *BannerHandler) BannerDeck(c *gin.Context) {
 func (h *BannerHandler) BannerSync(c *gin.Context) {
 	var req struct {
 		SourceId string `json:"sourceId"`
+		Async    bool   `json:"async"`
+		Reset    bool   `json:"reset"`
 	}
 	_ = c.ShouldBindJSON(&req)
-	res, err := BannerSvc.SyncSourceBanner(c.Request.Context(), req.SourceId)
+	if req.Async {
+		if err := BannerSvc.SyncSourceBannerAsyncWithReset(c.Request.Context(), req.SourceId, req.Reset); err != nil {
+			bannerFail(err, c)
+			return
+		}
+		dto.Success(gin.H{"accepted": true}, "已开始按配置重新排片", c)
+		return
+	}
+	res, err := BannerSvc.SyncSourceBannerWithReset(c.Request.Context(), req.SourceId, req.Reset)
 	if err != nil {
 		bannerFail(err, c)
 		return
@@ -201,20 +222,93 @@ func (h *BannerHandler) BannerSync(c *gin.Context) {
 	dto.Success(res, "已按配置重新排片", c)
 }
 
-// BannerQuickConfigUpdate PATCH /manage/banners/quick-config 更新采集后自动重排开关。
+// BannerQuickConfigUpdate PATCH /manage/banners/quick-config 保存轮播设置（支持完整设置或局部开关）。
 func (h *BannerHandler) BannerQuickConfigUpdate(c *gin.Context) {
 	var req struct {
-		SourceId string `json:"sourceId"`
-		AutoSync *bool  `json:"autoSync"`
+		SourceId  string `json:"sourceId"`
+		Rearrange *bool  `json:"rearrange"`
+		BannerQuickSettingsInput
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.AutoSync == nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		dto.Failed("请求参数异常", c)
 		return
 	}
-	cfg, err := BannerSvc.UpdateQuickAutoSync(c.Request.Context(), req.SourceId, *req.AutoSync)
+	var (
+		cfg *BannerQuickConfigView
+		err error
+	)
+	if req.Rearrange != nil && *req.Rearrange {
+		cfg, err = BannerSvc.SaveQuickSettingsAsync(c.Request.Context(), req.SourceId, req.BannerQuickSettingsInput)
+	} else {
+		cfg, err = BannerSvc.SaveQuickSettingsOnly(c.Request.Context(), req.SourceId, req.BannerQuickSettingsInput)
+	}
 	if err != nil {
 		bannerFail(err, c)
 		return
 	}
-	dto.Success(cfg, "配置已更新", c)
+	dto.Success(cfg, "轮播设置已保存", c)
+}
+
+// BannerProgressStream GET /manage/banners/progress-stream 推送指定采集站的轮播排片与 TMDB 刮削实时进度。
+func (h *BannerHandler) BannerProgressStream(c *gin.Context) {
+	src, _, _, err := resolveBannerSource(c.Query("sourceId"), false)
+	if err != nil {
+		if errors.Is(err, ErrBannerSourceNotFound) {
+			dto.CustomResult(http.StatusNotFound, dto.FAILED, nil, err.Error(), c)
+			return
+		}
+		dto.CustomResult(http.StatusInternalServerError, dto.FAILED, nil, err.Error(), c)
+		return
+	}
+	stream, ok := httpx.OpenSSE(c)
+	if !ok {
+		return
+	}
+	if src == nil {
+		_ = stream.SendEvent("progress", BannerTaskProgress{Phase: "idle"})
+		return
+	}
+	sourceID := src.Id
+	events := make(chan BannerTaskProgress, 16)
+	unsub := WatchBannerProgress(sourceID, func(p BannerTaskProgress) {
+		select {
+		case events <- p:
+		default:
+			select {
+			case <-events:
+			default:
+			}
+			select {
+			case events <- p:
+			default:
+			}
+		}
+	})
+	defer unsub()
+
+	snap := GetBannerProgress(sourceID)
+	if err := stream.SendEvent("progress", snap); err != nil {
+		if errors.Is(err, httpx.ErrSSEWrite) {
+			return
+		}
+	}
+
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case evt := <-events:
+			if err := stream.SendEvent("progress", evt); err != nil {
+				if errors.Is(err, httpx.ErrSSEWrite) {
+					return
+				}
+			}
+		case <-heartbeat.C:
+			if err := stream.Comment("ping"); err != nil {
+				return
+			}
+		}
+	}
 }

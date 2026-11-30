@@ -18,6 +18,7 @@ import (
 	"server/internal/portal"
 	"server/internal/recommend"
 	"server/internal/siteops"
+	"server/internal/tmdb"
 )
 
 const homeAutoSyncDebounce = 150 * time.Millisecond
@@ -99,6 +100,9 @@ func Wire() {
 			_, err := portal.IndexSvc.IndexPage(targetSourceID)
 			return err
 		}
+		tmdb.RegisterConfigUpdatedHook(func() {
+			go banner.BannerSvc.SyncAllNonManualBanners()
+		})
 		siteops.OnResetRecoverAccess = func() {
 			analytics.Start()
 			_ = InitSvc.AnalyticsConfigInit()

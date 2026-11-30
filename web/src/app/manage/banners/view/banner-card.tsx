@@ -52,6 +52,7 @@ export function BannerCard({
 
   const posterUrl =
     record.picture || record.poster || record.customPicture || FALLBACK_IMG;
+  const scraped = Boolean(record.isScraped || (record.tmdbId && record.tmdbId > 0));
 
   const metaParts = [
     record.cName,
@@ -91,6 +92,11 @@ export function BannerCard({
                 {record.name || `影片 #${record.mid}`}
               </Paragraph>
               {unavailable ? <Tag color="default">已失效</Tag> : null}
+              {!unavailable && scraped ? (
+                <Tag color="cyan" style={{ margin: 0, flexShrink: 0 }}>
+                  已刮削
+                </Tag>
+              ) : null}
             </div>
 
             <div className={styles.metaLine}>
