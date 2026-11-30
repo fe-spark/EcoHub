@@ -20,6 +20,7 @@ type BannerAutoSyncGuard struct {
 	ExpectedStrategy string
 	ExpectedVersion  int64
 	RequireAutoSync  bool
+	ResetSlots       bool
 }
 
 // ReplaceBannerSlotsWithConfig 整组替换指定采集站轮播，并可选同步持久化本次排片配置。
@@ -84,6 +85,7 @@ func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.
 	}
 	sourceID = strings.TrimSpace(sourceID)
 	slotsChanged := true
+	cacheInvalidated := false
 	err = gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockBannerSource(tx, sourceID); err != nil {
 			return err
@@ -110,8 +112,22 @@ func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.
 		if err != nil {
 			return err
 		}
-		if sameBannerMidOrder(existing, slots) {
+		resetSlots := guard != nil && guard.ResetSlots
+		if !resetSlots && sameBannerMidOrder(existing, slots) {
 			slotsChanged = false
+			for i := range existing {
+				if existing[i].TmdbID == 0 && slots[i].TmdbID > 0 {
+					res := tx.Model(&model.BannerSlot{}).
+						Where("id = ? AND tmdb_id = 0", existing[i].Id).
+						Update("tmdb_id", slots[i].TmdbID)
+					if res.Error != nil {
+						return res.Error
+					}
+					if res.RowsAffected > 0 {
+						cacheInvalidated = true
+					}
+				}
+			}
 			return tx.Model(&model.BannerQuickConfig{}).
 				Where("source_id = ?", sourceID).
 				Updates(map[string]any{
@@ -119,22 +135,27 @@ func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.
 					"updated_at":     syncedAt,
 				}).Error
 		}
-		prevByMid := make(map[int64]model.BannerSlot, len(existing))
-		for _, s := range existing {
-			prevByMid[s.Mid] = s
-		}
-		for i := range slots {
-			if prev, ok := prevByMid[slots[i].Mid]; ok {
-				slots[i].ImageMode = prev.ImageMode
-				slots[i].PosterOverride = prev.PosterOverride
-				slots[i].BackdropOverride = prev.BackdropOverride
-				slots[i].BlurbOverride = prev.BlurbOverride
-				slots[i].ScoreOverride = prev.ScoreOverride
-				slots[i].YearOverride = prev.YearOverride
-				slots[i].TmdbID = prev.TmdbID
-				model.SanitizeBannerSlot(&slots[i])
+		if !resetSlots {
+			prevByMid := make(map[int64]model.BannerSlot, len(existing))
+			for _, s := range existing {
+				prevByMid[s.Mid] = s
+			}
+			for i := range slots {
+				if prev, ok := prevByMid[slots[i].Mid]; ok {
+					slots[i].ImageMode = prev.ImageMode
+					slots[i].PosterOverride = prev.PosterOverride
+					slots[i].BackdropOverride = prev.BackdropOverride
+					slots[i].BlurbOverride = prev.BlurbOverride
+					slots[i].ScoreOverride = prev.ScoreOverride
+					slots[i].YearOverride = prev.YearOverride
+					if slots[i].TmdbID <= 0 {
+						slots[i].TmdbID = prev.TmdbID
+					}
+					model.SanitizeBannerSlot(&slots[i])
+				}
 			}
 		}
+		cacheInvalidated = true
 		if err := tx.Where("source_id = ?", sourceID).Delete(&model.BannerSlot{}).Error; err != nil {
 			return err
 		}
@@ -156,7 +177,7 @@ func ReplaceBannerSlotsAuto(ctx context.Context, sourceID string, slots []model.
 	if err != nil {
 		return false, err
 	}
-	if slotsChanged {
+	if slotsChanged || cacheInvalidated {
 		repobase.ClearIndexPageCache()
 	}
 	return slotsChanged, nil

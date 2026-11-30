@@ -147,6 +147,9 @@ func TestBannerDoubanConfig_PublishSyncAndAutoRearrange(t *testing.T) {
 	if r := testutil.DecodeResponse(t, w); r.Code != dto.SUCCESS {
 		t.Fatalf("BannerQuickConfigUpdate failed: code=%d msg=%s", r.Code, r.Msg)
 	}
+	if !waitSourceBannerSyncIdleForTest(3 * time.Second) {
+		t.Fatal("async banner sync worker did not finish in time")
+	}
 
 	c, w = testutil.NewJSONContext(http.MethodPost, "/api/manage/banners/generate", `{"sourceId":"src1"}`)
 	h.BannerGenerate(c)
@@ -349,5 +352,61 @@ func TestReplaceBannerSlotsAuto_GuardRejectsStaleConfig(t *testing.T) {
 	changed, err = ReplaceBannerSlotsAuto(context.Background(), "src1", staleSlots, time.Now(), staleGuard)
 	if !errors.Is(err, ErrBannerAutoSyncStale) || changed {
 		t.Fatalf("expected ErrBannerAutoSyncStale when config version bumped, got changed=%v err=%v", changed, err)
+	}
+}
+
+func TestBannerSyncWithReset_ClearsOldSlotTMDBAndOverrides(t *testing.T) {
+	gdb := setupBannerSvcDB(t)
+	_ = gdb.Create(&model.PrimaryState{Id: 1, PrimarySourceId: "src1"}).Error
+	_ = gdb.Create(&model.SourceCategory{SourceId: "src1", SourceTypeId: 22, RawName: "电影", Sort: 1}).Error
+	seedBannerFilm(t, gdb, 401, "src1", 22, "重排重置测试电影", 100)
+
+	if err := CreateBannerSlot(&model.BannerSlot{
+		Id:               "old-401",
+		SourceId:         "src1",
+		Mid:              401,
+		Sort:             1,
+		ImageMode:        model.BannerImageCustom,
+		BackdropOverride: "http://custom/401-slide.jpg",
+		TmdbID:           8888,
+	}); err != nil {
+		t.Fatalf("seed old slot: %v", err)
+	}
+
+	hot := "hot"
+	off := false
+	if _, err := BannerSvc.SaveQuickSettingsOnly(context.Background(), "src1", BannerQuickSettingsInput{
+		Strategy:   &hot,
+		Quotas:     []BannerQuota{{CategoryID: 22, Count: 1}},
+		ManualMode: &off,
+		AutoScrape: &off,
+	}); err != nil {
+		t.Fatalf("save quick config: %v", err)
+	}
+
+	// 1. 普通增量重排（reset=false）：同片保持既有 TmdbID 与自定义覆盖。
+	resInc, err := BannerSvc.SyncSourceBanner(context.Background(), "src1")
+	if err != nil || len(resInc.View.Items) != 1 || !resInc.View.Items[0].IsScraped || resInc.View.Items[0].TmdbID != 8888 {
+		t.Fatalf("expected incremental sync preserve old tmdbId=8888, got %+v err=%v", resInc.View.Items, err)
+	}
+
+	// 2. 清空重排（reset=true）：即使片单顺序未变，也必须清空旧槽位 TmdbID 与自定义覆盖。
+	h := &BannerHandler{}
+	c, w := testutil.NewJSONContext(http.MethodPost, "/api/manage/banners/sync", `{"sourceId":"src1","async":true,"reset":true}`)
+	h.BannerSync(c)
+	if r := testutil.DecodeResponse(t, w); r.Code != dto.SUCCESS {
+		t.Fatalf("BannerSync reset=true failed: code=%d msg=%s", r.Code, r.Msg)
+	}
+	if !waitSourceBannerSyncIdleForTest(3 * time.Second) {
+		t.Fatal("async banner sync reset worker timeout")
+	}
+
+	afterReset, err := BannerSvc.List("src1")
+	if err != nil || len(afterReset.Items) != 1 {
+		t.Fatalf("list after reset: %+v err=%v", afterReset.Items, err)
+	}
+	item := afterReset.Items[0]
+	if item.IsScraped || item.TmdbID != 0 || item.ImageMode != model.BannerImageFollow {
+		t.Fatalf("expected reset sync clear tmdbId and overrides when autoScrape=false, got %+v", item)
 	}
 }

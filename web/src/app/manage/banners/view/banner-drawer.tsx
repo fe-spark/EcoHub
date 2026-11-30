@@ -353,7 +353,7 @@ export default function BannerDrawer({
                           {preview.previewRemark}
                         </Tag>
                       )}
-                      {preview.isScraped && (
+                      {(preview.isScraped || Boolean(scrapedData.tmdbId && scrapedData.tmdbId > 0)) && (
                         <Tag color="purple" style={{ margin: 0, borderRadius: 4, fontSize: 11 }}>
                           已刮削
                         </Tag>

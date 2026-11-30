@@ -176,14 +176,12 @@ export default function BannerQuickConfig({
         </div>
       ) : null}
 
-      {onAutoScrapeChange ? (
+      {tmdbEnabled && onAutoScrapeChange ? (
         <div className={styles.autoSyncBar}>
           <div className={styles.autoSyncText}>
-            <span className={styles.autoSyncTitle}>
-              排片后自动 TMDB 刮削{tmdbEnabled ? "" : "（需先启用全局 TMDB）"}
-            </span>
+            <span className={styles.autoSyncTitle}>排片后自动 TMDB 刮削</span>
             <span className={styles.autoSyncDesc}>
-              开启后，一键排片发布、添加换片及采集自动重排均会为未刮削影片补全 TMDB 数据与横图
+              开启后，一键排片发布、换片及采集自动重排均会为未刮削影片补全 TMDB 数据与横图
             </span>
           </div>
           <Switch
@@ -196,12 +194,12 @@ export default function BannerQuickConfig({
         </div>
       ) : null}
 
-      {onAutoScrapeChange && Boolean(autoScrape) && onFilterUnscrapedChange ? (
+      {tmdbEnabled && onAutoScrapeChange && Boolean(autoScrape) && onFilterUnscrapedChange ? (
         <div className={styles.autoSyncBar}>
           <div className={styles.autoSyncText}>
             <span className={styles.autoSyncTitle}>过滤未刮削影片</span>
             <span className={styles.autoSyncDesc}>
-              开启后，一键排片、自动重排及首页展示将仅保留并展示刮削成功的影片
+              开启后，一键排片及自动重排将仅保留刮削成功的影片
             </span>
           </div>
           <Switch

@@ -141,11 +141,11 @@ func (s *BannerService) HomeBanners(sourceID string) (model.Banners, error) {
 		return nil, err
 	}
 	filterUnscraped := false
-	if cfg, cfgErr := GetBannerQuickConfig(ctx, sourceID); cfgErr == nil && cfg != nil && cfg.AutoScrape && cfg.FilterUnscraped {
+	if cfg, cfgErr := GetBannerQuickConfig(ctx, sourceID); cfgErr == nil && cfg != nil && !cfg.ManualMode && cfg.AutoScrape && cfg.FilterUnscraped && isGlobalTMDBReady() {
 		filterUnscraped = true
 	}
 	for _, item := range items {
-		if filterUnscraped && !item.IsScraped && item.TmdbID <= 0 {
+		if filterUnscraped && !item.IsScraped && item.TmdbID <= 0 && item.ImageMode != model.BannerImageCustom && !item.IsCustomPic {
 			continue
 		}
 		b := item.Banner
@@ -285,11 +285,16 @@ func applyBannerFields(slot *model.BannerSlot, f BannerFields) error {
 	return nil
 }
 
-// Create 新增一行，排在目标采集站末尾，立即生效。
+// Create 新增一行，排在目标采集站末尾，立即生效。仅允许在手动排片模式（或未配置自动排片）下新增。
 func (s *BannerService) Create(sourceID string, f BannerFields) (model.BannerAdminItem, error) {
 	src, _, _, err := resolveBannerSource(sourceID, true)
 	if err != nil {
 		return model.BannerAdminItem{}, err
+	}
+	if cfg, cfgErr := GetBannerQuickConfig(context.Background(), src.Id); cfgErr != nil {
+		return model.BannerAdminItem{}, cfgErr
+	} else if cfg != nil && !cfg.ManualMode {
+		return model.BannerAdminItem{}, bannerInputErr("自动排片模式下不允许添加影片，请先开启手动排片")
 	}
 	if f.Mid == nil {
 		return model.BannerAdminItem{}, bannerInputErr("请选择影片")
@@ -308,11 +313,7 @@ func (s *BannerService) Create(sourceID string, f BannerFields) (model.BannerAdm
 	if err := CreateBannerSlot(&slot); err != nil {
 		return model.BannerAdminItem{}, err
 	}
-	one := []model.BannerSlot{slot}
-	syncCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	enrichSlotsSync(syncCtx, src.Id, one, true)
-	cancel()
-	return s.findItem(one[0])
+	return s.findItem(slot)
 }
 
 // Update 只改提交了的字段，立即生效。传 expectedSourceID 时校对行归属防串站。
@@ -342,7 +343,7 @@ func (s *BannerService) Update(id, expectedSourceID string, f BannerFields) (mod
 	if changedFilm {
 		one := []model.BannerSlot{slot}
 		syncCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		enrichSlotsSync(syncCtx, slot.SourceId, one, true)
+		enrichSlotsSync(syncCtx, slot.SourceId, one, true, false)
 		cancel()
 		slot = one[0]
 	}
@@ -363,6 +364,15 @@ func (s *BannerService) Delete(id, expectedSourceID string) error {
 		return bannerInputErr("该采集站正在删除中")
 	}
 	return DeleteBannerSlot(id)
+}
+
+// ClearAll 清空指定采集站的全部轮播。
+func (s *BannerService) ClearAll(sourceID string) error {
+	src, _, _, err := resolveBannerSource(sourceID, true)
+	if err != nil {
+		return err
+	}
+	return ClearBannerSlots(src.Id)
 }
 
 // Reorder 只提交指定采集站顺序。revision 不一致返回 ErrBannerRevisionConflict。
@@ -439,26 +449,6 @@ func (s *BannerService) PublishDeckWithConfig(sourceID, revision string, items [
 	}
 	triggerBannerTMDBEnrichIfEnabled(context.Background(), src.Id, slots)
 	return s.List(src.Id)
-}
-
-// SaveQuickSettings 保存指定采集站的轮播设置（排序策略、分类配额、自动重排与自动 TMDB 刮削开关）。
-func (s *BannerService) SaveQuickSettings(ctx context.Context, sourceID string, in BannerQuickSettingsInput) (*BannerQuickConfigView, error) {
-	src, _, _, err := resolveBannerSource(sourceID, true)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := SaveBannerQuickSettings(ctx, src.Id, in)
-	if err != nil {
-		return nil, err
-	}
-	syslog.Infof("[Banner] 保存轮播设置 source=%s strategy=%s quotas=%d autoSync=%t autoScrape=%t filterUnscraped=%t",
-		src.Id, cfg.Strategy, len(cfg.Quotas), cfg.AutoSync, cfg.AutoScrape, cfg.FilterUnscraped)
-	if in.AutoScrape != nil && *in.AutoScrape {
-		if slots, listErr := ListBannerSlotsCtx(ctx, src.Id); listErr == nil && len(slots) > 0 {
-			scheduleBannerTMDBEnrich(src.Id, slots)
-		}
-	}
-	return cfg, nil
 }
 
 // IsBannerConflict 是否版本号冲突。

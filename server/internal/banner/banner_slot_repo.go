@@ -262,6 +262,27 @@ func DeleteBannerSlot(id string) error {
 	return nil
 }
 
+// ClearBannerSlots 清空指定采集站的全部轮播槽位并刷新首页缓存。
+func ClearBannerSlots(sourceID string) error {
+	bannerWriteMu.Lock()
+	defer bannerWriteMu.Unlock()
+	gdb, err := bannerDB()
+	if err != nil {
+		return err
+	}
+	sourceID = strings.TrimSpace(sourceID)
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		if err := lockBannerSource(tx, sourceID); err != nil {
+			return err
+		}
+		return tx.Where("source_id = ?", sourceID).Delete(&model.BannerSlot{}).Error
+	})
+	if err == nil {
+		repobase.ClearIndexPageCache()
+	}
+	return err
+}
+
 // ReorderBannerSlots 按 ids 的顺序重排该站轮播。ids 必须正好是该站现有的全部行（含后台标成不可用的行）。
 func ReorderBannerSlots(sourceID, revision string, ids []string) error {
 	bannerWriteMu.Lock()

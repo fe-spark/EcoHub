@@ -75,6 +75,9 @@ func (s *TMDBService) FetchFormPrefill(tmdbID int64, mediaType string) (map[stri
 	}
 
 	result := map[string]any{
+		"id":           d.ID,
+		"tmdbId":       d.ID,
+		"mediaType":    d.MediaType,
 		"name":         d.Title,
 		"subTitle":     d.OriginalTitle,
 		"picture":      d.Poster,

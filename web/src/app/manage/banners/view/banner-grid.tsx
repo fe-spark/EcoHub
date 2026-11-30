@@ -26,7 +26,7 @@ import styles from "./index.module.less";
 interface BannerGridProps {
   banners: BannerRecord[];
   canWrite: boolean;
-  filterUnscrapedActive?: boolean;
+  canAdd?: boolean;
   onSortList: (nextList: BannerRecord[]) => void;
   onEdit: (record: BannerRecord) => void;
   onDelete: (id: string) => void;
@@ -37,7 +37,7 @@ interface BannerGridProps {
 export default function BannerGrid({
   banners,
   canWrite,
-  filterUnscrapedActive = false,
+  canAdd = false,
   onSortList,
   onEdit,
   onDelete,
@@ -88,7 +88,7 @@ export default function BannerGrid({
     ? banners.findIndex((b) => b.id === activeBanner.id)
     : 0;
 
-  const canAdd = canWrite;
+  const showAddTile = canWrite && canAdd;
 
   return (
     <DndContext
@@ -112,14 +112,13 @@ export default function BannerGrid({
               index={index}
               totalCount={banners.length}
               canWrite={canWrite}
-              filterUnscrapedActive={filterUnscrapedActive}
               onEdit={onEdit}
               onDelete={onDelete}
               onMoveOrder={onMoveOrder}
             />
           ))}
 
-          {canAdd && (
+          {showAddTile && (
             <button
               type="button"
               className={styles.addBannerTile}
@@ -148,7 +147,6 @@ export default function BannerGrid({
               index={activeIndex}
               totalCount={banners.length}
               canWrite={canWrite}
-              filterUnscrapedActive={filterUnscrapedActive}
               onEdit={() => {}}
               onDelete={() => {}}
               onMoveOrder={() => {}}

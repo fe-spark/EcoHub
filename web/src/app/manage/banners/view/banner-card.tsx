@@ -29,7 +29,6 @@ export interface BannerCardProps {
   index: number;
   totalCount: number;
   canWrite: boolean;
-  filterUnscrapedActive?: boolean;
   headerDragProps?: React.HTMLAttributes<HTMLDivElement>;
   onEdit: (record: BannerRecord) => void;
   onDelete: (id: string) => void;
@@ -41,7 +40,6 @@ export function BannerCard({
   index,
   totalCount,
   canWrite,
-  filterUnscrapedActive = false,
   headerDragProps,
   onEdit,
   onDelete,
@@ -97,11 +95,6 @@ export function BannerCard({
               {!unavailable && scraped ? (
                 <Tag color="cyan" style={{ margin: 0, flexShrink: 0 }}>
                   已刮削
-                </Tag>
-              ) : null}
-              {!unavailable && !scraped && filterUnscrapedActive ? (
-                <Tag color="default" style={{ margin: 0, flexShrink: 0 }}>
-                  未刮削 · 前台已过滤
                 </Tag>
               ) : null}
             </div>

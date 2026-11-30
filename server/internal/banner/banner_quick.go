@@ -240,8 +240,10 @@ func (s *BannerService) Generate(ctx context.Context, req BannerGenerateReq) (Ba
 	if err != nil {
 		return BannerGenerateResult{}, err
 	}
-	enrichSlotsSync(ctx, src.Id, slots, false)
-	if savedCfg != nil && savedCfg.AutoScrape && savedCfg.FilterUnscraped {
+	enrichCtx, enrichCancel := context.WithTimeout(ctx, 15*time.Second)
+	enrichSlotsSync(enrichCtx, src.Id, slots, false, false)
+	enrichCancel()
+	if savedCfg != nil && !savedCfg.ManualMode && savedCfg.AutoScrape && savedCfg.FilterUnscraped && isGlobalTMDBReady() {
 		slots = filterScrapedSlots(ctx, slots)
 	}
 	items, err := AssembleBanners(ctx, slots, false)

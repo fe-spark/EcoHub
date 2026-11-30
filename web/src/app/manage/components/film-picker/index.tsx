@@ -96,7 +96,6 @@ export default function FilmPicker({
             hits: Number(item.hits) || 0,
             label: item.name || "",
             value: Number(item.mid || item.ID || item.id || 0),
-            isScraped: Boolean(item.isScraped),
           })),
         );
         setPage({ current: curPage, pageSize: pSize, total });

@@ -139,6 +139,7 @@ func SetupRouter() *gin.Engine {
 		bannerRoute := manageRoute.Group(`/banners`)
 		{
 			bannerRoute.GET(``, banner.BannerHd.BannerList)
+			bannerRoute.GET(`/progress-stream`, banner.BannerHd.BannerProgressStream)
 			bannerRoute.GET(`/categories`, banner.BannerHd.BannerCategories)
 			bannerRoute.GET(`/films`, banner.BannerHd.BannerFilms)
 			bannerRoute.POST(``, banner.BannerHd.BannerCreate)
@@ -149,6 +150,7 @@ func SetupRouter() *gin.Engine {
 			bannerRoute.PATCH(`/quick-config`, banner.BannerHd.BannerQuickConfigUpdate)
 			bannerRoute.PATCH(`/:id`, banner.BannerHd.BannerUpdate)
 			bannerRoute.DELETE(`/:id`, banner.BannerHd.BannerDelete)
+			bannerRoute.DELETE(``, banner.BannerHd.BannerClear)
 		}
 
 		// 首页推荐管理：按采集站区分分组与影片

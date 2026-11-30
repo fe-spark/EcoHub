@@ -301,3 +301,40 @@ func TestSaveFilmScrape_RejectsMissingFilm(t *testing.T) {
 		t.Fatalf("expected 0 orphan film_tmdb_scrapes rows, got %d", count)
 	}
 }
+
+func TestFetchFormPrefill_IncludesTMDBIdentity(t *testing.T) {
+	setupTMDBApplyTestDB(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/movie/5566":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":            5566,
+				"title":         "测试电影",
+				"release_date":  "2024-05-01",
+				"poster_path":   "/p.jpg",
+				"backdrop_path": "/b.jpg",
+				"vote_average":  8.2,
+				"overview":      "简介",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	defer SetAPIBaseURLForTest(ts.URL)()
+
+	_ = SaveTMDBConfig(model.TMDBConfig{
+		Enabled:     true,
+		ApiKey:      "mock_key",
+		Language:    "zh-CN",
+		ImageDomain: "https://image.tmdb.org/t/p",
+	})
+
+	data, err := TMDBSvc.FetchFormPrefill(5566, "movie")
+	if err != nil {
+		t.Fatalf("FetchFormPrefill failed: %v", err)
+	}
+	if data["id"] != int64(5566) || data["tmdbId"] != int64(5566) || data["mediaType"] != "movie" {
+		t.Fatalf("expected id/tmdbId/mediaType in prefill data, got %+v", data)
+	}
+}

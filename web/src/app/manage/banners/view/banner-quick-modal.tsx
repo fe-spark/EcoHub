@@ -12,6 +12,7 @@ import { positiveQuotas } from "./banner-quick-recipe";
 interface BannerQuickModalProps {
   open: boolean;
   sourceId: string;
+  manualMode?: boolean;
   tmdbEnabled?: boolean;
   savedConfig?: BannerQuickConfigData | null;
   onClose: () => void;
@@ -25,6 +26,7 @@ const DEFAULT_COUNT = 1;
 export default function BannerQuickModal({
   open,
   sourceId,
+  manualMode = false,
   tmdbEnabled = false,
   savedConfig,
   onClose,
@@ -46,6 +48,10 @@ export default function BannerQuickModal({
   useEffect(() => {
     savedConfigRef.current = savedConfig;
   }, [savedConfig]);
+  const tmdbEnabledRef = useRef(tmdbEnabled);
+  useEffect(() => {
+    tmdbEnabledRef.current = tmdbEnabled;
+  }, [tmdbEnabled]);
 
   useEffect(() => {
     if (!open || !sourceId) {
@@ -61,11 +67,12 @@ export default function BannerQuickModal({
     );
     const hasSavedQuotas = (saved?.quotas?.length || 0) > 0;
 
-    const initAutoScrape = saved ? Boolean(saved.autoScrape) : true;
+    const tmdbReady = tmdbEnabledRef.current;
+    const initAutoScrape = tmdbReady ? (saved ? Boolean(saved.autoScrape) : true) : false;
     setStrategy(initStrategy);
     setAutoSync(saved ? Boolean(saved.autoSync) : true);
     setAutoScrape(initAutoScrape);
-    setFilterUnscraped(initAutoScrape && Boolean(saved?.filterUnscraped));
+    setFilterUnscraped(tmdbReady && initAutoScrape && Boolean(saved?.filterUnscraped));
     setCategories([]);
     setLoadingCategories(true);
 
@@ -115,16 +122,27 @@ export default function BannerQuickModal({
     }
     setSaving(true);
     try {
-      const resp = await ApiPatch<BannerQuickConfigData>("/manage/banners/quick-config", {
+      const payload: Record<string, unknown> = {
         sourceId,
         strategy,
         quotas,
-        autoSync,
-        autoScrape,
-        filterUnscraped: autoScrape ? filterUnscraped : false,
-      });
+      };
+      if (!manualMode) {
+        payload.autoSync = autoSync;
+        if (tmdbEnabled) {
+          payload.autoScrape = autoScrape;
+          payload.filterUnscraped = autoScrape ? filterUnscraped : false;
+        }
+      }
+      const resp = await ApiPatch<BannerQuickConfigData>("/manage/banners/quick-config", payload);
       if (resp.code === 0 && resp.data) {
-        messageRef.current.success("轮播设置已保存");
+        if (resp.data.rearranged) {
+          messageRef.current.success("轮播设置已保存并重新排片");
+        } else if (resp.data.syncWarning) {
+          messageRef.current.warning(`轮播设置已保存，未重排：${resp.data.syncWarning}`);
+        } else {
+          messageRef.current.success("轮播设置已保存");
+        }
         onSaved(resp.data);
         return;
       }
@@ -178,16 +196,20 @@ export default function BannerQuickModal({
           categories={categories}
           onCategoriesChange={setCategories}
           autoSync={autoSync}
-          onAutoSyncChange={setAutoSync}
+          onAutoSyncChange={!manualMode ? setAutoSync : undefined}
           autoScrape={autoScrape}
-          onAutoScrapeChange={(checked) => {
-            setAutoScrape(checked);
-            if (!checked) {
-              setFilterUnscraped(false);
-            }
-          }}
+          onAutoScrapeChange={
+            !manualMode
+              ? (checked) => {
+                  setAutoScrape(checked);
+                  if (!checked) {
+                    setFilterUnscraped(false);
+                  }
+                }
+              : undefined
+          }
           filterUnscraped={filterUnscraped}
-          onFilterUnscrapedChange={setFilterUnscraped}
+          onFilterUnscrapedChange={!manualMode ? setFilterUnscraped : undefined}
           tmdbEnabled={tmdbEnabled}
           disabled={saving}
         />

@@ -96,8 +96,10 @@ export default function BannerQuickDrawer({
       pendingScrape: true,
       scrapeState: "scraped",
     };
-    if (data.id || data.tmdbId) {
-      patch.tmdbId = Number(data.id || data.tmdbId);
+    const nextTmdbId = Number(data.id || data.tmdbId);
+    if (nextTmdbId > 0) {
+      patch.tmdbId = nextTmdbId;
+      patch.isScraped = true;
     }
     if (data.mediaType) {
       patch.mediaType = data.mediaType;

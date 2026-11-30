@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { API_CONFLICT, ApiDelete, ApiGet, ApiPost, ApiPut } from "@/lib/client-api";
+import { API_CONFLICT, ApiDelete, ApiGet, ApiPatch, ApiPost, ApiPut } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useManagePermission } from "@/lib/manage-permission";
 import { useBannerDeck } from "./use-banner-deck";
@@ -52,6 +52,7 @@ export function useBannerWorkspace({
   const [loading, setLoading] = useState(false);
   const [orderSaving, setOrderSaving] = useState(false);
   const [generatingQuick, setGeneratingQuick] = useState(false);
+  const [switchingManualMode, setSwitchingManualMode] = useState(false);
 
   const revisionRef = useRef("");
   const sourceIdRef = useRef(resolvedSourceId);
@@ -236,6 +237,63 @@ export function useBannerWorkspace({
     setQuickConfig(cfg);
   }, []);
 
+  const handleToggleManualMode = useCallback(
+    async (nextManual: boolean): Promise<BannerQuickConfigData | null> => {
+      const activeSourceId = sourceIdRef.current;
+      const activePrimaryId = primaryIdRef.current;
+      if (!canWrite || !activeSourceId) return null;
+      setSwitchingManualMode(true);
+      try {
+        const resp = await ApiPatch<BannerQuickConfigData>("/manage/banners/quick-config", {
+          sourceId: activeSourceId,
+          manualMode: nextManual,
+        });
+        if (sourceIdRef.current !== activeSourceId || primaryIdRef.current !== activePrimaryId) {
+          return null;
+        }
+        if (resp.code === 0 && resp.data) {
+          setQuickConfig(resp.data);
+          message.success(nextManual ? "已切换为手动排片" : "已切换为自动排片");
+          return resp.data;
+        }
+        message.error(resp.msg || "切换排片模式失败");
+        return null;
+      } catch {
+        message.error("网络异常，切换排片模式失败");
+        return null;
+      } finally {
+        setSwitchingManualMode(false);
+      }
+    },
+    [canWrite, message],
+  );
+
+  const handleClearBanners = useCallback(async (): Promise<boolean> => {
+    const activeSourceId = sourceIdRef.current;
+    const activePrimaryId = primaryIdRef.current;
+    if (!canWrite || !activeSourceId) return false;
+    try {
+      const resp = await ApiDelete(
+        `/manage/banners?sourceId=${encodeURIComponent(activeSourceId)}`,
+      );
+      if (sourceIdRef.current !== activeSourceId || primaryIdRef.current !== activePrimaryId) {
+        return false;
+      }
+      if (resp.code === 0) {
+        discardOrder();
+        replaceList([]);
+        message.success("轮播已清空");
+        refreshAfterWrite(activeSourceId, activePrimaryId);
+        return true;
+      }
+      message.error(resp.msg || "清空轮播失败");
+      return false;
+    } catch {
+      message.error("网络异常，清空轮播失败");
+      return false;
+    }
+  }, [canWrite, discardOrder, message, refreshAfterWrite, replaceList]);
+
   const handleGenerateQuick = useCallback(async (): Promise<BannerGenerateResult | null> => {
     const activeSourceId = sourceIdRef.current;
     const activePrimaryId = primaryIdRef.current;
@@ -287,6 +345,34 @@ export function useBannerWorkspace({
     }
   }, [canWrite, message]);
 
+  const handleAutoSyncQuick = useCallback(async (reset = false): Promise<boolean> => {
+    const activeSourceId = sourceIdRef.current;
+    const activePrimaryId = primaryIdRef.current;
+    if (!canWrite || !activeSourceId) return false;
+
+    setGeneratingQuick(true);
+    try {
+      const resp = await ApiPost<{ accepted?: boolean }>("/manage/banners/sync", {
+        sourceId: activeSourceId,
+        async: true,
+        reset,
+      });
+      if (sourceIdRef.current !== activeSourceId || primaryIdRef.current !== activePrimaryId) {
+        return false;
+      }
+      if (resp.code === 0) {
+        return true;
+      }
+      message.error(resp.msg || "排片失败");
+      return false;
+    } catch {
+      message.error("网络异常，排片失败");
+      return false;
+    } finally {
+      setGeneratingQuick(false);
+    }
+  }, [canWrite, message]);
+
   return {
     sourceId: resolvedSourceId || targetSourceId,
     banners,
@@ -295,13 +381,17 @@ export function useBannerWorkspace({
     loading,
     orderSaving,
     generatingQuick,
+    switchingManualMode,
     canWrite,
     refreshAfterWrite,
     handleSortList,
     handleMoveOrder,
     handleSaveOrder,
     handleDelete,
+    handleClearBanners,
     handleGenerateQuick,
+    handleAutoSyncQuick,
+    handleToggleManualMode,
     updateQuickConfig,
     discardOrder,
     applyPublishedDeck,

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"server/internal/model"
@@ -20,6 +21,18 @@ import (
 type TMDBService struct{}
 
 var TMDBSvc = new(TMDBService)
+
+var (
+	configUpdatedHookMu sync.RWMutex
+	configUpdatedHook   func()
+)
+
+// RegisterConfigUpdatedHook 注册 TMDB 全局配置保存成功后的回调（由 bootstrap 装配）。
+func RegisterConfigUpdatedHook(fn func()) {
+	configUpdatedHookMu.Lock()
+	configUpdatedHook = fn
+	configUpdatedHookMu.Unlock()
+}
 
 const (
 	httpTimeout             = 8 * time.Second
@@ -109,6 +122,12 @@ func (s *TMDBService) UpdateConfig(cfg model.TMDBConfig) error {
 	}
 	if err := SaveTMDBConfig(cfg); err != nil {
 		return err
+	}
+	configUpdatedHookMu.RLock()
+	hook := configUpdatedHook
+	configUpdatedHookMu.RUnlock()
+	if hook != nil {
+		hook()
 	}
 
 	return nil

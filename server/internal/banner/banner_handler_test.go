@@ -197,4 +197,17 @@ func TestBannerHandlers(t *testing.T) {
 	if resp := testutil.DecodeResponse(t, w); resp.Code != dto.SUCCESS {
 		t.Fatalf("source-scoped delete want SUCCESS, got status=%d body=%s", w.Code, w.Body.String())
 	}
+
+	// 清空指定采集站轮播
+	if err := db.Mdb.Create(&model.BannerSlot{Id: "clear-1", SourceId: "src1", Mid: 101, ImageMode: model.BannerImageFollow, Sort: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	c, w = testutil.NewTestContext(http.MethodDelete, "/api/manage/banners?sourceId=src1")
+	h.BannerClear(c)
+	if resp := testutil.DecodeResponse(t, w); resp.Code != dto.SUCCESS {
+		t.Fatalf("clear banners want SUCCESS, got status=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(list().Items) != 0 {
+		t.Fatalf("expected src1 banners cleared")
+	}
 }

@@ -18,11 +18,14 @@ import (
 type BannerQuickConfigView struct {
 	Strategy        string        `json:"strategy"`
 	Quotas          []BannerQuota `json:"quotas"`
+	ManualMode      bool          `json:"manualMode"`
 	AutoSync        bool          `json:"autoSync"`
 	AutoScrape      bool          `json:"autoScrape"`
 	FilterUnscraped bool          `json:"filterUnscraped"`
 	ConfigVersion   int64         `json:"-"`
 	LastSyncedAt    *time.Time    `json:"lastSyncedAt,omitempty"`
+	Rearranged      bool          `json:"rearranged,omitempty"`
+	SyncWarning     string        `json:"syncWarning,omitempty"`
 }
 
 // BannerQuickConfigInput 发布排片时附带提交的配置快照。
@@ -71,6 +74,7 @@ func decodeQuickConfigRow(row model.BannerQuickConfig) *BannerQuickConfigView {
 	return &BannerQuickConfigView{
 		Strategy:        strings.TrimSpace(row.Strategy),
 		Quotas:          quotas,
+		ManualMode:      row.ManualMode,
 		AutoSync:        row.AutoSync,
 		AutoScrape:      row.AutoScrape,
 		FilterUnscraped: row.AutoScrape && row.FilterUnscraped,
@@ -99,7 +103,7 @@ func GetBannerQuickConfig(ctx context.Context, sourceID string) (*BannerQuickCon
 	return decodeQuickConfigRow(row), nil
 }
 
-// ListAutoSyncBannerConfigs 列出所有开启采集后自动重新排片的站点配置。
+// ListAutoSyncBannerConfigs 列出所有未开启手动排片且开启采集后自动重新排片的站点配置。
 func ListAutoSyncBannerConfigs(ctx context.Context) ([]model.BannerQuickConfig, error) {
 	gdb, err := bannerDB()
 	if err != nil {
@@ -110,7 +114,24 @@ func ListAutoSyncBannerConfigs(ctx context.Context) ([]model.BannerQuickConfig, 
 	}
 	list := make([]model.BannerQuickConfig, 0)
 	err = gdb.WithContext(ctx).
-		Where("auto_sync = ? AND strategy <> ?", true, "").
+		Where("manual_mode = ? AND auto_sync = ? AND strategy <> ?", false, true, "").
+		Order("source_id ASC").
+		Find(&list).Error
+	return list, err
+}
+
+// ListNonManualBannerConfigs 列出所有未开启手动排片且已配置策略的站点配置。
+func ListNonManualBannerConfigs(ctx context.Context) ([]model.BannerQuickConfig, error) {
+	gdb, err := bannerDB()
+	if err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	list := make([]model.BannerQuickConfig, 0)
+	err = gdb.WithContext(ctx).
+		Where("manual_mode = ? AND strategy <> ?", false, "").
 		Order("source_id ASC").
 		Find(&list).Error
 	return list, err
@@ -135,6 +156,7 @@ func EnsureDefaultBannerQuickConfig(ctx context.Context, sourceID string, catego
 		return false, nil
 	}
 
+	tmdbReady := isGlobalTMDBReady()
 	bannerWriteMu.Lock()
 	defer bannerWriteMu.Unlock()
 	gdb, err := bannerDB()
@@ -175,8 +197,9 @@ func EnsureDefaultBannerQuickConfig(ctx context.Context, sourceID string, catego
 			SourceId:      sourceID,
 			Strategy:      "douban",
 			QuotasJSON:    string(quotasBytes),
+			ManualMode:    false,
 			AutoSync:      true,
-			AutoScrape:    true,
+			AutoScrape:    tmdbReady,
 			ConfigVersion: 1,
 			UpdatedAt:     time.Now(),
 		}
@@ -210,14 +233,15 @@ func saveBannerQuickConfigTx(tx *gorm.DB, sourceID string, cfg *BannerQuickConfi
 	}
 	now := time.Now()
 	row := model.BannerQuickConfig{
-		SourceId:      sourceID,
-		Strategy:      cfg.Strategy,
-		QuotasJSON:    string(quotasBytes),
-		AutoSync:      cfg.AutoSync,
-		AutoScrape:    cfg.AutoScrape,
-		ConfigVersion: nextVer,
-		LastSyncedAt:  cfg.LastSyncedAt,
-		UpdatedAt:     now,
+		SourceId:        sourceID,
+		Strategy:        cfg.Strategy,
+		QuotasJSON:      string(quotasBytes),
+		AutoSync:        cfg.AutoSync,
+		AutoScrape:      cfg.AutoScrape,
+		FilterUnscraped: cfg.AutoScrape && cfg.FilterUnscraped,
+		ConfigVersion:   nextVer,
+		LastSyncedAt:    cfg.LastSyncedAt,
+		UpdatedAt:       now,
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "source_id"}},
@@ -229,15 +253,16 @@ func saveBannerQuickConfigTx(tx *gorm.DB, sourceID string, cfg *BannerQuickConfi
 type BannerQuickSettingsInput struct {
 	Strategy        *string       `json:"strategy,omitempty"`
 	Quotas          []BannerQuota `json:"quotas,omitempty"`
+	ManualMode      *bool         `json:"manualMode,omitempty"`
 	AutoSync        *bool         `json:"autoSync,omitempty"`
 	AutoScrape      *bool         `json:"autoScrape,omitempty"`
 	FilterUnscraped *bool         `json:"filterUnscraped,omitempty"`
 }
 
-// SaveBannerQuickSettings 保存采集站的轮播设置（排序策略、分类配额、自动重排、自动刮削与未刮削过滤）。
+// SaveBannerQuickSettings 保存采集站的轮播设置（排片模式、排序策略、分类配额、自动重排、自动刮削与未刮削过滤）。
 func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuickSettingsInput) (*BannerQuickConfigView, error) {
 	hasStrategyOrQuotas := in.Strategy != nil || in.Quotas != nil
-	if !hasStrategyOrQuotas && in.AutoSync == nil && in.AutoScrape == nil && in.FilterUnscraped == nil {
+	if !hasStrategyOrQuotas && in.ManualMode == nil && in.AutoSync == nil && in.AutoScrape == nil && in.FilterUnscraped == nil {
 		return nil, bannerInputErr("请至少指定一项需要保存的轮播设置")
 	}
 	var nextStrategy string
@@ -261,6 +286,7 @@ func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuic
 		quotasJSON = string(quotasBytes)
 	}
 
+	tmdbReady := in.FilterUnscraped != nil && *in.FilterUnscraped && isGlobalTMDBReady()
 	bannerWriteMu.Lock()
 	defer bannerWriteMu.Unlock()
 	gdb, err := bannerDB()
@@ -272,7 +298,7 @@ func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuic
 	}
 	sourceID = strings.TrimSpace(sourceID)
 	var saved model.BannerQuickConfig
-	filterChanged := false
+	cacheInvalidated := false
 	err = gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockBannerSource(tx, sourceID); err != nil {
 			return err
@@ -283,15 +309,22 @@ func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuic
 			if !hasStrategyOrQuotas && in.AutoSync != nil {
 				return bannerInputErr("当前采集站尚未设置排序策略与分类配额")
 			}
+			manualMode := in.ManualMode != nil && *in.ManualMode
 			autoScrape := in.AutoScrape != nil && *in.AutoScrape
-			if in.FilterUnscraped != nil && *in.FilterUnscraped && !autoScrape {
-				return bannerInputErr("请先开启排片后自动 TMDB 刮削")
+			if in.FilterUnscraped != nil && *in.FilterUnscraped {
+				if !autoScrape {
+					return bannerInputErr("请先开启排片后自动 TMDB 刮削")
+				}
+				if !tmdbReady {
+					return bannerInputErr("请先在系统设置启用并配置 TMDB")
+				}
 			}
 			now := time.Now()
 			created := model.BannerQuickConfig{
 				SourceId:        sourceID,
 				Strategy:        nextStrategy,
 				QuotasJSON:      quotasJSON,
+				ManualMode:      manualMode,
 				AutoSync:        in.AutoSync != nil && *in.AutoSync,
 				AutoScrape:      autoScrape,
 				FilterUnscraped: autoScrape && in.FilterUnscraped != nil && *in.FilterUnscraped,
@@ -304,7 +337,7 @@ func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuic
 			if err := tx.Create(&created).Error; err != nil {
 				return err
 			}
-			filterChanged = created.FilterUnscraped
+			cacheInvalidated = !created.ManualMode && created.FilterUnscraped
 			saved = created
 			return nil
 		}
@@ -314,10 +347,15 @@ func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuic
 
 		now := time.Now()
 		nextVer := row.ConfigVersion + 1
-		prevFilter := row.AutoScrape && row.FilterUnscraped
+		prevManual := row.ManualMode
+		prevFilter := !row.ManualMode && row.AutoScrape && row.FilterUnscraped
 		updates := map[string]any{
 			"config_version": nextVer,
 			"updated_at":     now,
+		}
+		if in.ManualMode != nil {
+			updates["manual_mode"] = *in.ManualMode
+			row.ManualMode = *in.ManualMode
 		}
 		if hasStrategyOrQuotas {
 			updates["strategy"] = nextStrategy
@@ -341,8 +379,13 @@ func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuic
 			}
 		}
 		if in.FilterUnscraped != nil {
-			if *in.FilterUnscraped && !row.AutoScrape {
-				return bannerInputErr("请先开启排片后自动 TMDB 刮削")
+			if *in.FilterUnscraped {
+				if !row.AutoScrape {
+					return bannerInputErr("请先开启排片后自动 TMDB 刮削")
+				}
+				if !tmdbReady {
+					return bannerInputErr("请先在系统设置启用并配置 TMDB")
+				}
 			}
 			nextFilter := row.AutoScrape && *in.FilterUnscraped
 			updates["filter_unscraped"] = nextFilter
@@ -355,14 +398,15 @@ func SaveBannerQuickSettings(ctx context.Context, sourceID string, in BannerQuic
 		}
 		row.ConfigVersion = nextVer
 		row.UpdatedAt = now
-		filterChanged = (row.AutoScrape && row.FilterUnscraped) != prevFilter
+		nextEffectiveFilter := !row.ManualMode && row.AutoScrape && row.FilterUnscraped
+		cacheInvalidated = nextEffectiveFilter != prevFilter || row.ManualMode != prevManual
 		saved = row
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if filterChanged {
+	if cacheInvalidated {
 		repobase.ClearIndexPageCache()
 	}
 	return decodeQuickConfigRow(saved), nil

@@ -185,15 +185,16 @@ func importBannerQuickConfigs(backup model.ConfigBackup) []model.BannerQuickConf
 		}
 		strategy := strings.TrimSpace(cfg.Strategy)
 		if strategy == "" && len(cfg.Quotas) == 0 {
-			if !cfg.AutoScrape {
+			if !cfg.AutoScrape && !cfg.ManualMode {
 				continue
 			}
 			seenSource[sourceID] = true
 			out = append(out, model.BannerQuickConfigBackup{
 				SourceId:        sourceID,
 				Quotas:          []model.BannerQuickQuota{},
-				AutoScrape:      true,
-				FilterUnscraped: cfg.FilterUnscraped,
+				ManualMode:      cfg.ManualMode,
+				AutoScrape:      cfg.AutoScrape,
+				FilterUnscraped: cfg.AutoScrape && cfg.FilterUnscraped,
 			})
 			continue
 		}
@@ -224,6 +225,7 @@ func importBannerQuickConfigs(backup model.ConfigBackup) []model.BannerQuickConf
 			SourceId:        sourceID,
 			Strategy:        strategy,
 			Quotas:          quotas,
+			ManualMode:      cfg.ManualMode,
 			AutoSync:        cfg.AutoSync,
 			AutoScrape:      cfg.AutoScrape,
 			FilterUnscraped: cfg.AutoScrape && cfg.FilterUnscraped,

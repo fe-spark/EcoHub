@@ -91,3 +91,33 @@ func TestTMDBHandler_GetConfig_HidesApiKeyForNonAdmin(t *testing.T) {
 		})
 	}
 }
+
+func TestTMDBService_UpdateConfig_TriggersHook(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(testutil.MemDSN(t)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.AutoMigrate(&model.TMDBConfigRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	prevM, prevR := db.Mdb, db.Rdb
+	db.Mdb, db.Rdb = gdb, nil
+	t.Cleanup(func() {
+		db.Mdb, db.Rdb = prevM, prevR
+		RegisterConfigUpdatedHook(nil)
+	})
+
+	called := 0
+	RegisterConfigUpdatedHook(func() {
+		called++
+	})
+	if err := TMDBSvc.UpdateConfig(model.TMDBConfig{
+		Enabled: true,
+		ApiKey:  "k1",
+	}); err != nil {
+		t.Fatalf("update config: %v", err)
+	}
+	if called != 1 {
+		t.Fatalf("expected config updated hook called once, got %d", called)
+	}
+}
