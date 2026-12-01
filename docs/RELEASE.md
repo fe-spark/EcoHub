@@ -1,3 +1,22 @@
+正式版 **v3.2.9**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.9`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- 首次启动自动按 `source_id` 主键重建 `tvbox_config` 表以支持按主站独立保存配置，无需停服手动处理。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.9 更新内容
+
+- **订阅管理页**：在内容管理下新增仅超级管理员可见的 `/manage/subscribe` 页面，支持按当前主站独立配置播放源过滤与 TVBox 直连源。
+- **全端播放源过滤**：支持开启过滤附加源、保留自建线路与附加采集站白名单，统一接入 `/api/provide/vod` 与 `/api/films/play-info` 且不污染详情缓存。
+- **TVBox 直连源**：`/api/provide/tvbox` 支持勾选已启用采集站为直连站点，并支持新增、编辑与启停自定义 JSON / XML 直连源。
+- **配置联动与备份**：补齐删站清理、换源清库、全站重置清空与多主站配置备份导入导出闭环。
+
+---
+
 正式版 **v3.2.8**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.8`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

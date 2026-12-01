@@ -1,3 +1,22 @@
+Release **v3.2.9**, image `ghcr.io/fe-spark/ecohub:v3.2.9` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- First startup automatically recreates `tvbox_config` keyed by `source_id` so settings are stored per primary source without manual intervention.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.9 changes
+
+- **Subscribe management page**: add a super-admin `/manage/subscribe` page under Content Management to configure source filtering and TVBox direct sites per primary source.
+- **Cross-client source filtering**: allow filtering secondary collect sources with manual-source toggle and source allowlist across `/api/provide/vod` and `/api/films/play-info` without polluting detail caches.
+- **TVBox direct sources**: allow `/api/provide/tvbox` to include enabled collect sites as direct entries alongside custom JSON/XML direct sites.
+- **Lifecycle & backup integration**: cascade clean TVBox configs on source removal, source replacement, and full site reset, and include per-source configs in backup export/import.
+
+---
+
 Release **v3.2.8**, image `ghcr.io/fe-spark/ecohub:v3.2.8` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
