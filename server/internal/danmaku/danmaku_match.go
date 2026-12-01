@@ -73,6 +73,10 @@ var episodeUnitKind = map[rune]struct{}{
 	'回': {},
 }
 
+func sequelShapeEqual(a, b danmakuTitleInfo) bool {
+	return a.SequelNum == b.SequelNum && a.SequelKind == b.SequelKind
+}
+
 func sequelCompatible(q, c danmakuTitleInfo) (ok bool, exactKind bool) {
 	if q.SequelNum == 0 && c.SequelNum == 0 {
 		return true, true
@@ -117,13 +121,14 @@ func evaluateCandidate(query, cand danmakuTitleInfo) (matchTier, bool) {
 	if query.Year > 0 && cand.Year > 0 && query.Year != cand.Year {
 		return tierNone, false
 	}
-	if query.FullNorm == cand.FullNorm {
+	// 紧凑串相同只说明表面一致。「Love 2」和「Love2」会收成同一个串，续作结构不同就不能当精确命中。
+	if query.FullNorm == cand.FullNorm && sequelShapeEqual(query, cand) {
 		return tierFullExact, true
 	}
 	if !editionsCompatible(query.EditionTags, cand.EditionTags) {
 		return tierNone, false
 	}
-	if query.NoMetaNorm != "" && query.NoMetaNorm == cand.NoMetaNorm {
+	if query.NoMetaNorm != "" && query.NoMetaNorm == cand.NoMetaNorm && sequelShapeEqual(query, cand) {
 		return tierNoMetaExact, true
 	}
 	if query.BaseNorm == "" || query.BaseNorm != cand.BaseNorm {
