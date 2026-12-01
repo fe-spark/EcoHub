@@ -148,7 +148,7 @@ export default function HomePageView({
                 </div>
                 {hot.length > 0 ? (
                   <div className={styles.hotGrid}>
-                    {hot.slice(0, 10).map((movie, movieIndex) => (
+                    {hot.slice(0, 12).map((movie, movieIndex) => (
                       <button
                         key={`${section.id}-hot-${movie.id}-${movieIndex}`}
                         type="button"
