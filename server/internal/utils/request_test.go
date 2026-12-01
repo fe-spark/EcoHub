@@ -92,3 +92,17 @@ func TestApiGet_InvalidProxyWithSkipTLSVerifyNotCached(t *testing.T) {
 		t.Fatal("failed proxy transport must not be cached in proxyInsecureTransports")
 	}
 }
+
+func TestGetOrCreateDirectOrProxyTransport_AllowsDirectWithoutEnvProxy(t *testing.T) {
+	tr := GetOrCreateDirectOrProxyTransport("")
+	if tr == nil || tr == sharedTransport {
+		t.Fatal("direct transport must be distinct from sharedTransport")
+	}
+	if tr.Proxy != nil {
+		t.Fatal("direct transport must not read proxy from env")
+	}
+	proxyTr := GetOrCreateDirectOrProxyTransport("http://127.0.0.1:7890")
+	if proxyTr == tr || proxyTr.Proxy == nil {
+		t.Fatal("proxy mode should return a proxy transport")
+	}
+}

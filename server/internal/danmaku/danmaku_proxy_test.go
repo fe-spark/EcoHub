@@ -12,6 +12,7 @@ import (
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/testutil"
+	"server/internal/utils"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -91,7 +92,46 @@ func TestDanmakuHTTPClient_DirectWhenOffIgnoresEnv(t *testing.T) {
 			if tr.Proxy != nil {
 				t.Fatal("direct client must not have a Proxy func (would read env proxies)")
 			}
+			if tr == utils.GetOrCreateProxyTransport("") {
+				t.Fatal("direct danmaku client must not use public-only sharedTransport")
+			}
 		})
+	}
+}
+
+// 自建内网弹幕接口发生 302 重定向时允许跟随，非 http/https 协议仍拒绝。
+func TestFetchSniffedDanmaku_AllowsPrivateRedirect(t *testing.T) {
+	setupDanmakuProxyDB(t, nil)
+	target := newFakeDanmuAPI(t,
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(fakeSearchHit))
+		},
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"count":1,"comments":[{"p":"1,1,16777215,u","m":"内网重定向"}]}`))
+		},
+	)
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.RequestURI(), http.StatusFound)
+	}))
+	defer redir.Close()
+
+	res := fetchSniffedDanmaku(sniffCfg(redir), "测试动画", 1, false)
+	if res.Status != networkOK || len(res.Items) != 1 {
+		t.Fatalf("status=%s count=%d reason=%q, want ok with 1 item", res.Status, len(res.Items), res.Reason)
+	}
+
+	badRedir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "ftp://127.0.0.1/invalid", http.StatusFound)
+	}))
+	defer badRedir.Close()
+	c, err := danmakuHTTPClient(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(badRedir.URL); err == nil {
+		t.Fatal("expected error for non-http redirect target")
 	}
 }
 

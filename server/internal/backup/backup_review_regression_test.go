@@ -62,3 +62,35 @@ func TestValidateImportPayload_RejectsInvalidMappingAndNotify(t *testing.T) {
 		t.Fatal("非法 BotToken / ChatID 应被前置校验拒绝")
 	}
 }
+
+func TestValidateImportPayload_AllowsPrivateDanmakuAndRejectsInvalid(t *testing.T) {
+	if err := validateImportPayload(model.ConfigBackupImportRequest{
+		Modules: model.ConfigBackupModules{Site: true},
+		Backup: model.ConfigBackup{
+			Site: &model.BasicConfig{
+				Danmaku: model.DanmakuConfig{
+					Enabled:   true,
+					AutoSniff: true,
+					ApiURL:    "http://192.168.1.100:9321/api/v2",
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("expected private danmaku apiUrl allowed on import, got err=%v", err)
+	}
+
+	if err := validateImportPayload(model.ConfigBackupImportRequest{
+		Modules: model.ConfigBackupModules{Site: true},
+		Backup: model.ConfigBackup{
+			Site: &model.BasicConfig{
+				Danmaku: model.DanmakuConfig{
+					Enabled:   true,
+					AutoSniff: true,
+					ApiURL:    "ftp://192.168.1.100:9321/api/v2",
+				},
+			},
+		},
+	}); err == nil {
+		t.Fatal("expected invalid danmaku apiUrl scheme rejected on import")
+	}
+}

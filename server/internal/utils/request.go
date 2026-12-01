@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	xproxy "golang.org/x/net/proxy"
@@ -26,19 +27,26 @@ import (
 网络请求, 数据爬取
 */
 
-// 共享 HTTP Transport，复用 TCP 长连接与 DNS 缓存，带拨号/握手超时与直连公网 IP 防护。
-var sharedTransport = &http.Transport{
-	DialContext: (&net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control:   SafeOutboundDialControl,
-	}).DialContext,
-	MaxIdleConns:          200,
-	MaxIdleConnsPerHost:   30,
-	IdleConnTimeout:       90 * time.Second,
-	TLSHandshakeTimeout:   10 * time.Second,
-	ExpectContinueTimeout: 1 * time.Second,
+func newDirectTransport(control func(network, address string, c syscall.RawConn) error) *http.Transport {
+	return &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+			Control:   control,
+		}).DialContext,
+		MaxIdleConns:          200,
+		MaxIdleConnsPerHost:   30,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
 }
+
+// 共享 HTTP Transport，复用 TCP 长连接与 DNS 缓存，带拨号/握手超时与直连公网 IP 防护。
+var sharedTransport = newDirectTransport(SafeOutboundDialControl)
+
+// directTransport 共享直连 HTTP Transport（允许内网地址，不读取系统代理环境变量）。
+var directTransport = newDirectTransport(nil)
 
 // 代理 Transport 缓存池 (proxyURL -> *http.Transport)，避免高并发下频繁建连
 var (
@@ -52,7 +60,13 @@ const maxProxyTransports = 16
 // GetOrCreateProxyTransport 根据代理地址复用或创建长连接池。
 // http/https 走 CONNECT；socks5/socks5h 走 SOCKS5 拨号。地址无效时请求失败，避免静默改回直连。
 func GetOrCreateProxyTransport(proxyStr string) *http.Transport {
-	t, _ := resolveProxyTransport(proxyStr)
+	t, _ := resolveProxyTransport(proxyStr, false)
+	return t
+}
+
+// GetOrCreateDirectOrProxyTransport 与 GetOrCreateProxyTransport 相同，但无代理时直连允许访问内网地址。
+func GetOrCreateDirectOrProxyTransport(proxyStr string) *http.Transport {
+	t, _ := resolveProxyTransport(proxyStr, true)
 	return t
 }
 
@@ -76,9 +90,12 @@ func redactProxyForErr(raw string) string {
 	return raw
 }
 
-func resolveProxyTransport(proxyStr string) (*http.Transport, bool) {
+func resolveProxyTransport(proxyStr string, allowPrivateDirect bool) (*http.Transport, bool) {
 	proxyStr = normalizeProxyURL(proxyStr)
 	if proxyStr == "" {
+		if allowPrivateDirect {
+			return directTransport, true
+		}
 		return sharedTransport, true
 	}
 	gen := proxyTransportGen.Load()
@@ -385,7 +402,7 @@ func ApiGet(r *RequestInfo) {
 	transport := sharedTransport
 	proxyValid := true
 	if strings.TrimSpace(r.ProxyURL) != "" {
-		transport, proxyValid = resolveProxyTransport(r.ProxyURL)
+		transport, proxyValid = resolveProxyTransport(r.ProxyURL, false)
 	}
 	if r.SkipTLSVerify && proxyValid {
 		transport = getOrCreateInsecureTransport(transport, r.ProxyURL)

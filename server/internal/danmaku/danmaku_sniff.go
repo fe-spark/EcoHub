@@ -229,9 +229,17 @@ func danmakuHTTPClient(timeout time.Duration) (*http.Client, error) {
 		proxyURL = ""
 	}
 	return &http.Client{
-		Transport:     utils.GetOrCreateProxyTransport(proxyURL),
-		Timeout:       timeout,
-		CheckRedirect: utils.CheckSafeOutboundRedirect,
+		Transport: utils.GetOrCreateDirectOrProxyTransport(proxyURL),
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if req == nil || req.URL == nil || !utils.ValidURL(req.URL.String()) {
+				return errors.New("重定向目标地址无效")
+			}
+			return nil
+		},
 	}, nil
 }
 

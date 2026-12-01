@@ -198,8 +198,8 @@ func (h *ManageHandler) UpdateSiteDanmaku(c *gin.Context) {
 		dto.Failed(fmt.Sprint("请求参数异常: ", err), c)
 		return
 	}
-	if strings.TrimSpace(cfg.ApiURL) != "" && !utils.IsSafeOutboundURL(cfg.ApiURL) {
-		dto.Failed("弹幕接口地址无效或禁止访问内网地址", c)
+	if strings.TrimSpace(cfg.ApiURL) != "" && !utils.ValidURL(cfg.ApiURL) {
+		dto.Failed("弹幕接口地址无效", c)
 		return
 	}
 	if err := ManageSvc.UpdateSiteDanmakuConfig(cfg); err != nil {
@@ -230,8 +230,8 @@ func (h *ManageHandler) TestSiteDanmaku(c *gin.Context) {
 		req.Episode = 1
 	}
 	cfg := req.Config
-	if strings.TrimSpace(cfg.ApiURL) != "" && !utils.IsSafeOutboundURL(cfg.ApiURL) {
-		dto.Failed("弹幕接口地址无效或禁止访问内网地址", c)
+	if strings.TrimSpace(cfg.ApiURL) != "" && !utils.ValidURL(cfg.ApiURL) {
+		dto.Failed("弹幕接口地址无效", c)
 		return
 	}
 	if strings.TrimSpace(cfg.ApiURL) == "" {

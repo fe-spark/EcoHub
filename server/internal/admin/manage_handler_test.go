@@ -270,3 +270,47 @@ func TestUserHandler_SaveAndDelete_Validation(t *testing.T) {
 		t.Fatalf("expected NickName CapIDNick, got %s", checkU.NickName)
 	}
 }
+
+func TestDanmakuConfig_AllowsPrivateURLAndRejectsInvalidScheme(t *testing.T) {
+	setupManageConfigDB(t)
+	h := &ManageHandler{}
+
+	for _, validURL := range []string{
+		"http://192.168.1.100:9321/api/v2",
+		"http://127.0.0.1:9321/api/v2",
+		"http://danmu-api:9321/token/api/v2",
+	} {
+		body, _ := json.Marshal(model.DanmakuConfig{Enabled: true, AutoSniff: true, ApiURL: validURL})
+		c, w := testutil.NewJSONContext(http.MethodPost, "/api/manage/config/danmaku", string(body))
+		h.UpdateSiteDanmaku(c)
+		resp := testutil.DecodeResponse(t, w)
+		if resp.Code != dto.SUCCESS {
+			t.Fatalf("UpdateSiteDanmaku(%q) failed: code=%d msg=%q", validURL, resp.Code, resp.Msg)
+		}
+	}
+
+	for _, invalidURL := range []string{
+		"ftp://192.168.1.100:9321/api/v2",
+		"not-a-valid-url",
+	} {
+		saveBody, _ := json.Marshal(model.DanmakuConfig{Enabled: true, AutoSniff: true, ApiURL: invalidURL})
+		c1, w1 := testutil.NewJSONContext(http.MethodPost, "/api/manage/config/danmaku", string(saveBody))
+		h.UpdateSiteDanmaku(c1)
+		resp1 := testutil.DecodeResponse(t, w1)
+		if resp1.Code != dto.FAILED || resp1.Msg != "弹幕接口地址无效" {
+			t.Fatalf("UpdateSiteDanmaku(%q) = code=%d msg=%q, want FAILED", invalidURL, resp1.Code, resp1.Msg)
+		}
+
+		testBody, _ := json.Marshal(map[string]any{
+			"config":  model.DanmakuConfig{Enabled: true, AutoSniff: true, ApiURL: invalidURL},
+			"title":   "葬送的芙莉莲",
+			"episode": 1,
+		})
+		c2, w2 := testutil.NewJSONContext(http.MethodPost, "/api/manage/config/danmaku/test", string(testBody))
+		h.TestSiteDanmaku(c2)
+		resp2 := testutil.DecodeResponse(t, w2)
+		if resp2.Code != dto.FAILED || resp2.Msg != "弹幕接口地址无效" {
+			t.Fatalf("TestSiteDanmaku(%q) = code=%d msg=%q, want FAILED", invalidURL, resp2.Code, resp2.Msg)
+		}
+	}
+}

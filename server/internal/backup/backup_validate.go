@@ -34,8 +34,8 @@ func validateImportPayload(req model.ConfigBackupImportRequest) error {
 		if err := mediaproxy.ValidateMediaProxyConfig(b.Site.MediaProxy); err != nil {
 			return fmt.Errorf("媒体反代配置无效: %w", err)
 		}
-		if apiURL := strings.TrimSpace(b.Site.Danmaku.ApiURL); apiURL != "" && !utils.IsSafeOutboundURL(apiURL) {
-			return errors.New("弹幕接口地址无效或不允许访问内网地址")
+		if apiURL := strings.TrimSpace(b.Site.Danmaku.ApiURL); apiURL != "" && !utils.ValidURL(apiURL) {
+			return errors.New("弹幕接口地址无效")
 		}
 	}
 	if req.Modules.FilmSources {
