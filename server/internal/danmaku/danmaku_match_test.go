@@ -35,6 +35,17 @@ func TestSelectDandanplayEpisode_Issue123AndEdges(t *testing.T) {
 		wantReasonSub  string
 	}{
 		{
+			name:          "different categories are not mirrors",
+			title:         "初恋",
+			targetEpisode: 1,
+			candidates: []dandanAnime{
+				anime("初恋【电影】from qq", ep(1, "第1集")),
+				anime("初恋【电视剧】from youku", ep(2, "第1集")),
+			},
+			wantEpisodeID: 0,
+			wantReasonSub: "多个同名候选",
+		},
+		{
 			name:           "spaced sequel beats glued title",
 			title:          "Love 2",
 			targetEpisode:  1,

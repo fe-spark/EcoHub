@@ -121,6 +121,9 @@ func evaluateCandidate(query, cand danmakuTitleInfo) (matchTier, bool) {
 	if query.Year > 0 && cand.Year > 0 && query.Year != cand.Year {
 		return tierNone, false
 	}
+	if query.Category != "" && cand.Category != "" && query.Category != cand.Category {
+		return tierNone, false
+	}
 	// 紧凑串相同只说明表面一致。「Love 2」和「Love2」会收成同一个串，续作结构不同就不能当精确命中。
 	if query.FullNorm == cand.FullNorm && sequelShapeEqual(query, cand) {
 		return tierFullExact, true
@@ -276,7 +279,7 @@ func allSameWorkMirrors(scored []danmakuCandidateScore) bool {
 	}
 	seenSources := map[string]struct{}{first.SourceTag: {}}
 	for _, s := range scored[1:] {
-		if s.Info.SourceTag == "" || s.Info.NoMetaNorm != first.NoMetaNorm || s.Info.Year != first.Year {
+		if s.Info.SourceTag == "" || s.Info.NoMetaNorm != first.NoMetaNorm || s.Info.Year != first.Year || s.Info.Category != first.Category {
 			return false
 		}
 		if _, dup := seenSources[s.Info.SourceTag]; dup {

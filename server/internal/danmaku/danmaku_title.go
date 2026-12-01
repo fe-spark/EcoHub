@@ -35,6 +35,7 @@ type danmakuTitleInfo struct {
 	SequelKind  sequelKind
 	Year        int
 	SourceTag   string
+	Category    string
 	EditionTags []string
 }
 
