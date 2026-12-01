@@ -27,6 +27,7 @@ const (
 	TableTMDBConfig         = "tmdb_config"
 	TableProxyConfig        = "proxy_config"
 	TableNotifyConfig       = "notify_config"
+	TableTVBoxConfig        = "tvbox_config"
 	TableFilmSource         = "film_sources"
 	TableFilmTMDBScrape     = "film_tmdb_scrapes"
 	TableAnalyticsConfig    = "analytics_config_records"
@@ -70,6 +71,7 @@ var AllModels = []any{
 	&TMDBConfigRecord{},
 	&ProxyConfigRecord{},
 	&NotifyConfigRecord{},
+	&TVBoxConfigRecord{},
 	&FilmTMDBScrape{},
 	&DanmakuRecord{},
 	&AnalyticsConfigRecord{},

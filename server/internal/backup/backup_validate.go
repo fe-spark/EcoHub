@@ -15,6 +15,7 @@ import (
 	"server/internal/model"
 	"server/internal/notify"
 	"server/internal/proxy"
+	"server/internal/repobase"
 	"server/internal/sourcecatalog"
 	"server/internal/tmdb"
 	"server/internal/utils"
@@ -106,6 +107,25 @@ func validateImportPayload(req model.ConfigBackupImportRequest) error {
 	}
 	if req.Modules.Analytics && b.Analytics == nil {
 		return errors.New("备份中缺少数据分析配置数据")
+	}
+	if req.Modules.TVBox {
+		if b.TVBoxConfigs == nil {
+			return errors.New("备份中缺少 TVBox 配置数据")
+		}
+		seen := make(map[string]struct{}, len(b.TVBoxConfigs))
+		for _, cfg := range b.TVBoxConfigs {
+			sid := strings.TrimSpace(cfg.SourceID)
+			if sid == "" {
+				return errors.New("TVBox 配置缺少主站 sourceId")
+			}
+			if _, dup := seen[sid]; dup {
+				return fmt.Errorf("备份中包含重复的 TVBox 主站配置: %s", sid)
+			}
+			seen[sid] = struct{}{}
+			if err := repobase.ValidateTVBoxConfig(cfg); err != nil {
+				return fmt.Errorf("TVBox 配置无效: %w", err)
+			}
+		}
 	}
 	return nil
 }

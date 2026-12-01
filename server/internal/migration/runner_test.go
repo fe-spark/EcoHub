@@ -77,3 +77,32 @@ func TestRunAutoMigrations_AllTablesCreatedAndCollectRecordResetWorks(t *testing
 		t.Fatal("collect_record_films table should be dropped by latest migration")
 	}
 }
+
+func TestRunAutoMigrations_RebuildsLegacyTVBoxConfigTable(t *testing.T) {
+	testDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	// 模拟旧全局版 tvbox_config（带自增 id 且有多行重复空 source_id）
+	if err := testDB.Exec(`CREATE TABLE tvbox_config (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT)`).Error; err != nil {
+		t.Fatalf("create legacy table: %v", err)
+	}
+	if err := testDB.Exec(`INSERT INTO tvbox_config (payload) VALUES ('{}'), ('{}')`).Error; err != nil {
+		t.Fatalf("insert legacy rows: %v", err)
+	}
+
+	if err := RunAutoMigrations(testDB); err != nil {
+		t.Fatalf("RunAutoMigrations failed: %v", err)
+	}
+	if testDB.Migrator().HasColumn(&model.TVBoxConfigRecord{}, "id") {
+		t.Fatal("legacy id column should be dropped")
+	}
+	if !testDB.Migrator().HasColumn(&model.TVBoxConfigRecord{}, "source_id") {
+		t.Fatal("source_id primary key column should exist")
+	}
+	if err := testDB.AutoMigrate(&model.TVBoxConfigRecord{}); err != nil {
+		t.Fatalf("post-migration AutoMigrate failed: %v", err)
+	}
+}

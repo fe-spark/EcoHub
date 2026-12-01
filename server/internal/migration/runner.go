@@ -93,6 +93,22 @@ var migrations = []Migration{
 			return gdb.AutoMigrate(&model.BannerQuickConfig{})
 		},
 	},
+	{
+		Version: "20261201_tvbox_config",
+		Name:    "重建 tvbox_config 为按主站 source_id 唯一主键表",
+		Run: func(gdb *gorm.DB) error {
+			if gdb.Migrator().HasTable(model.TableTVBoxConfig) {
+				hasLegacyID := gdb.Migrator().HasColumn(&model.TVBoxConfigRecord{}, "id")
+				hasSourceID := gdb.Migrator().HasColumn(&model.TVBoxConfigRecord{}, "source_id")
+				if hasLegacyID || !hasSourceID {
+					if err := gdb.Migrator().DropTable(model.TableTVBoxConfig); err != nil {
+						return err
+					}
+				}
+			}
+			return gdb.AutoMigrate(&model.TVBoxConfigRecord{})
+		},
+	},
 }
 
 func migrateBaseline(*gorm.DB) error {

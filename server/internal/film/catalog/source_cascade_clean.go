@@ -8,6 +8,7 @@ import (
 
 	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/repobase"
 
 	"gorm.io/gorm"
 )
@@ -79,6 +80,10 @@ func CleanSourceDataBatched(id string) ([]int64, error) {
 	if err := deleteHomeRecommendsBySource(db.Mdb, id); err != nil {
 		return allOwned, err
 	}
+	if err := repobase.DeleteTVBoxConfigBySourceTx(db.Mdb, id); err != nil {
+		return allOwned, err
+	}
+	_ = repobase.DropTVBoxConfigCache(id)
 	return allOwned, nil
 }
 

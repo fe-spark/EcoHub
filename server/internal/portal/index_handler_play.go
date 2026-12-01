@@ -3,6 +3,7 @@ package portal
 import (
 	"net/url"
 	"server/internal/mediaproxy"
+	"server/internal/repobase"
 	"server/internal/sourcecatalog"
 	"strconv"
 	"strings"
@@ -82,8 +83,18 @@ func (h *IndexHandler) FilmPlayInfo(c *gin.Context) {
 		dto.Failed("暂无影片信息", c)
 		return
 	}
+	primarySourceID := ""
+	if primary := sourcecatalog.CurrentPrimarySource(); primary != nil {
+		primarySourceID = primary.Id
+	}
+	tvboxCfg, cfgErr := repobase.GetTVBoxConfigForProvide(primarySourceID)
+	if cfgErr != nil {
+		dto.Failed(cfgErr.Error(), c)
+		return
+	}
+	filteredSources := filterPlaySourcesByTVBoxConfig(detail.List, primarySourceID, tvboxCfg)
 	var playableList []model.PlayLinkVo
-	for _, src := range detail.List {
+	for _, src := range filteredSources {
 		var valid []model.MovieUrlInfo
 		for _, ep := range src.LinkList {
 			if isWebPlayableVideo(ep.Link) {
@@ -108,10 +119,6 @@ func (h *IndexHandler) FilmPlayInfo(c *gin.Context) {
 		detail.PlayFrom = nil
 	}
 	if len(detail.List) > 0 {
-		primarySourceID := ""
-		if primary := sourcecatalog.CurrentPrimarySource(); primary != nil {
-			primarySourceID = primary.Id
-		}
 		playFrom = resolvePlayableSourceID(detail.List, playFrom, primarySourceID)
 	}
 	var currentPlay model.MovieUrlInfo

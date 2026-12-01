@@ -393,38 +393,110 @@ func displaySiteName(name string) string {
 	return name
 }
 
-// GetTVBoxConfig 获取 TVBox 订阅。只放当前主站，名字用网站设置。播放线路在详情里已经带上其他站。
+var defaultTVBoxSiteHeaders = map[string]string{
+	"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+}
+
+func buildTVBoxSiteEntry(key, name string, siteType int, api string, searchable bool) map[string]any {
+	searchVal := 0
+	if searchable {
+		searchVal = 1
+	}
+	return map[string]any{
+		"key":         key,
+		"name":        name,
+		"type":        siteType,
+		"api":         api,
+		"searchable":  searchVal,
+		"quickSearch": searchVal,
+		"filterable":  1,
+		"header":      defaultTVBoxSiteHeaders,
+	}
+}
+
+// GetTVBoxConfig 获取 TVBox 订阅：主站（支持自定义站点名称）+ 配置的直连采集站与自定义直连源站。
 func (p *ProvideService) GetTVBoxConfig(baseURL, key string) (map[string]any, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
 	basic, err := repobase.GetSiteBasic()
 	if err != nil {
 		return nil, err
 	}
+	primary := sourcecatalog.CurrentPrimarySource()
+	primaryID := ""
+	if primary != nil {
+		primaryID = primary.Id
+	}
+	tvboxCfg, err := repobase.GetTVBoxConfigForProvide(primaryID)
+	if err != nil {
+		return nil, err
+	}
+
 	privateAccess, expectedKey, _ := repobase.AccessGuardConfig()
 	if !privateAccess || expectedKey == "" || key != expectedKey {
 		key = ""
 	}
 	siteName := displaySiteName(basic.SiteName)
 	apiPath := baseURL + "/api/provide/vod"
-	sites := make([]map[string]any, 0, 1)
-	primary := sourcecatalog.CurrentPrimarySource()
+	sites := make([]map[string]any, 0, 1+len(tvboxCfg.DirectSourceIDs)+len(tvboxCfg.CustomDirectSites))
+	usedKeys := make(map[string]struct{}, 4)
+
 	if primary != nil {
 		sourceApi := apiPath
 		if key != "" {
 			sourceApi += "?key=" + url.QueryEscape(key)
 		}
-		sites = append(sites, map[string]any{
-			"key":         "source_" + primary.Id,
-			"name":        siteName,
-			"type":        1,
-			"api":         sourceApi,
-			"searchable":  1,
-			"quickSearch": 1,
-			"filterable":  1,
-			"header": map[string]string{
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-			},
-		})
+		primaryKey := "source_" + primary.Id
+		usedKeys[primaryKey] = struct{}{}
+		sites = append(sites, buildTVBoxSiteEntry(primaryKey, siteName, 1, sourceApi, true))
+	}
+
+	if len(tvboxCfg.DirectSourceIDs) > 0 {
+		directSet := make(map[string]struct{}, len(tvboxCfg.DirectSourceIDs))
+		for _, id := range tvboxCfg.DirectSourceIDs {
+			directSet[id] = struct{}{}
+		}
+		enabledSources, listErr := sourcecatalog.GetEnabledCollectSourceList()
+		if listErr != nil {
+			return nil, listErr
+		}
+		for _, src := range enabledSources {
+			if _, ok := directSet[src.Id]; !ok || strings.TrimSpace(src.Uri) == "" {
+				continue
+			}
+			siteKey := "direct_" + src.Id
+			if _, dup := usedKeys[siteKey]; dup {
+				continue
+			}
+			usedKeys[siteKey] = struct{}{}
+			name := strings.TrimSpace(src.Name)
+			if name == "" {
+				name = src.Id
+			}
+			siteType := 1
+			if src.ResolveFormat() == model.SourceFormatXML {
+				siteType = 0
+			}
+			sites = append(sites, buildTVBoxSiteEntry(siteKey, name, siteType, src.Uri, true))
+		}
+	}
+
+	for _, custom := range tvboxCfg.CustomDirectSites {
+		if !custom.Enabled || strings.TrimSpace(custom.API) == "" {
+			continue
+		}
+		siteKey := strings.TrimSpace(custom.Key)
+		if siteKey == "" {
+			continue
+		}
+		if _, dup := usedKeys[siteKey]; dup {
+			continue
+		}
+		usedKeys[siteKey] = struct{}{}
+		name := strings.TrimSpace(custom.Name)
+		if name == "" {
+			name = siteKey
+		}
+		sites = append(sites, buildTVBoxSiteEntry(siteKey, name, custom.Type, custom.API, custom.Searchable))
 	}
 
 	return map[string]any{

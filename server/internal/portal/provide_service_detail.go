@@ -12,6 +12,7 @@ import (
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/repobase"
 	"server/internal/taxonomy"
 
 	"github.com/redis/go-redis/v9"
@@ -143,6 +144,10 @@ func (p *ProvideService) loadVodDetailMids(mids []int64, sourceId string) ([]mod
 		}
 	}
 
+	tvboxCfg, err := repobase.GetTVBoxConfigForProvide(sourceId)
+	if err != nil {
+		return nil, err
+	}
 	detailList := make([]model.FilmDetail, 0, len(snapshots))
 	var toCacheVo map[int64]model.MovieDetailVo
 	if db.Rdb != nil && len(uncachedMids) > 0 {
@@ -174,7 +179,7 @@ func (p *ProvideService) loadVodDetailMids(mids []int64, sourceId string) ([]mod
 			continue
 		}
 
-		detail, err := formatProvideFilmDetail(s, vo, sourceId)
+		detail, err := formatProvideFilmDetailWithConfig(s, vo, sourceId, tvboxCfg)
 		if err != nil {
 			return nil, err
 		}
@@ -193,6 +198,10 @@ func (p *ProvideService) loadVodDetailMids(mids []int64, sourceId string) ([]mod
 }
 
 func formatProvideFilmDetail(snapshot model.FilmListSnapshot, movieDetailVo model.MovieDetailVo, sourceId string) (model.FilmDetail, error) {
+	return formatProvideFilmDetailWithConfig(snapshot, movieDetailVo, sourceId, repobase.DefaultTVBoxConfig(sourceId))
+}
+
+func formatProvideFilmDetailWithConfig(snapshot model.FilmListSnapshot, movieDetailVo model.MovieDetailVo, sourceId string, tvboxCfg model.TVBoxConfig) (model.FilmDetail, error) {
 	typeID, typeName, err := resolveProvideListedType(snapshot, sourceId)
 	if err != nil {
 		return model.FilmDetail{}, err
@@ -202,7 +211,7 @@ func formatProvideFilmDetail(snapshot model.FilmListSnapshot, movieDetailVo mode
 		return model.FilmDetail{}, err
 	}
 
-	vodPlayFrom, vodPlayURL := formatProvidePlayLists(movieDetailVo.List)
+	vodPlayFrom, vodPlayURL := formatProvidePlayListsWithConfig(movieDetailVo.List, sourceId, tvboxCfg)
 
 	vodPic := movieDetailVo.Picture
 	if vodPic == "" {
@@ -248,11 +257,46 @@ func formatProvideFilmDetail(snapshot model.FilmListSnapshot, movieDetailVo mode
 	}, nil
 }
 
-// formatProvidePlayLists 组装电视端 vod_play_from 与 vod_play_url：手动线路置顶，全量下发所有线路。
+// filterPlaySourcesByTVBoxConfig 按当前主站播放源配置过滤播放线路列表：
+// 未启用过滤时原样返回；启用后强制保留当前主站线路，按 IncludeManual 控制自建线路，其余按白名单保留。
+func filterPlaySourcesByTVBoxConfig(sources []model.PlayLinkVo, primarySourceID string, cfg model.TVBoxConfig) []model.PlayLinkVo {
+	if !cfg.FilterSources || len(sources) == 0 {
+		return sources
+	}
+	allowedSet := make(map[string]struct{}, len(cfg.AllowedSourceIDs))
+	for _, id := range cfg.AllowedSourceIDs {
+		allowedSet[id] = struct{}{}
+	}
+	filtered := make([]model.PlayLinkVo, 0, len(sources))
+	for _, source := range sources {
+		isManual := source.IsManual || source.SourceId == "manual"
+		isPrimary := primarySourceID != "" && source.SourceId == primarySourceID
+		if isManual {
+			if !cfg.IncludeManual {
+				continue
+			}
+		} else if !isPrimary {
+			if _, ok := allowedSet[source.SourceId]; !ok {
+				continue
+			}
+		}
+		filtered = append(filtered, source)
+	}
+	return filtered
+}
+
+// formatProvidePlayLists 组装电视端 vod_play_from 与 vod_play_url：手动线路置顶，默认全量下发所有线路。
 func formatProvidePlayLists(sources []model.PlayLinkVo) (string, string) {
+	return formatProvidePlayListsWithConfig(sources, "", repobase.DefaultTVBoxConfig(""))
+}
+
+// formatProvidePlayListsWithConfig 按 TVBox 源配置过滤并组装 vod_play_from 与 vod_play_url（手动线路置顶，当前主站强制保留）。
+func formatProvidePlayListsWithConfig(sources []model.PlayLinkVo, primarySourceID string, cfg model.TVBoxConfig) (string, string) {
+	sources = filterPlaySourcesByTVBoxConfig(sources, primarySourceID, cfg)
 	if len(sources) == 0 {
 		return "", ""
 	}
+
 	var manualFrom, manualURL []string
 	var normalFrom, normalURL []string
 

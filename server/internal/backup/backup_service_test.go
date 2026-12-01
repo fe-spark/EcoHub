@@ -47,6 +47,7 @@ func setupBackupTestDB(t *testing.T) *gorm.DB {
 		&model.ProxyConfigRecord{},
 		&model.TMDBConfigRecord{},
 		&model.NotifyConfigRecord{},
+		&model.TVBoxConfigRecord{},
 		&model.AnalyticsConfigRecord{},
 	); err != nil {
 		t.Fatalf("migrate schema: %v", err)
@@ -159,6 +160,13 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 		t.Fatalf("create mapping rule: %v", err)
 	}
 
+	if err := repobase.SaveTVBoxConfig("src_1", model.TVBoxConfig{
+		FilterSources:   true,
+		DirectSourceIDs: []string{"src_1"},
+	}); err != nil {
+		t.Fatalf("save tvbox: %v", err)
+	}
+
 	// 2. 执行导出
 	backup, err := BackupSvc.ExportConfig()
 	if err != nil {
@@ -207,6 +215,9 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 	}
 	if backup.Notify == nil || backup.Notify.BotToken != "123456:ABC-DEF-bot-token" {
 		t.Fatalf("notify bot token should be retained for migration: %+v", backup.Notify)
+	}
+	if len(backup.TVBoxConfigs) != 1 || backup.TVBoxConfigs[0].SourceID != "src_1" || !backup.TVBoxConfigs[0].FilterSources || len(backup.TVBoxConfigs[0].DirectSourceIDs) != 1 || backup.TVBoxConfigs[0].DirectSourceIDs[0] != "src_1" {
+		t.Fatalf("tvbox configs export mismatch: %+v", backup.TVBoxConfigs)
 	}
 	if len(backup.MappingRules) != 1 || backup.MappingRules[0].Raw != "中国大陆" {
 		t.Fatalf("mapping rules export mismatch: %+v", backup.MappingRules)

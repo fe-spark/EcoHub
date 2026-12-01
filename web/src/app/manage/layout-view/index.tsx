@@ -202,7 +202,8 @@ function ManageLayoutInner({
           if (
             child &&
             "key" in child &&
-            (child.key === "/manage/system/security" ||
+            (child.key === "/manage/subscribe" ||
+              child.key === "/manage/system/security" ||
               child.key === "/manage/system/logs" ||
               child.key === "/manage/system/users")
           ) {

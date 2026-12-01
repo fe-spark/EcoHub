@@ -41,6 +41,7 @@ export const menuItems: MenuItem[] = [
       { key: "/manage/banners", label: "首页管理" },
       { key: "/manage/collect/category", label: <span data-tour="menu-category">分类管理</span> },
       { key: "/manage/collect/category/rules", label: <span data-tour="menu-rules">分类规则</span> },
+      { key: "/manage/subscribe", label: "订阅管理" },
     ],
   },
   { key: "/manage/file", icon: <FolderOpenOutlined />, label: "素材中心" },
@@ -70,6 +71,7 @@ export const menuItems: MenuItem[] = [
 
 export function resolveMenuKey(pathname: string): string {
   if (pathname.startsWith("/manage/banners")) return "/manage/banners";
+  if (pathname.startsWith("/manage/subscribe")) return "/manage/subscribe";
   if (pathname.startsWith("/manage/collect/category/rules")) return "/manage/collect/category/rules";
   if (pathname.startsWith("/manage/collect/category")) return "/manage/collect/category";
   if (pathname.startsWith("/manage/film")) return "/manage/film";

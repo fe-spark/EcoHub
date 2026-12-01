@@ -48,6 +48,7 @@ var (
 		model.TableTMDBConfig,
 		model.TableProxyConfig,
 		model.TableNotifyConfig,
+		model.TableTVBoxConfig,
 		model.TableAnalyticsConfig,
 		model.TableAccessDailyStats,
 		model.TableAccessDailyTop,
@@ -131,6 +132,7 @@ func clearAllRuntimeAndRedisCaches() {
 			config.DailyUpdatesCatCacheKey,
 		)
 		cache.ClearPatterns(config.TVBoxNetworkConfigCacheKey + ":*")
+		repobase.DropAllTVBoxConfigCaches()
 	}
 	film.RefreshInventoryStatsAsync()
 }

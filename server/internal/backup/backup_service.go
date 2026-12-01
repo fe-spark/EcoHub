@@ -83,6 +83,10 @@ func (s *BackupService) ExportConfig() (model.ConfigBackup, error) {
 	if err != nil {
 		return model.ConfigBackup{}, err
 	}
+	tvboxConfigs, err := repobase.ListAllTVBoxConfigs()
+	if err != nil {
+		return model.ConfigBackup{}, err
+	}
 
 	exports, err := exportMappingRuleItems()
 	if err != nil {
@@ -105,6 +109,7 @@ func (s *BackupService) ExportConfig() (model.ConfigBackup, error) {
 		TMDB:         &tmdbCfg,
 		Notify:       &notifyCfg,
 		Analytics:    &analyticsCfg,
+		TVBoxConfigs: tvboxConfigs,
 	}, nil
 }
 
@@ -281,6 +286,12 @@ func (s *BackupService) ImportConfig(req model.ConfigBackupImportRequest) (retEr
 			return fmt.Errorf("导入数据分析配置失败: %w", err)
 		}
 		analytics.SetEnabled(backup.Analytics.Enabled)
+	}
+
+	if req.Modules.TVBox {
+		if err := repobase.ReplaceAllTVBoxConfigs(backup.TVBoxConfigs); err != nil {
+			return fmt.Errorf("导入 TVBox 配置失败: %w", err)
+		}
 	}
 
 	return nil

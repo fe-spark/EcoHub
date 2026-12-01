@@ -179,6 +179,8 @@ const (
 	ProxyConfigKey = RedisKeyPrefix + ":Config:Proxy"
 	// NotifyConfigKey Telegram 通知配置缓存
 	NotifyConfigKey = RedisKeyPrefix + ":Config:Notify"
+	// TVBoxConfigKey TVBox 订阅与源配置缓存
+	TVBoxConfigKey = RedisKeyPrefix + ":Config:TVBox"
 	// AnalyticsConfigKey 数据分析配置缓存
 	AnalyticsConfigKey = RedisKeyPrefix + ":Config:Analytics"
 
