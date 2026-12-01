@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -176,10 +177,9 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 	return val.(sniffResult)
 }
 
-// danmakuHTTPClient 按后台「网络代理」的弹幕模块开关选择出口：
-// 代理开启且弹幕模块开启时走代理，否则用共享直连 Transport（不读 HTTPS_PROXY 等环境变量）。
-// 播放页嗅探和后台「测试」都经过这里。
-func danmakuHTTPClient(timeout time.Duration) (*http.Client, error) {
+// danmakuHTTPClient 按后台「网络代理」的弹幕模块开关选择出口。
+// 无代理时：目标已是内网或环回字面量才允许拨私网；主机名仍校验最终 IP，避免 DNS 重绑定。
+func danmakuHTTPClient(timeout time.Duration, rawURL string) (*http.Client, error) {
 	ok, proxyURL, err := repobase.ResolveDanmakuProxy()
 	if err != nil {
 		return nil, err
@@ -187,19 +187,43 @@ func danmakuHTTPClient(timeout time.Duration) (*http.Client, error) {
 	if !ok {
 		proxyURL = ""
 	}
+	transport := utils.GetOrCreateProxyTransport("")
+	if proxyURL != "" {
+		transport = utils.GetOrCreateDirectOrProxyTransport(proxyURL)
+	} else if danmakuHostAllowsPrivateDial(rawURL) {
+		transport = utils.GetOrCreateDirectOrProxyTransport("")
+	}
 	return &http.Client{
-		Transport: utils.GetOrCreateDirectOrProxyTransport(proxyURL),
+		Transport: transport,
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
-			if req == nil || req.URL == nil || !utils.ValidURL(req.URL.String()) {
+			if req == nil || req.URL == nil || !utils.ValidURL(req.URL.String()) || danmakuHostBlocked(req.URL.Hostname()) {
 				return errors.New("重定向目标地址无效")
 			}
 			return nil
 		},
 	}, nil
+}
+
+func danmakuHostAllowsPrivateDial(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	return ip != nil && !utils.IsPublicOutboundIP(ip) && !danmakuHostBlocked(host)
+}
+
+func danmakuHostBlocked(host string) bool {
+	ip := net.ParseIP(strings.TrimSpace(host))
+	if ip == nil {
+		return false
+	}
+	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
 }
 
 func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int) (dandanMatch, error) {
@@ -217,7 +241,7 @@ func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, tar
 	req.Header.Set("Accept", "application/json")
 	signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
 
-	client, err := danmakuHTTPClient(6 * time.Second)
+	client, err := danmakuHTTPClient(6*time.Second, apiURL)
 	if err != nil {
 		log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
 		return dandanMatch{}, errProxyConfig
@@ -289,7 +313,7 @@ func loadDandanplayComments(cfg model.DanmakuConfig, baseURL string, episodeID i
 	req.Header.Set("Accept", "application/json")
 	signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
 
-	client, err := danmakuHTTPClient(8 * time.Second)
+	client, err := danmakuHTTPClient(8*time.Second, apiURL)
 	if err != nil {
 		log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
 		return nil, errProxyConfig

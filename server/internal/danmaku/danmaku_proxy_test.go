@@ -81,7 +81,7 @@ func TestDanmakuHTTPClient_DirectWhenOffIgnoresEnv(t *testing.T) {
 	for name, cfg := range cases {
 		t.Run(name, func(t *testing.T) {
 			setupDanmakuProxyDB(t, cfg)
-			c, err := danmakuHTTPClient(0)
+			c, err := danmakuHTTPClient(0, "http://127.0.0.1/api/v2")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,8 +92,15 @@ func TestDanmakuHTTPClient_DirectWhenOffIgnoresEnv(t *testing.T) {
 			if tr.Proxy != nil {
 				t.Fatal("direct client must not have a Proxy func (would read env proxies)")
 			}
-			if tr == utils.GetOrCreateProxyTransport("") {
-				t.Fatal("direct danmaku client must not use public-only sharedTransport")
+			if tr != utils.GetOrCreateDirectOrProxyTransport("") {
+				t.Fatal("loopback literal must use the private-capable direct transport")
+			}
+			pub, err := danmakuHTTPClient(0, "https://api.dandanplay.net/api/v2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pub.Transport != utils.GetOrCreateProxyTransport("") {
+				t.Fatal("public hostname must keep outbound IP checks")
 			}
 		})
 	}
@@ -126,12 +133,19 @@ func TestFetchSniffedDanmaku_AllowsPrivateRedirect(t *testing.T) {
 		http.Redirect(w, r, "ftp://127.0.0.1/invalid", http.StatusFound)
 	}))
 	defer badRedir.Close()
-	c, err := danmakuHTTPClient(0)
+	c, err := danmakuHTTPClient(0, "http://127.0.0.1/api/v2")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Get(badRedir.URL); err == nil {
 		t.Fatal("expected error for non-http redirect target")
+	}
+	linkLocal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest", http.StatusFound)
+	}))
+	defer linkLocal.Close()
+	if _, err := c.Get(linkLocal.URL); err == nil {
+		t.Fatal("expected error for link-local redirect target")
 	}
 }
 
