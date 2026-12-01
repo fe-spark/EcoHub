@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -94,8 +94,13 @@ export default function SubscribePageView() {
 
   const { message } = useAppMessage();
   const { canWrite, isAdmin } = useManagePermission();
-  const { primary, loading: primaryLoading } = usePrimarySource();
+  const {
+    primary,
+    loading: primaryLoading,
+    refresh: refreshPrimary,
+  } = usePrimarySource();
   const activePrimaryId = primary?.id || "";
+  const loadedPrimaryRef = useRef<string | undefined>(undefined);
   const canOperate = canWrite && isAdmin && Boolean(primarySourceId);
 
   const filterSources = Form.useWatch("filterSources", form) ?? false;
@@ -127,26 +132,28 @@ export default function SubscribePageView() {
   const fetchConfig = useCallback(async () => {
     setFetching(true);
     try {
-      const query = activePrimaryId
-        ? `?sourceId=${encodeURIComponent(activePrimaryId)}`
-        : "";
-      const resp = await ApiGet(`/manage/tvbox/config${query}`);
+      const resp = await ApiGet("/manage/tvbox/config");
       if (resp.code === 0 && resp.data) {
-        const pid = String(
-          resp.data.primarySourceId ?? resp.data.sourceId ?? "",
+        const latestPrimaryId = String(resp.data.primarySourceId ?? "").trim();
+        const actualSourceId = String(
+          resp.data.sourceId ?? latestPrimaryId,
         ).trim();
         const normalized = normalizeConfig({
           ...resp.data.config,
-          sourceId: pid,
+          sourceId: actualSourceId,
         });
         const sourceList = Array.isArray(resp.data.sources)
           ? resp.data.sources
           : [];
-        setPrimarySourceId(pid);
+        loadedPrimaryRef.current = actualSourceId;
+        setPrimarySourceId(actualSourceId);
         setServerData(normalized);
         setSources(sourceList);
         form.setFieldsValue(normalized);
         setBaseline(normalized);
+        if (latestPrimaryId !== activePrimaryId) {
+          void refreshPrimary();
+        }
       } else {
         message.error(resp.msg || "加载订阅配置失败");
       }
@@ -155,12 +162,13 @@ export default function SubscribePageView() {
     } finally {
       setFetching(false);
     }
-  }, [activePrimaryId, form, message, setBaseline]);
+  }, [activePrimaryId, form, message, refreshPrimary, setBaseline]);
 
   useEffect(() => {
     if (primaryLoading) return;
+    if (loadedPrimaryRef.current === activePrimaryId) return;
     void fetchConfig();
-  }, [fetchConfig, primaryLoading]);
+  }, [activePrimaryId, fetchConfig, primaryLoading]);
 
   const handleSave = async () => {
     if (!canOperate) return;
@@ -180,9 +188,12 @@ export default function SubscribePageView() {
       const resp = await ApiPost("/manage/tvbox/config", payload);
       if (resp.code === 0) {
         message.success(resp.msg || "订阅配置已保存");
+        const savedSourceId = String(
+          resp.data?.sourceId ?? primarySourceId,
+        ).trim();
         const saved = normalizeConfig({
           ...(resp.data ?? payload),
-          sourceId: primarySourceId,
+          sourceId: savedSourceId,
         });
         setServerData(saved);
         form.setFieldsValue(saved);

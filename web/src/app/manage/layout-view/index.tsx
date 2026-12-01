@@ -144,6 +144,7 @@ function ManageLayoutInner({
   useEffect(() => {
     if (
       pathname.startsWith("/manage/access") ||
+      pathname.startsWith("/manage/subscribe") ||
       (pathname !== "/manage/system" &&
         pathname.startsWith("/manage/system") &&
         !pathname.startsWith("/manage/system/website"))
