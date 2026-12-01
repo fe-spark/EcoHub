@@ -251,6 +251,8 @@ func (h *ManageHandler) TestSiteDanmaku(c *gin.Context) {
 		"reason":       res.Reason,
 		"animeTitle":   res.AnimeTitle,
 		"episodeTitle": res.EpisodeTitle,
+		"matchBasis":   res.MatchBasis,
+		"candidates":   res.Candidates,
 	}, "测试完成", c)
 }
 

@@ -51,7 +51,7 @@ func TestDanmakuFetch_UsesAdminProxyWhenModuleOn(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"success": true,
-			"animes":  []map[string]any{{"episodes": []map[string]any{{"episodeId": 4242, "episodeTitle": "第1集"}}}},
+			"animes":  []map[string]any{{"animeTitle": "测试剧", "episodes": []map[string]any{{"episodeId": 4242, "episodeTitle": "第1集"}}}},
 		})
 	}))
 	defer proxy.Close()
