@@ -5,7 +5,7 @@ Release **v3.2.7**, image `ghcr.io/fe-spark/ecohub:v3.2.7` (`:latest` also point
 ### Upgrade notes
 
 - v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
-- Danmaku cache keys move to `Danmaku:v2`, so previously mismatched entries are no longer served. No manual cleanup is required.
+- Danmaku cache keys stay `Danmaku:v2`; the version is not bumped. After upgrading, delete Redis keys `EcoHub:Danmaku:*` once, or the pre-spread lists keep being served.
 - v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
 
 ### v3.2.7 changes

@@ -20,7 +20,9 @@ import {
   DEFAULT_MARGIN,
   bindDanmakuLayout,
   computeDanmakuLayout,
+  effectiveFontSize,
   smallPlayerScrollOnly,
+  toDanmakuPlayItems,
   type DanmakuBase,
 } from "./danmakuLayout";
 import { WIDE_FROM, bindPlayerWidthClass, currentPlayerWidthClass } from "./playerLayout";
@@ -156,6 +158,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               margin: initialDanmakuLayout.margin,
               // 中、窄播放器上固定弹幕按滚动显示，和滚动弹幕一起避让
               beforeVisible: smallPlayerScrollOnly(() => art?.template?.$player),
+              antiOverlap: savedDanmaku.antiOverlap ?? false,
               synchronousPlayback: true,
               // 不按播放器宽度把弹幕栏挪到播放器外面（外层容器 overflow:hidden 会把它裁掉）
               width: 0,
@@ -165,22 +168,18 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 // 插件在 new Artplayer() 里同步调用本函数，先让出一拍，等 art 赋值后再用
                 await Promise.resolve();
                 const meta = danmakuMetaRef.current;
-                let list: { text: string; time: number; color: string; mode: DanmakuMode }[] = [];
+                let list: ReturnType<typeof toDanmakuPlayItems> = [];
                 if (meta.filmId != null && meta.filmId !== "") {
                   showDanmakuStatus(DANMAKU_LOADING_STATUS);
                   let status: DanmakuStatus;
                   try {
-                    const resp = await ApiGet<{ text: string; time: number; color?: string; mode?: number }[]>(
+                    const resp = await ApiGet<{ text: string; time: number; color?: string; mode?: number; local?: boolean }[]>(
                       "/film/danmaku",
                       { mid: meta.filmId, episode: meta.episode || 1, title: meta.filmTitle || "" },
                     );
                     if (resp.code === 0 && Array.isArray(resp.data)) {
-                      list = resp.data.map((item) => ({
-                        text: item.text,
-                        time: Number(item.time) || 0,
-                        color: item.color || "#ffffff",
-                        mode: toMode(item.mode),
-                      }));
+                      const sized = effectiveFontSize(typeof danmakuBase.fontSize === "number" ? danmakuBase.fontSize : DEFAULT_FONT_SIZE, artRef.current?.clientWidth || 0, artRef.current?.clientHeight || 0);
+                      list = toDanmakuPlayItems(resp.data, sized);
                       status = danmakuLoadedStatus(list.length, (resp as { meta?: DanmakuMeta }).meta);
                     } else {
                       status = danmakuRequestFailedStatus(resp.msg);

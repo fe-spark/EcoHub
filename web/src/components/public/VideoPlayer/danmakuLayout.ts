@@ -19,6 +19,42 @@ const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 120;
 export const DEFAULT_FONT_SIZE = 25;
 export const DEFAULT_MARGIN: [Size, Size] = [10, "50%"];
+// 四档。24px 时大约是 18 / 24 / 32 / 41。同一句永远同一档。
+const DANMAKU_SIZE_SCALES = [0.75, 1, 1.35, 1.7];
+
+/** 按文本给单条弹幕一个稳定字号，跟播放器全局字号一起缩放。 */
+export function danmakuItemFontSize(text: string, basePx: number): number {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+  const px = basePx * DANMAKU_SIZE_SCALES[h % DANMAKU_SIZE_SCALES.length];
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(px)));
+}
+
+export interface DanmakuPlayItem {
+  text: string;
+  time: number;
+  color: string;
+  mode: 0 | 1 | 2;
+  style?: { fontSize: string };
+}
+
+/** 本站弹幕（local）用用户字号；全网弹幕按文本分档。来源看字段，不看数组下标。 */
+export function toDanmakuPlayItems(
+  items: { text: string; time: number; color?: string; mode?: number; local?: boolean }[],
+  fontPx: number,
+): DanmakuPlayItem[] {
+  return items.map((item) => {
+    const mode = item.mode === 1 ? 1 : item.mode === 2 ? 2 : 0;
+    const base: DanmakuPlayItem = {
+      text: item.text,
+      time: Number(item.time) || 0,
+      color: item.color || "#ffffff",
+      mode,
+    };
+    if (item.local) return base;
+    return { ...base, style: { fontSize: `${danmakuItemFontSize(item.text, fontPx)}px` } };
+  });
+}
 /**
  * 播放器窄于这个宽度（playerLayout.ts 的 compact、medium 两档）时，顶部/底部固定弹幕按滚动弹幕显示，
  * 和滚动弹幕一起避让：半屏只有五到八行，固定弹幕会压住滚动弹幕。

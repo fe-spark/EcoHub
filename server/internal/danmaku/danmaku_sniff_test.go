@@ -2,6 +2,7 @@ package danmaku
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -126,5 +127,53 @@ func TestRespondDanmaku_KeepsDataArray(t *testing.T) {
 	}
 	if resp.Code != 0 || len(resp.Data) != 1 || resp.Meta.Local != 1 || resp.Meta.NetworkStatus != networkEmpty {
 		t.Fatalf("unexpected response %s", w.Body.String())
+	}
+}
+
+func TestThinDanmaku_DropsOnlySameMomentDuplicates(t *testing.T) {
+	items := []model.DanmakuItem{
+		{Text: "刷屏", Time: 1},
+		{Text: "刷屏", Time: 1.02}, // 同一时刻，丢掉
+		{Text: "刷屏", Time: 1.3},  // 同一秒但不是同一时刻，留下
+		{Text: "a", Time: 1},
+		{Text: "b", Time: 3},
+	}
+	got := thinDanmaku(items)
+	if len(got) != 4 {
+		t.Fatalf("len = %d, want 4", len(got))
+	}
+	// 同一时刻的两条摊进下一时刻之前；1.3 与 3 不动
+	want := []struct {
+		text string
+		time float64
+	}{
+		{"刷屏", 1},
+		{"a", 1.15},
+		{"刷屏", 1.3},
+		{"b", 3},
+	}
+	for i, w := range want {
+		if got[i].Text != w.text || math.Abs(got[i].Time-w.time) > 1e-9 {
+			t.Fatalf("[%d] = %s@%v, want %s@%v", i, got[i].Text, got[i].Time, w.text, w.time)
+		}
+	}
+}
+
+func TestThinDanmaku_SpreadsIntegerSecond(t *testing.T) {
+	items := []model.DanmakuItem{
+		{Text: "a", Time: 8},
+		{Text: "b", Time: 8},
+		{Text: "c", Time: 8},
+		{Text: "d", Time: 9},
+	}
+	got := thinDanmaku(items)
+	want := []float64{8, 8 + 1.0/3, 8 + 2.0/3, 9}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d", len(got), len(want))
+	}
+	for i, w := range want {
+		if math.Abs(got[i].Time-w) > 1e-9 || got[i].Text != items[i].Text {
+			t.Fatalf("[%d] = %s@%v, want %s@%v", i, got[i].Text, got[i].Time, items[i].Text, w)
+		}
 	}
 }

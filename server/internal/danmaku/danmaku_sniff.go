@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -323,7 +324,6 @@ func loadDandanplayComments(cfg model.DanmakuConfig, baseURL string, episodeID i
 		return nil, nil
 	}
 
-	const maxComments = 30000
 	items := make([]model.DanmakuItem, 0, len(res.Comments))
 	for _, c := range res.Comments {
 		if c.M == "" {
@@ -333,7 +333,10 @@ func loadDandanplayComments(cfg model.DanmakuConfig, baseURL string, episodeID i
 		if len(parts) < 3 {
 			continue
 		}
-		t, _ := strconv.ParseFloat(parts[0], 64)
+		t, err := strconv.ParseFloat(parts[0], 64)
+		if err != nil || t < 0 || t > 86400 {
+			continue
+		}
 		modeVal, _ := strconv.Atoi(parts[1])
 		colorInt, colorErr := strconv.ParseInt(strings.TrimSpace(parts[2]), 10, 64)
 
@@ -355,10 +358,49 @@ func loadDandanplayComments(cfg model.DanmakuConfig, baseURL string, episodeID i
 			Color: color,
 			Mode:  mode,
 		})
-
-		if len(items) >= maxComments {
-			break
-		}
 	}
-	return items, nil
+	return thinDanmaku(items), nil
+}
+
+// thinDanmaku 去掉同一时刻的重复句，再把仍挤在同一时刻的句子匀开。不限每秒条数。
+func thinDanmaku(items []model.DanmakuItem) []model.DanmakuItem {
+	const maxIn = 30000
+	if len(items) > maxIn {
+		items = items[:maxIn]
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Time < items[j].Time })
+	seen := map[string]struct{}{}
+	out := make([]model.DanmakuItem, 0, len(items))
+	for _, it := range items {
+		key := fmt.Sprintf("%d\n%s", int(it.Time*10), strings.TrimSpace(it.Text))
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, it)
+	}
+	spreadSameMoment(out)
+	return out
+}
+
+// spreadSameMoment 把同一时刻的句子摊到下一时刻之前，最多占满 1 秒。
+// 弹幕源只给整秒时，不摊开就会在同一帧一起出发，屏上排成一竖条。
+func spreadSameMoment(items []model.DanmakuItem) {
+	for i := 0; i < len(items); {
+		j := i + 1
+		for j < len(items) && items[j].Time == items[i].Time {
+			j++
+		}
+		if n := j - i; n > 1 {
+			end := items[i].Time + 1
+			if j < len(items) && items[j].Time < end {
+				end = items[j].Time
+			}
+			span := end - items[i].Time
+			for k := 1; k < n; k++ {
+				items[i+k].Time += span * float64(k) / float64(n)
+			}
+		}
+		i = j
+	}
 }

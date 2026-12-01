@@ -5,7 +5,7 @@
 ### 升级说明
 
 - v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
-- 弹幕缓存键升级为 `Danmaku:v2`，旧的错配缓存不再命中，无需手工清理。
+- 弹幕缓存键保持 `Danmaku:v2`，不另起版本。升级后清一次 Redis 的 `EcoHub:Danmaku:*`，否则仍会命中摊开前的列表。
 - v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
 
 ### v3.2.7 更新内容

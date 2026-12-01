@@ -49,6 +49,7 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 					Time:  r.Time,
 					Color: r.Color,
 					Mode:  r.Mode,
+					Local: true,
 				})
 			}
 		}

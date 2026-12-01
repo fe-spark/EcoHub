@@ -66,4 +66,5 @@ type DanmakuItem struct {
 	Color  string  `json:"color"`
 	Mode   int     `json:"mode"` // 0: scroll, 1: top, 2: bottom
 	Border bool    `json:"border"`
+	Local  bool    `json:"local,omitempty"` // 本站用户发送的弹幕，排序后仍可区分
 }
