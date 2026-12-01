@@ -1,21 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
-import {
-  Button,
-  Input,
-  Modal,
-  QRCode,
-  Space,
-  Tag,
-  Tooltip,
-  Typography,
-} from "antd";
-import {
-  CopyOutlined,
-  LinkOutlined,
-  QrcodeOutlined,
-} from "@ant-design/icons";
+import React, { useEffect, useMemo, useState } from "react";
+import { Button, Input, Modal, QRCode, Space, Tag, Tooltip, Typography } from "antd";
+import { CopyOutlined, LinkOutlined, QrcodeOutlined } from "@ant-design/icons";
 import { ApiGet } from "@/lib/client-api";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { useAppMessage } from "@/lib/useAppMessage";
@@ -34,8 +21,7 @@ export interface SubscribeModalProps {
   onClose: () => void;
 }
 
-export default function SubscribeModal(props: SubscribeModalProps) {
-  const { open, onClose } = props;
+export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
   const { config: publicConfig } = useSiteConfig();
   const { message } = useAppMessage();
   const [adminConfig, setAdminConfig] = useState<{
@@ -248,8 +234,8 @@ export default function SubscribeModal(props: SubscribeModalProps) {
                 value={activeQrUrl}
                 size={156}
                 bordered={false}
-                color="#000000"
                 bgColor="#ffffff"
+                color="#000000"
               />
             </div>
           </div>

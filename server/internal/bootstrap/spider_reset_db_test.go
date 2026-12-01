@@ -123,6 +123,7 @@ func TestClearFilms_ClearsDatabaseAndReinitializesDefaults(t *testing.T) {
 	gdb.Create(&model.TMDBConfigRecord{Payload: `{"apiKey":"old_key"}`})
 	gdb.Create(&model.ProxyConfigRecord{Payload: `{"proxyUrl":"http://127.0.0.1:8888"}`})
 	gdb.Create(&model.NotifyConfigRecord{Payload: `{"botToken":"old_token"}`})
+	gdb.Create(&model.TVBoxConfigRecord{SourceId: "custom_src", Payload: `{"filterSources":true}`})
 	gdb.Create(&model.AnalyticsConfigRecord{Payload: `{"enabled":true}`})
 
 	oldFile := filepath.Join(uploadDir, "old.png")
@@ -167,6 +168,7 @@ func TestClearFilms_ClearsDatabaseAndReinitializesDefaults(t *testing.T) {
 		{"tmdb_config", func() int64 { var c int64; gdb.Model(&model.TMDBConfigRecord{}).Count(&c); return c }},
 		{"proxy_config", func() int64 { var c int64; gdb.Model(&model.ProxyConfigRecord{}).Count(&c); return c }},
 		{"notify_config", func() int64 { var c int64; gdb.Model(&model.NotifyConfigRecord{}).Count(&c); return c }},
+		{"tvbox_config", func() int64 { var c int64; gdb.Model(&model.TVBoxConfigRecord{}).Count(&c); return c }},
 		{"analytics_config_records", func() int64 { var c int64; gdb.Model(&model.AnalyticsConfigRecord{}).Count(&c); return c }},
 		{"access_daily_stats", func() int64 { var c int64; gdb.Model(&model.AccessDailyStats{}).Count(&c); return c }},
 		{"danmaku_record", func() int64 { var c int64; gdb.Model(&model.DanmakuRecord{}).Count(&c); return c }},

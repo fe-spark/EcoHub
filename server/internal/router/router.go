@@ -282,6 +282,13 @@ func SetupRouter() *gin.Engine {
 			notifyRoute.POST(`/config/test`, middleware.AdminAccess(), notify.NotifyHd.TestNotify)
 		}
 
+		// TVBox / 订阅源配置（仅超级管理员）
+		tvboxRoute := manageRoute.Group(`/tvbox`, middleware.AdminAccess())
+		{
+			tvboxRoute.GET(`/config`, portal.TVBoxHd.GetConfig)
+			tvboxRoute.POST(`/config`, portal.TVBoxHd.UpdateConfig)
+		}
+
 		// 文件管理
 		fileRoute := manageRoute.Group(`/file`)
 		{

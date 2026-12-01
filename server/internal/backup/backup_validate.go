@@ -15,6 +15,7 @@ import (
 	"server/internal/model"
 	"server/internal/notify"
 	"server/internal/proxy"
+	"server/internal/repobase"
 	"server/internal/sourcecatalog"
 	"server/internal/tmdb"
 	"server/internal/utils"
@@ -106,6 +107,25 @@ func validateImportPayload(req model.ConfigBackupImportRequest) error {
 	}
 	if req.Modules.Analytics && b.Analytics == nil {
 		return errors.New("备份中缺少数据分析配置数据")
+	}
+	if req.Modules.TVBox {
+		if b.TVBoxConfigs == nil {
+			return errors.New("备份中缺少 TVBox 配置数据")
+		}
+		seen := make(map[string]struct{}, len(b.TVBoxConfigs))
+		for _, cfg := range b.TVBoxConfigs {
+			sid := strings.TrimSpace(cfg.SourceID)
+			if sid == "" {
+				return errors.New("TVBox 配置缺少主站 sourceId")
+			}
+			if _, dup := seen[sid]; dup {
+				return fmt.Errorf("备份中包含重复的 TVBox 主站配置: %s", sid)
+			}
+			seen[sid] = struct{}{}
+			if err := repobase.ValidateTVBoxConfig(cfg); err != nil {
+				return fmt.Errorf("TVBox 配置无效: %w", err)
+			}
+		}
 	}
 	return nil
 }
@@ -232,4 +252,52 @@ func importBannerQuickConfigs(backup model.ConfigBackup) []model.BannerQuickConf
 		})
 	}
 	return out
+}
+
+func filterValidTVBoxSourceIDs(ids []string, validSources map[string]struct{}) ([]string, int) {
+	if len(ids) == 0 {
+		return []string{}, 0
+	}
+	kept := make([]string, 0, len(ids))
+	pruned := 0
+	for _, id := range ids {
+		if _, ok := validSources[id]; ok {
+			kept = append(kept, id)
+		} else {
+			pruned++
+		}
+	}
+	return kept, pruned
+}
+
+// filterTVBoxConfigsForImport 仅保留有效采集站的配置，并剔除失效的站点引用。
+func filterTVBoxConfigsForImport(items []model.TVBoxConfig, validSources map[string]struct{}) (out []model.TVBoxConfig, dropped int, prunedRefs int) {
+	if len(items) == 0 {
+		return []model.TVBoxConfig{}, 0, 0
+	}
+	out = make([]model.TVBoxConfig, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		cfg := repobase.NormalizeTVBoxConfig(item)
+		if cfg.SourceID == "" {
+			dropped++
+			continue
+		}
+		if _, ok := validSources[cfg.SourceID]; !ok {
+			dropped++
+			continue
+		}
+		if _, dup := seen[cfg.SourceID]; dup {
+			dropped++
+			continue
+		}
+		seen[cfg.SourceID] = struct{}{}
+
+		var allowedPruned, directPruned int
+		cfg.AllowedSourceIDs, allowedPruned = filterValidTVBoxSourceIDs(cfg.AllowedSourceIDs, validSources)
+		cfg.DirectSourceIDs, directPruned = filterValidTVBoxSourceIDs(cfg.DirectSourceIDs, validSources)
+		prunedRefs += allowedPruned + directPruned
+		out = append(out, cfg)
+	}
+	return out, dropped, prunedRefs
 }

@@ -47,6 +47,7 @@ func setupBackupTestDB(t *testing.T) *gorm.DB {
 		&model.ProxyConfigRecord{},
 		&model.TMDBConfigRecord{},
 		&model.NotifyConfigRecord{},
+		&model.TVBoxConfigRecord{},
 		&model.AnalyticsConfigRecord{},
 	); err != nil {
 		t.Fatalf("migrate schema: %v", err)
@@ -159,6 +160,13 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 		t.Fatalf("create mapping rule: %v", err)
 	}
 
+	if err := repobase.SaveTVBoxConfig("src_1", model.TVBoxConfig{
+		FilterSources:   true,
+		DirectSourceIDs: []string{"src_1"},
+	}); err != nil {
+		t.Fatalf("save tvbox: %v", err)
+	}
+
 	// 2. 执行导出
 	backup, err := BackupSvc.ExportConfig()
 	if err != nil {
@@ -207,6 +215,9 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 	}
 	if backup.Notify == nil || backup.Notify.BotToken != "123456:ABC-DEF-bot-token" {
 		t.Fatalf("notify bot token should be retained for migration: %+v", backup.Notify)
+	}
+	if len(backup.TVBoxConfigs) != 1 || backup.TVBoxConfigs[0].SourceID != "src_1" || !backup.TVBoxConfigs[0].FilterSources || len(backup.TVBoxConfigs[0].DirectSourceIDs) != 1 || backup.TVBoxConfigs[0].DirectSourceIDs[0] != "src_1" {
+		t.Fatalf("tvbox configs export mismatch: %+v", backup.TVBoxConfigs)
 	}
 	if len(backup.MappingRules) != 1 || backup.MappingRules[0].Raw != "中国大陆" {
 		t.Fatalf("mapping rules export mismatch: %+v", backup.MappingRules)
@@ -411,5 +422,109 @@ func TestImportConfig_RejectsMissingPayloadBeforeWrite(t *testing.T) {
 	}
 	if savedSite.SiteName != "初始站点" {
 		t.Fatalf("site config should not be touched when validation fails, got %q", savedSite.SiteName)
+	}
+}
+
+func TestExportAndImportConfig_EmptyTVBoxConfigsRoundTrip(t *testing.T) {
+	setupBackupTestDB(t)
+	if err := collect.ReplaceCollectSources([]model.FilmSource{
+		{Id: "src_1", Name: "站1", Uri: "http://s1.test", State: true, Sort: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 无 TVBox 配置时导出 JSON 必须包含 "tvboxConfigs":[]
+	exported, err := BackupSvc.ExportConfig()
+	if err != nil {
+		t.Fatalf("ExportConfig: %v", err)
+	}
+	raw, err := json.Marshal(exported)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if !strings.Contains(string(raw), `"tvboxConfigs":[]`) {
+		t.Fatalf("empty tvboxConfigs should be serialized explicitly, got: %s", raw)
+	}
+
+	// 2. 先保存一条自定义配置，再导入上述空配置备份，应恢复为空
+	if err := repobase.SaveTVBoxConfig("src_1", model.TVBoxConfig{
+		FilterSources: true,
+	}); err != nil {
+		t.Fatalf("SaveTVBoxConfig: %v", err)
+	}
+	var decoded model.ConfigBackup
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if err := BackupSvc.ImportConfig(model.ConfigBackupImportRequest{
+		Modules: model.ConfigBackupModules{TVBox: true},
+		Backup:  decoded,
+	}); err != nil {
+		t.Fatalf("ImportConfig empty tvboxConfigs: %v", err)
+	}
+	all, err := repobase.ListAllTVBoxConfigs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 0 {
+		t.Fatalf("expected tvbox configs cleared after importing empty array, got %+v", all)
+	}
+
+	// 3. 旧版不含 tvboxConfigs 字段的 JSON 导入 TVBox 模块仍应报错
+	var legacy model.ConfigBackup
+	if err := json.Unmarshal([]byte(`{"version":1}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := BackupSvc.ImportConfig(model.ConfigBackupImportRequest{
+		Modules: model.ConfigBackupModules{TVBox: true},
+		Backup:  legacy,
+	}); err == nil {
+		t.Fatalf("expected error when tvboxConfigs field is missing")
+	}
+}
+
+func TestImportConfig_FiltersUnknownTVBoxSourcesAndRefs(t *testing.T) {
+	setupBackupTestDB(t)
+	if err := collect.ReplaceCollectSources([]model.FilmSource{
+		{Id: "src_a", Name: "A", Uri: "http://a.test", State: true, Sort: 1},
+		{Id: "src_b", Name: "B", Uri: "http://b.test", State: true, Sort: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := model.ConfigBackupImportRequest{
+		Modules: model.ConfigBackupModules{TVBox: true},
+		Backup: model.ConfigBackup{
+			Version: model.ConfigBackupVersion,
+			TVBoxConfigs: []model.TVBoxConfig{
+				{
+					SourceID:         "src_a",
+					FilterSources:    true,
+					AllowedSourceIDs: []string{"src_b", "src_gone"},
+					DirectSourceIDs:  []string{"src_gone", "src_a"},
+				},
+				{
+					SourceID:        "src_gone",
+					DirectSourceIDs: []string{"src_a"},
+				},
+			},
+		},
+	}
+	if err := BackupSvc.ImportConfig(req); err != nil {
+		t.Fatalf("ImportConfig: %v", err)
+	}
+
+	got, err := repobase.ListAllTVBoxConfigs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].SourceID != "src_a" {
+		t.Fatalf("expected only src_a config kept, got %+v", got)
+	}
+	if len(got[0].AllowedSourceIDs) != 1 || got[0].AllowedSourceIDs[0] != "src_b" {
+		t.Fatalf("expected invalid allowedSourceIds pruned, got %+v", got[0].AllowedSourceIDs)
+	}
+	if len(got[0].DirectSourceIDs) != 1 || got[0].DirectSourceIDs[0] != "src_a" {
+		t.Fatalf("expected invalid directSourceIds pruned, got %+v", got[0].DirectSourceIDs)
 	}
 }

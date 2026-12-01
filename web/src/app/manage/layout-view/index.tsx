@@ -144,6 +144,7 @@ function ManageLayoutInner({
   useEffect(() => {
     if (
       pathname.startsWith("/manage/access") ||
+      pathname.startsWith("/manage/subscribe") ||
       (pathname !== "/manage/system" &&
         pathname.startsWith("/manage/system") &&
         !pathname.startsWith("/manage/system/website"))
@@ -202,7 +203,8 @@ function ManageLayoutInner({
           if (
             child &&
             "key" in child &&
-            (child.key === "/manage/system/security" ||
+            (child.key === "/manage/subscribe" ||
+              child.key === "/manage/system/security" ||
               child.key === "/manage/system/logs" ||
               child.key === "/manage/system/users")
           ) {

@@ -10,6 +10,7 @@ import (
 	"server/internal/film/catalog"
 	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/repobase"
 	"server/internal/sourcecatalog"
 	"server/internal/taxonomy"
 	"server/internal/utils"
@@ -80,6 +81,9 @@ func ReplaceCollectSources(list []model.FilmSource) error {
 					return err
 				}
 			}
+			if err := repobase.CleanupTVBoxConfigsExceptTx(tx, nil); err != nil {
+				return err
+			}
 			return nil
 		}
 		// 不在新列表里的站点，它们的轮播与首页推荐一并删除。
@@ -105,6 +109,9 @@ func ReplaceCollectSources(list []model.FilmSource) error {
 				return err
 			}
 		}
+		if err := repobase.CleanupTVBoxConfigsExceptTx(tx, ids); err != nil {
+			return err
+		}
 		return insertFilmSources(tx, next)
 	})
 	if err != nil {
@@ -113,6 +120,7 @@ func ReplaceCollectSources(list []model.FilmSource) error {
 	// 备份导入整体替换站点：存储的主站不在新列表时清空，由懒初始化按新列表重选
 	sourcecatalog.ReconcilePrimaryAfterSourceReplace(next)
 	catalog.InvalidatePublicSourceCache()
+	repobase.DropAllTVBoxConfigCaches()
 	return sourcecatalog.RefreshCollectSourceCatalog()
 }
 
@@ -181,6 +189,7 @@ func DelCollectResource(id string) ([]int64, error) {
 	if err != nil {
 		return orphanMids, err
 	}
+	var tvboxChangedIDs []string
 	err = PauseActiveBatchRecords(id, func() error {
 		return db.Mdb.Transaction(func(tx *gorm.DB) error {
 			if err := catalog.ClearSourceCategoryDataTx(tx, id); err != nil {
@@ -189,6 +198,14 @@ func DelCollectResource(id string) ([]int64, error) {
 			if err := sourcecatalog.DeleteCollectSourceStatsTx(tx, id); err != nil {
 				return err
 			}
+			if err := repobase.DeleteTVBoxConfigBySourceTx(tx, id); err != nil {
+				return err
+			}
+			changed, err := repobase.RemoveTVBoxSourceRefsTx(tx, id)
+			if err != nil {
+				return err
+			}
+			tvboxChangedIDs = changed
 			if err := catalog.AssertSourceDataCleanedTx(tx, id); err != nil {
 				return err
 			}
@@ -200,6 +217,10 @@ func DelCollectResource(id string) ([]int64, error) {
 	})
 	if err != nil {
 		return orphanMids, err
+	}
+	_ = repobase.DropTVBoxConfigCache(id)
+	for _, sid := range tvboxChangedIDs {
+		_ = repobase.DropTVBoxConfigCache(sid)
 	}
 	purgeErr := ledger.PurgeSourceCollectHistoryBatched(id)
 	taxonomy.TouchRuleVersion()
@@ -230,6 +251,9 @@ func UpdateCollectSourceReplacingData(source model.FilmSource, clearCategories b
 					return err
 				}
 			}
+			if err := repobase.DeleteTVBoxConfigBySourceTx(tx, source.Id); err != nil {
+				return err
+			}
 		}
 		if err := UpdateCollectSourceTx(tx, source); err != nil {
 			return err
@@ -245,6 +269,9 @@ func UpdateCollectSourceReplacingData(source model.FilmSource, clearCategories b
 	})
 	if err != nil {
 		return err
+	}
+	if clearCategories {
+		_ = repobase.DropTVBoxConfigCache(source.Id)
 	}
 	return sourcecatalog.RefreshCollectSourceCatalog()
 }
