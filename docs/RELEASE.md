@@ -1,3 +1,20 @@
+正式版 **v3.2.7**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.7`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- 弹幕缓存键升级为 `Danmaku:v2`，旧的错配缓存不再命中，无需手工清理。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.7 更新内容
+
+- **全网弹幕按作品匹配**：先校验作品名、季度与续作编号，再匹配集数；无可靠候选或存在歧义时返回未匹配，不再按下标或取最后一集兜底。
+- **自建弹幕接口支持内网**：自定义弹幕地址允许局域网与 Docker 内网直连，仅校验 `http`/`https` 格式；采集等其他外呼仍拒绝内网地址。
+
+---
+
 正式版 **v3.2.6**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.6`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

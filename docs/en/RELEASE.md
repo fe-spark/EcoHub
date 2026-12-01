@@ -1,3 +1,20 @@
+Release **v3.2.7**, image `ghcr.io/fe-spark/ecohub:v3.2.7` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- Danmaku cache keys move to `Danmaku:v2`, so previously mismatched entries are no longer served. No manual cleanup is required.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.7 changes
+
+- **Match danmaku by work identity**: verify the title, season, and sequel number before matching an episode. Return unmatched when no candidate is reliable or several remain ambiguous, instead of falling back to list position.
+- **Private danmaku API URLs**: custom danmaku endpoints may use LAN or Docker-internal addresses. Only `http`/`https` format is checked. Other outbound requests still reject private addresses.
+
+---
+
 Release **v3.2.6**, image `ghcr.io/fe-spark/ecohub:v3.2.6` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
