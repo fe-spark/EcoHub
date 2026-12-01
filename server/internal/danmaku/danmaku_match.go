@@ -151,10 +151,24 @@ func selectDandanplayEpisode(rawTitle string, targetEpisode int, candidates []da
 	if query.FullNorm == "" || len(candidates) == 0 {
 		return dandanMatch{}, "没有匹配到这部片"
 	}
+	// 请求带了年份，而同名作品里已经有别的年份时，没有年份的条目不再凑数。
+	rejectYearless := false
+	if query.Year > 0 {
+		for _, anime := range candidates {
+			info := parseDanmakuTitle(anime.AnimeTitle)
+			if info.BaseNorm == query.BaseNorm && info.Year > 0 && info.Year != query.Year {
+				rejectYearless = true
+				break
+			}
+		}
+	}
 
 	var scored []danmakuCandidateScore
 	for _, anime := range candidates {
 		candInfo := parseDanmakuTitle(anime.AnimeTitle)
+		if rejectYearless && candInfo.Year == 0 {
+			continue
+		}
 		tier, exactKind := evaluateCandidate(query, candInfo)
 		if tier == tierNone {
 			continue
