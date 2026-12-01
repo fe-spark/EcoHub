@@ -1,5 +1,5 @@
 diff --git a/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs b/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs
-index fac426c..9506408 100644
+index fac426c..3ff9c2a 100644
 --- a/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs
 +++ b/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs
 @@ -111,6 +111,7 @@ class Danmuku {
@@ -96,12 +96,12 @@ index fac426c..9506408 100644
 +    }
      return result;
    }
++  danmakuFontPx(danmu) {
++    const scale = Number(danmu.fontScale);
++    return Math.max(1, Math.round(this.fontSize * (scale > 0 ? scale : 1)));
++  }
 +  measureDanmu(danmu) {
-+    let px = this.fontSize;
-+    if (danmu.style && danmu.style.fontSize) {
-+      const n = Number.parseFloat(danmu.style.fontSize);
-+      if (n > 0) px = n;
-+    }
++    const px = this.danmakuFontPx(danmu);
 +    if (!this._measureCtx) this._measureCtx = document.createElement("canvas").getContext("2d");
 +    this._measureCtx.font = `${px}px SimHei, "Microsoft JhengHei", Arial, Helvetica, sans-serif`;
 +    return {
@@ -234,8 +234,16 @@ index fac426c..9506408 100644
            }
          });
          const readys = this.readys;
-@@ -538,17 +593,18 @@ class Danmuku {
+@@ -531,24 +586,25 @@ class Danmuku {
+             danmu.$ref.textContent = danmu.text;
+             this.$danmuku.appendChild(danmu.$ref);
+             danmu.$ref.style.opacity = this.option.opacity;
+-            danmu.$ref.style.fontSize = `${this.fontSize}px`;
+             danmu.$ref.style.color = danmu.color;
+             danmu.$ref.style.border = danmu.border ? `1px solid ${danmu.color}` : null;
+             danmu.$ref.style.backgroundColor = danmu.border ? "rgb(0 0 0 / 50%)" : null;
              setStyles(danmu.$ref, danmu.style);
++            danmu.$ref.style.fontSize = `${this.danmakuFontPx(danmu)}px`;
              danmu.$lastStartTime = Date.now();
              danmu.$restTime = this.speed;
 -            const distance = clientWidth + danmu.$ref.clientWidth;

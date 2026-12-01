@@ -22,12 +22,11 @@ export const DEFAULT_MARGIN: [Size, Size] = [10, "50%"];
 // 四档。24px 时大约是 18 / 24 / 32 / 41。同一句永远同一档。
 const DANMAKU_SIZE_SCALES = [0.75, 1, 1.35, 1.7];
 
-/** 按文本给单条弹幕一个稳定字号，跟播放器全局字号一起缩放。 */
-export function danmakuItemFontSize(text: string, basePx: number): number {
+/** 同一句永远同一档，发射时再乘当前全局字号。 */
+export function danmakuFontScale(text: string): number {
   let h = 0;
   for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
-  const px = basePx * DANMAKU_SIZE_SCALES[h % DANMAKU_SIZE_SCALES.length];
-  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(px)));
+  return DANMAKU_SIZE_SCALES[h % DANMAKU_SIZE_SCALES.length];
 }
 
 export interface DanmakuPlayItem {
@@ -35,13 +34,12 @@ export interface DanmakuPlayItem {
   time: number;
   color: string;
   mode: 0 | 1 | 2;
-  style?: { fontSize: string };
+  fontScale?: number;
 }
 
-/** 本站弹幕（local）用用户字号；全网弹幕按文本分档。来源看字段，不看数组下标。 */
+/** 本站弹幕（local）用用户字号；全网弹幕只记档位比例。来源看字段，不看数组下标。 */
 export function toDanmakuPlayItems(
   items: { text: string; time: number; color?: string; mode?: number; local?: boolean }[],
-  fontPx: number,
 ): DanmakuPlayItem[] {
   return items.map((item) => {
     const mode = item.mode === 1 ? 1 : item.mode === 2 ? 2 : 0;
@@ -52,7 +50,7 @@ export function toDanmakuPlayItems(
       mode,
     };
     if (item.local) return base;
-    return { ...base, style: { fontSize: `${danmakuItemFontSize(item.text, fontPx)}px` } };
+    return { ...base, fontScale: danmakuFontScale(item.text) };
   });
 }
 /**

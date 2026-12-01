@@ -20,7 +20,6 @@ import {
   DEFAULT_MARGIN,
   bindDanmakuLayout,
   computeDanmakuLayout,
-  effectiveFontSize,
   smallPlayerScrollOnly,
   toDanmakuPlayItems,
   type DanmakuBase,
@@ -178,8 +177,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       { mid: meta.filmId, episode: meta.episode || 1, title: meta.filmTitle || "" },
                     );
                     if (resp.code === 0 && Array.isArray(resp.data)) {
-                      const sized = effectiveFontSize(typeof danmakuBase.fontSize === "number" ? danmakuBase.fontSize : DEFAULT_FONT_SIZE, artRef.current?.clientWidth || 0, artRef.current?.clientHeight || 0);
-                      list = toDanmakuPlayItems(resp.data, sized);
+                      list = toDanmakuPlayItems(resp.data);
                       status = danmakuLoadedStatus(list.length, (resp as { meta?: DanmakuMeta }).meta);
                     } else {
                       status = danmakuRequestFailedStatus(resp.msg);
