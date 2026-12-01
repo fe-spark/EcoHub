@@ -1,6 +1,7 @@
 package danmaku
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -132,10 +133,16 @@ func cleanSearchTitle(title string) string {
 }
 
 func cacheTitleKey(title string) string {
-	if norm := compactTitleKey(title); norm != "" {
-		return norm
+	info := parseDanmakuTitle(title)
+	base := info.BaseNorm
+	if base == "" {
+		base = info.FullNorm
 	}
-	return strings.TrimSpace(title)
+	if base == "" {
+		return strings.TrimSpace(title)
+	}
+	// 续作、年份、品类不同的片名不能共用一条缓存。
+	return fmt.Sprintf("%s|%d|%d|%d|%s", base, info.SequelNum, int(info.SequelKind), info.Year, info.Category)
 }
 
 func parseDanmakuTitle(raw string) danmakuTitleInfo {
