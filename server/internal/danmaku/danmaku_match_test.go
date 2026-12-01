@@ -57,6 +57,14 @@ func TestSelectDandanplayEpisode_Issue123AndEdges(t *testing.T) {
 			wantAnimeTitle: "Love Part 2",
 		},
 		{
+			name:           "trailing punct still sees sequel number",
+			title:          "神探狄仁杰2.",
+			targetEpisode:  1,
+			candidates:     reproCandidates,
+			wantEpisodeID:  501,
+			wantAnimeTitle: "神探狄仁杰第二部（2006）",
+		},
+		{
 			name:           "issue123 repro selects 5th candidate",
 			title:          "神探狄仁杰2",
 			targetEpisode:  1,

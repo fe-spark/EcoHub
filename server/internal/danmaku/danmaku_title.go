@@ -169,7 +169,7 @@ func parseDanmakuTitle(raw string) danmakuTitleInfo {
 }
 
 func extractTrailingSequel(title string) (string, int, sequelKind) {
-	title = strings.TrimSpace(title)
+	title = strings.TrimRight(strings.TrimSpace(title), ".!?！。？…~～)]】")
 	if title == "" {
 		return "", 0, sequelNone
 	}
