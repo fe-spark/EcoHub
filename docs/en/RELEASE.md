@@ -1,3 +1,22 @@
+Release **v3.2.8**, image `ghcr.io/fe-spark/ecohub:v3.2.8` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- Danmaku cache keys stay `Danmaku:v2`, but now include sequel, year, and category. After upgrading, delete Redis keys `EcoHub:Danmaku:*` once, or the previous lists keep being served.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.8 changes
+
+- **Spread same-second danmaku**: comments that share one timestamp are spaced across that second, instead of launching as one column.
+- **Playback stays aligned**: comments are picked by time. Resizing no longer snaps flying comments back to the right edge. Network comments scale with the global font size and keep a stroke.
+- **Stricter work matching**: a candidate is rejected when sequel shape, category, or year does not agree. Extras and previews are not treated as regular episodes.
+- **Public danmaku hosts stay checked**: private dialing is allowed only for private or loopback literals. Hostnames are still checked at connect time.
+
+---
+
 Release **v3.2.7**, image `ghcr.io/fe-spark/ecohub:v3.2.7` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
