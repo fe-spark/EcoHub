@@ -354,6 +354,9 @@ func TestParseEpisodeNumber_Accuracy(t *testing.T) {
 		{"第5集花絮", 0},
 		{"SP1", 0},
 		{"OVA02", 0},
+		{"OVA第1集", 0},
+		{"第1话(OVA)", 0},
+		{"第1集正式预告", 0},
 		{"花絮 01", 0},
 	}
 	for _, tc := range cases {
