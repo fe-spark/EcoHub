@@ -343,6 +343,19 @@ func TestSelectDandanplayEpisode_Issue123AndEdges(t *testing.T) {
 	}
 }
 
+func TestCacheTitleKey_SeparatesSequelShape(t *testing.T) {
+	a := cacheTitleKey("神探狄仁杰2")
+	b := cacheTitleKey("神探狄仁杰2.")
+	c := cacheTitleKey("Love 2")
+	d := cacheTitleKey("Love2")
+	if a == "" || a != b {
+		t.Fatalf("punctuated sequel should share key, got %q %q", a, b)
+	}
+	if c == d {
+		t.Fatalf("Love 2 and Love2 must not share cache key, got %q", c)
+	}
+}
+
 func TestParseEpisodeNumber_Accuracy(t *testing.T) {
 	cases := []struct {
 		raw  string
