@@ -124,6 +124,17 @@ func TestSelectDandanplayEpisode_Issue123AndEdges(t *testing.T) {
 			wantReasonSub: "存在多个同名候选",
 		},
 		{
+			name:          "yearless entry rejected when another year exists",
+			title:         "神雕侠侣 (2006)",
+			targetEpisode: 1,
+			candidates: []dandanAnime{
+				anime("神雕侠侣", ep(9, "第1集")),
+				anime("神雕侠侣（1995）", ep(1, "第1集")),
+			},
+			wantEpisodeID: 0,
+			wantReasonSub: "没有匹配到这部片",
+		},
+		{
 			name:          "year disambiguates homonymous works",
 			title:         "神雕侠侣 (2006)",
 			targetEpisode: 1,
