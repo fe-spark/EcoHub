@@ -24,6 +24,7 @@ import (
 	"server/internal/sourcecatalog"
 	"server/internal/tmdb"
 	"server/internal/utils"
+	"strings"
 	"time"
 )
 
@@ -87,14 +88,17 @@ func (s *BackupService) ExportConfig() (model.ConfigBackup, error) {
 	if err != nil {
 		return model.ConfigBackup{}, err
 	}
+	if tvboxConfigs == nil {
+		tvboxConfigs = []model.TVBoxConfig{}
+	}
 
 	exports, err := exportMappingRuleItems()
 	if err != nil {
 		return model.ConfigBackup{}, err
 	}
 
-	syslog.Infof("[Backup] 导出配置备份 filmSources=%d bannerSlots=%d bannerQuickConfigs=%d mappingRules=%d",
-		len(sources), len(bannerSlots), len(bannerQuickConfigs), len(exports))
+	syslog.Infof("[Backup] 导出配置备份 filmSources=%d bannerSlots=%d bannerQuickConfigs=%d mappingRules=%d tvboxConfigs=%d",
+		len(sources), len(bannerSlots), len(bannerQuickConfigs), len(exports), len(tvboxConfigs))
 
 	return model.ConfigBackup{
 		Version:      model.ConfigBackupVersion,
@@ -289,7 +293,22 @@ func (s *BackupService) ImportConfig(req model.ConfigBackupImportRequest) (retEr
 	}
 
 	if req.Modules.TVBox {
-		if err := repobase.ReplaceAllTVBoxConfigs(backup.TVBoxConfigs); err != nil {
+		sources, err := collect.GetCollectSourceList()
+		if err != nil {
+			return fmt.Errorf("读取当前采集站列表失败: %w", err)
+		}
+		validSources := make(map[string]struct{}, len(sources))
+		for _, src := range sources {
+			if id := strings.TrimSpace(src.Id); id != "" {
+				validSources[id] = struct{}{}
+			}
+		}
+		tvboxConfigs, dropped, prunedRefs := filterTVBoxConfigsForImport(backup.TVBoxConfigs, validSources)
+		if dropped > 0 || prunedRefs > 0 {
+			syslog.Warnf("[Backup] 导入 TVBox 配置时已跳过失效主站或裁剪无效站点引用 dropped=%d prunedRefs=%d kept=%d",
+				dropped, prunedRefs, len(tvboxConfigs))
+		}
+		if err := repobase.ReplaceAllTVBoxConfigs(tvboxConfigs); err != nil {
 			return fmt.Errorf("导入 TVBox 配置失败: %w", err)
 		}
 	}

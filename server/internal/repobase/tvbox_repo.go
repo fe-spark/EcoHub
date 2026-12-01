@@ -249,7 +249,73 @@ func DeleteTVBoxConfigBySourceTx(tx *gorm.DB, sourceID string) error {
 	return tx.Where("source_id = ?", sourceID).Delete(&model.TVBoxConfigRecord{}).Error
 }
 
-// CleanupTVBoxConfigsExceptTx 清理不在 keepIDs 集合内的 TVBox 配置（keepIDs 为空时清空全部）。
+func filterIDsByPred(ids []string, keep func(string) bool) ([]string, bool) {
+	if len(ids) == 0 {
+		return []string{}, false
+	}
+	out := make([]string, 0, len(ids))
+	changed := false
+	for _, id := range ids {
+		if keep(id) {
+			out = append(out, id)
+		} else {
+			changed = true
+		}
+	}
+	return out, changed
+}
+
+func pruneTVBoxRefsTx(tx *gorm.DB, keep func(string) bool) ([]string, error) {
+	if tx == nil || !tx.Migrator().HasTable(&model.TVBoxConfigRecord{}) {
+		return nil, nil
+	}
+	var rows []model.TVBoxConfigRecord
+	if err := tx.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	var changedIDs []string
+	for _, row := range rows {
+		sourceID := strings.TrimSpace(row.SourceId)
+		if sourceID == "" {
+			continue
+		}
+		cfg, err := decodeTVBoxConfig(sourceID, []byte(row.Payload))
+		if err != nil {
+			return nil, err
+		}
+		nextAllowed, changedA := filterIDsByPred(cfg.AllowedSourceIDs, keep)
+		nextDirect, changedD := filterIDsByPred(cfg.DirectSourceIDs, keep)
+		if !changedA && !changedD {
+			continue
+		}
+		cfg.AllowedSourceIDs = nextAllowed
+		cfg.DirectSourceIDs = nextDirect
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Model(&model.TVBoxConfigRecord{}).
+			Where("source_id = ?", row.SourceId).
+			Update("payload", string(raw)).Error; err != nil {
+			return nil, err
+		}
+		changedIDs = append(changedIDs, sourceID)
+	}
+	return changedIDs, nil
+}
+
+// RemoveTVBoxSourceRefsTx 从所有现存 TVBox 配置的过滤白名单与直连列表中剔除已删除的站点 ID，返回受影响的主站 ID。
+func RemoveTVBoxSourceRefsTx(tx *gorm.DB, removedSourceID string) ([]string, error) {
+	removedSourceID = strings.TrimSpace(removedSourceID)
+	if removedSourceID == "" {
+		return nil, nil
+	}
+	return pruneTVBoxRefsTx(tx, func(id string) bool {
+		return id != removedSourceID
+	})
+}
+
+// CleanupTVBoxConfigsExceptTx 清理不在 keepIDs 集合内的 TVBox 配置及其失效站点引用（keepIDs 为空时清空全部）。
 func CleanupTVBoxConfigsExceptTx(tx *gorm.DB, keepIDs []string) error {
 	if tx == nil || !tx.Migrator().HasTable(&model.TVBoxConfigRecord{}) {
 		return nil
@@ -257,7 +323,20 @@ func CleanupTVBoxConfigsExceptTx(tx *gorm.DB, keepIDs []string) error {
 	if len(keepIDs) == 0 {
 		return tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.TVBoxConfigRecord{}).Error
 	}
-	return tx.Where("source_id NOT IN ?", keepIDs).Delete(&model.TVBoxConfigRecord{}).Error
+	if err := tx.Where("source_id NOT IN ?", keepIDs).Delete(&model.TVBoxConfigRecord{}).Error; err != nil {
+		return err
+	}
+	keepSet := make(map[string]struct{}, len(keepIDs))
+	for _, id := range keepIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			keepSet[trimmed] = struct{}{}
+		}
+	}
+	_, err := pruneTVBoxRefsTx(tx, func(id string) bool {
+		_, ok := keepSet[id]
+		return ok
+	})
+	return err
 }
 
 // DropTVBoxConfigCache 删除指定主站的 TVBox 配置缓存。

@@ -189,6 +189,7 @@ func DelCollectResource(id string) ([]int64, error) {
 	if err != nil {
 		return orphanMids, err
 	}
+	var tvboxChangedIDs []string
 	err = PauseActiveBatchRecords(id, func() error {
 		return db.Mdb.Transaction(func(tx *gorm.DB) error {
 			if err := catalog.ClearSourceCategoryDataTx(tx, id); err != nil {
@@ -197,6 +198,14 @@ func DelCollectResource(id string) ([]int64, error) {
 			if err := sourcecatalog.DeleteCollectSourceStatsTx(tx, id); err != nil {
 				return err
 			}
+			if err := repobase.DeleteTVBoxConfigBySourceTx(tx, id); err != nil {
+				return err
+			}
+			changed, err := repobase.RemoveTVBoxSourceRefsTx(tx, id)
+			if err != nil {
+				return err
+			}
+			tvboxChangedIDs = changed
 			if err := catalog.AssertSourceDataCleanedTx(tx, id); err != nil {
 				return err
 			}
@@ -208,6 +217,10 @@ func DelCollectResource(id string) ([]int64, error) {
 	})
 	if err != nil {
 		return orphanMids, err
+	}
+	_ = repobase.DropTVBoxConfigCache(id)
+	for _, sid := range tvboxChangedIDs {
+		_ = repobase.DropTVBoxConfigCache(sid)
 	}
 	purgeErr := ledger.PurgeSourceCollectHistoryBatched(id)
 	taxonomy.TouchRuleVersion()

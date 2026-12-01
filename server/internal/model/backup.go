@@ -18,7 +18,7 @@ type ConfigBackup struct {
 	TMDB         *TMDBConfig         `json:"tmdb,omitempty"`
 	Analytics    *AnalyticsConfig    `json:"analytics,omitempty"`
 	Notify       *NotifyConfig       `json:"notify,omitempty"`
-	TVBoxConfigs []TVBoxConfig       `json:"tvboxConfigs,omitempty"`
+	TVBoxConfigs []TVBoxConfig       `json:"tvboxConfigs"`
 }
 
 // MappingRuleExport 映射规则导出结构（不带数据库 ID）
