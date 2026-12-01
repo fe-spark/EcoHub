@@ -1,5 +1,5 @@
 diff --git a/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs b/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs
-index fac426c..2a50b10 100644
+index fac426c..9506408 100644
 --- a/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs
 +++ b/node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.mjs
 @@ -111,6 +111,7 @@ class Danmuku {
@@ -300,19 +300,32 @@ index fac426c..2a50b10 100644
        }
      });
      this.filter("emit", (danmu) => {
-@@ -610,7 +675,10 @@ class Danmuku {
+@@ -610,10 +675,21 @@ class Danmuku {
        switch (danmu.mode) {
          // 滚动的弹幕
          case 0: {
 -          const distance = clientWidth + danmu.$ref.clientWidth;
 +          const width = danmu.$width || 0;
-+          const distance = clientWidth + width;
++          const prev = danmu.$styleLeft ?? clientWidth;
++          const delta = clientWidth - prev;
++          if (delta === 0) break;
++          const left = this.visualLeft(danmu) + delta;
++          danmu.$fromLeft = (danmu.$fromLeft || 0) + delta;
++          danmu.$toLeft = (danmu.$toLeft || 0) + delta;
 +          danmu.$styleLeft = clientWidth;
-+          this.armLeg(danmu, clientWidth, -width);
++          const end = danmu.$toLeft;
            danmu.$ref.style.left = `${clientWidth}px`;
-           danmu.$ref.style.transform = `translateX(${-distance}px)`;
-           danmu.$ref.style.transition = `transform ${danmu.$restTime}s linear 0s`;
-@@ -628,8 +696,10 @@ class Danmuku {
+-          danmu.$ref.style.transform = `translateX(${-distance}px)`;
+-          danmu.$ref.style.transition = `transform ${danmu.$restTime}s linear 0s`;
++          danmu.$ref.style.transition = "transform 0s linear 0s";
++          danmu.$ref.style.transform = `translateX(${left - clientWidth}px)`;
++          void danmu.$ref.offsetWidth;
++          danmu.$ref.style.transition = `transform ${Math.max(danmu.$restTime || 0, 0)}s linear 0s`;
++          danmu.$ref.style.transform = `translateX(${end - clientWidth}px)`;
+           break;
+         }
+       }
+@@ -628,8 +704,10 @@ class Danmuku {
        switch (danmu.mode) {
          // 继续滚动的弹幕
          case 0: {
@@ -325,7 +338,7 @@ index fac426c..2a50b10 100644
            danmu.$ref.style.transition = `transform ${danmu.$restTime}s linear 0s`;
            break;
          }
-@@ -645,7 +715,7 @@ class Danmuku {
+@@ -645,7 +723,7 @@ class Danmuku {
        switch (danmu.mode) {
          // 停止滚动的弹幕
          case 0: {
@@ -334,7 +347,7 @@ index fac426c..2a50b10 100644
            danmu.$ref.style.transform = `translateX(${-translateX}px)`;
            danmu.$ref.style.transition = "transform 0s linear 0s";
            break;
-@@ -669,7 +739,17 @@ class Danmuku {
+@@ -669,7 +747,17 @@ class Danmuku {
      return this;
    }
    reset() {
