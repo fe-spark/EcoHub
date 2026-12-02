@@ -341,6 +341,30 @@
   }
 }
 
+.adFilterBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--public-border-1);
+}
+
+.adFilterGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.adFilterSourceHint {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--public-text-4);
+  white-space: nowrap;
+}
+
 @media (max-width: 768px) {
   .sourcePicker {
     display: none;

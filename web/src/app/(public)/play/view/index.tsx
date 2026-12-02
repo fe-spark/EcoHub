@@ -10,6 +10,14 @@ import { buildPlayPath } from "@/lib/playNavigation";
 import { trackPageView } from "@/lib/track-page-view";
 import { readPreferEnabled, writePreferEnabled } from "@/lib/playPreferSettings";
 import {
+  getAdFilterSourceKey,
+  isAdFilterEffectiveForSource,
+  loadAdFilterSettings,
+  setAdFilterSourceDisabled,
+  writeAdFilterGlobalEnabled,
+  type AdFilterSettings,
+} from "@/lib/playAdFilterSettings";
+import {
   pickBestProbeResult,
   probePlaySources,
   type SourceProbeResult,
@@ -73,6 +81,11 @@ export default function PlayPageView({
   );
   const [probingSourceIds, setProbingSourceIds] = useState<string[]>([]);
   const [preferredSourceId, setPreferredSourceId] = useState("");
+  const [adFilterSettings, setAdFilterSettings] = useState<AdFilterSettings>({
+    enabled: true,
+    disabledSourceIds: [],
+  });
+  const [adFilterBootstrapped, setAdFilterBootstrapped] = useState(false);
 
   const activeEpRef = useRef<HTMLDivElement>(null);
   const activeTabRef = useRef<HTMLDivElement>(null);
@@ -276,6 +289,36 @@ export default function PlayPageView({
     manualSourceLockRef.current = false;
     void runSourcePrefer({ force: true });
   }, [preferEnabled, isProbing, runSourcePrefer]);
+
+  useEffect(() => {
+    setAdFilterSettings(loadAdFilterSettings());
+    setAdFilterBootstrapped(true);
+  }, []);
+
+  const adFilterSourceKey = getAdFilterSourceKey(
+    playingSource || (playingSourceId ? { id: playingSourceId } : null),
+  );
+  const isCurrentSourceAdFilterDisabled = Boolean(
+    adFilterSourceKey && adFilterSettings.disabledSourceIds.includes(adFilterSourceKey),
+  );
+  const adFilterEnabledForPlayback = isAdFilterEffectiveForSource(
+    adFilterSettings,
+    adFilterSourceKey,
+  );
+
+  const handleToggleAdFilterGlobal = useCallback(() => {
+    setAdFilterSettings((prev) => writeAdFilterGlobalEnabled(!prev.enabled));
+  }, []);
+
+  const handleToggleAdFilterSource = useCallback(() => {
+    if (!adFilterSourceKey) return;
+    setAdFilterSettings((prev) =>
+      setAdFilterSourceDisabled(
+        adFilterSourceKey,
+        !prev.disabledSourceIds.includes(adFilterSourceKey),
+      ),
+    );
+  }, [adFilterSourceKey]);
 
   const handleSkipPrefer = useCallback(() => {
     manualSourceLockRef.current = true;
@@ -537,6 +580,8 @@ export default function PlayPageView({
                 </div>
               </div>
             ) : (
+              preferBootstrapped &&
+              adFilterBootstrapped &&
               current?.link && (
                 <VideoPlayer
                   key={`${playingSourceId}-${current.index}-${current.link}`}
@@ -546,6 +591,7 @@ export default function PlayPageView({
                   episode={typeof current.index === "number" ? current.index + 1 : 1}
                   initialTime={playInitialTime}
                   autoplay={autoplay}
+                  adFilterEnabled={adFilterEnabledForPlayback}
                   onEnded={() => autoplay && handlePlayNext()}
                   onTimeUpdate={handleTimeUpdate}
                   onPlayStart={handlePlayStart}
@@ -573,6 +619,9 @@ export default function PlayPageView({
           probingSourceIds={probingSourceIds}
           preferredSourceId={preferredSourceId}
           probeBySourceId={probeBySourceId}
+          adFilterGlobalEnabled={adFilterSettings.enabled}
+          adFilterSourceEnabled={!isCurrentSourceAdFilterDisabled}
+          playingSourceName={playingSource?.name}
           hasNext={hasNext}
           sourceMenuRef={sourceMenuRef}
           sourceTabsRef={sourceTabsRef}
@@ -599,6 +648,8 @@ export default function PlayPageView({
           onToggleAutoplay={() => setAutoplay(!autoplay)}
           onTogglePrefer={handleTogglePrefer}
           onRetestPrefer={handleRetestPrefer}
+          onToggleAdFilterGlobal={handleToggleAdFilterGlobal}
+          onToggleAdFilterSource={handleToggleAdFilterSource}
           onPlayNext={handlePlayNext}
         />
       </div>

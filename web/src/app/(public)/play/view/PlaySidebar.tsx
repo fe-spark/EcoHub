@@ -23,6 +23,9 @@ interface PlaySidebarProps {
   probingSourceIds: string[];
   preferredSourceId?: string;
   probeBySourceId: Record<string, SourceProbeResult>;
+  adFilterGlobalEnabled: boolean;
+  adFilterSourceEnabled: boolean;
+  playingSourceName?: string;
   hasNext: boolean;
   sourceMenuRef: React.RefObject<HTMLDivElement | null>;
   sourceTabsRef: React.RefObject<HTMLDivElement | null>;
@@ -35,6 +38,8 @@ interface PlaySidebarProps {
   onToggleAutoplay: () => void;
   onTogglePrefer: () => void;
   onRetestPrefer: () => void;
+  onToggleAdFilterGlobal: () => void;
+  onToggleAdFilterSource: () => void;
   onPlayNext: () => void;
 }
 
@@ -54,6 +59,9 @@ export default function PlaySidebar({
   probingSourceIds,
   preferredSourceId,
   probeBySourceId,
+  adFilterGlobalEnabled,
+  adFilterSourceEnabled,
+  playingSourceName,
   hasNext,
   sourceMenuRef,
   sourceTabsRef,
@@ -66,6 +74,8 @@ export default function PlaySidebar({
   onToggleAutoplay,
   onTogglePrefer,
   onRetestPrefer,
+  onToggleAdFilterGlobal,
+  onToggleAdFilterSource,
   onPlayNext,
 }: PlaySidebarProps) {
   const linkList: any[] = useMemo(() => {
@@ -93,6 +103,9 @@ export default function PlaySidebar({
           probingSourceIds={probingSourceIds}
           preferredSourceId={preferredSourceId}
           probeBySourceId={probeBySourceId}
+          adFilterGlobalEnabled={adFilterGlobalEnabled}
+          adFilterSourceEnabled={adFilterSourceEnabled}
+          playingSourceName={playingSourceName}
           sourceMenuRef={sourceMenuRef}
           sourceTabsRef={sourceTabsRef}
           activeTabRef={activeTabRef}
@@ -100,6 +113,8 @@ export default function PlaySidebar({
           onSelectViewingSource={onSelectViewingSource}
           onTogglePrefer={onTogglePrefer}
           onRetestPrefer={onRetestPrefer}
+          onToggleAdFilterGlobal={onToggleAdFilterGlobal}
+          onToggleAdFilterSource={onToggleAdFilterSource}
         />
 
         <PlayEpisodeList

@@ -33,6 +33,7 @@ import {
   type DanmakuMeta,
   type DanmakuStatus,
 } from "./danmakuStatus";
+import { attachHlsStream } from "./hlsPlayback";
 import styles from "./index.module.less";
 
 interface VideoPlayerProps {
@@ -43,6 +44,7 @@ interface VideoPlayerProps {
   poster?: string;
   autoplay?: boolean;
   initialTime?: number;
+  adFilterEnabled?: boolean;
   onEnded?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onError?: (error: unknown) => void;
@@ -64,6 +66,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   poster,
   autoplay = true,
   initialTime = 0,
+  adFilterEnabled = true,
   onEnded,
   onTimeUpdate,
   onError,
@@ -79,6 +82,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const artRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<Artplayer | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const lastPlaybackRef = useRef<{ src: string; time: number }>({ src: "", time: 0 });
   const [hasError, setHasError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -90,12 +94,22 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   // 核心初始化 Effect
   useEffect(() => {
+    let disposed = false;
+    let localHlsCleanup: (() => void) | null = null;
     let player: Artplayer | null = null;
     let miniRafId = 0;
     let onScrollOrResize: (() => void) | null = null;
     let miniObserver: IntersectionObserver | null = null;
 
     if (!artRef.current) return;
+
+    if (lastPlaybackRef.current.src !== src) {
+      lastPlaybackRef.current = { src, time: 0 };
+    }
+    const effectiveInitialTime =
+      lastPlaybackRef.current.src === src && lastPlaybackRef.current.time > 0
+        ? lastPlaybackRef.current.time
+        : initialTime;
 
     Artplayer.PLAYBACK_RATE = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
     const isM3U8 = src.includes(".m3u8") || src.includes("m3u8");
@@ -146,7 +160,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       mutex: true,
       backdrop: false,
       playsInline: true,
-      autoPlayback: initialTime <= 0,
+      autoPlayback: effectiveInitialTime <= 0,
       airplay: true,
       useSSR: typeof window === "undefined",
       plugins: danmakuEnabled
@@ -166,6 +180,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               danmuku: async () => {
                 // 插件在 new Artplayer() 里同步调用本函数，先让出一拍，等 art 赋值后再用
                 await Promise.resolve();
+                if (disposed || art.isDestroy) return [];
                 const meta = danmakuMetaRef.current;
                 let list: ReturnType<typeof toDanmakuPlayItems> = [];
                 if (meta.filmId != null && meta.filmId !== "") {
@@ -176,6 +191,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       "/film/danmaku",
                       { mid: meta.filmId, episode: meta.episode || 1, title: meta.filmTitle || "" },
                     );
+                    if (disposed || art.isDestroy) return [];
                     if (resp.code === 0 && Array.isArray(resp.data)) {
                       list = toDanmakuPlayItems(resp.data);
                       status = danmakuLoadedStatus(list.length, (resp as { meta?: DanmakuMeta }).meta);
@@ -232,67 +248,44 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         : [],
       customType: {
         m3u8: function (video: HTMLMediaElement, url: string) {
+          // Artplayer 通过 setTimeout(0) 异步调用 customType 且销毁时不检查 isDestroy，
+          // 若当前 effect 在触发前已清理（如 React StrictMode），直接跳过避免幽灵实例抢发请求
+          if (disposed || art.isDestroy) return;
           if (Hls.isSupported()) {
-            if (hlsRef.current) hlsRef.current.destroy();
-            const hls = new Hls({
-              enableWorker: true,
-              maxBufferSize: 60 * 1024 * 1024,
-              maxBufferLength: 30,
-              maxMaxBufferLength: 60,
-              backBufferLength: 30,
-              maxBufferHole: 0.5,
-              highBufferWatchdogPeriod: 2,
-              nudgeOffset: 0.1,
-              nudgeMaxRetry: 5,
-              fragLoadingMaxRetry: 5,
-              levelLoadingMaxRetry: 5,
-              manifestLoadingMaxRetry: 3,
-              startLevel: -1,
-              abrEwmaDefaultEstimate: 5000000,
-              testBandwidth: true,
-            });
-            hlsRef.current = hls;
-            hls.loadSource(url);
-            hls.attachMedia(video);
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-              if (initialTime > 0) {
-                video.currentTime = initialTime;
-              }
-            });
-            let mediaRecoverTried = false;
-            let networkRecoverTried = false;
-            hls.on(Hls.Events.ERROR, (_, data) => {
-              if (!data.fatal) return;
-              console.error("HLS Fatal Error:", data);
-              switch (data.type) {
-                case Hls.ErrorTypes.NETWORK_ERROR:
-                  if (!networkRecoverTried) {
-                    networkRecoverTried = true;
-                    hls.startLoad();
-                  } else {
-                    setHasError(true);
-                    callbacks.current.onError?.(data);
-                  }
-                  break;
-                case Hls.ErrorTypes.MEDIA_ERROR:
-                  if (!mediaRecoverTried) {
-                    mediaRecoverTried = true;
-                    hls.recoverMediaError();
-                  } else {
-                    setHasError(true);
-                    callbacks.current.onError?.(data);
-                  }
-                  break;
-                default:
-                  setHasError(true);
-                  callbacks.current.onError?.(data);
-              }
+            localHlsCleanup?.();
+            localHlsCleanup = attachHlsStream({
+              video,
+              url,
+              initialTime: effectiveInitialTime,
+              adFilterEnabled,
+              onHlsInstance: (instance) => {
+                if (!disposed) {
+                  hlsRef.current = instance;
+                }
+              },
+              onAdFiltered: (result) => {
+                if (disposed || art.isDestroy) return;
+                const sec = Math.max(1, Math.round(result.removedDuration));
+                art.notice.show = `已过滤 ${result.removedCount} 个广告片段（约 ${sec} 秒）`;
+              },
+              onAdFilterFallback: () => {
+                if (disposed || art.isDestroy) return;
+                art.notice.show = "广告过滤异常，已自动切回原流";
+              },
+              onFatalError: (data) => {
+                if (disposed || art.isDestroy) return;
+                setHasError(true);
+                callbacks.current.onError?.(data);
+              },
             });
           } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+            if (adFilterEnabled) {
+              console.info("[AdFilter] 当前环境使用原生 HLS 播放，前端 M3U8 过滤未介入", url);
+            }
             video.src = url;
             const onLoaded = () => {
-              if (initialTime > 0) {
-                video.currentTime = initialTime;
+              if (effectiveInitialTime > 0) {
+                video.currentTime = effectiveInitialTime;
               }
               video.removeEventListener("loadedmetadata", onLoaded);
             };
@@ -377,14 +370,17 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     art.on("ready", () => {
-      if (initialTime > 0 && !isM3U8) {
-        art.currentTime = initialTime;
+      if (effectiveInitialTime > 0 && !isM3U8) {
+        art.currentTime = effectiveInitialTime;
       }
     });
     art.on("video:ended", () => callbacks.current.onEnded?.());
-    art.on("video:timeupdate", () =>
-      callbacks.current.onTimeUpdate?.(art.currentTime, art.duration),
-    );
+    art.on("video:timeupdate", () => {
+      if (art.currentTime > 0) {
+        lastPlaybackRef.current = { src, time: art.currentTime };
+      }
+      callbacks.current.onTimeUpdate?.(art.currentTime, art.duration);
+    });
 
     art.on("error", (err) => {
       if (
@@ -417,6 +413,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     });
 
     return () => {
+      disposed = true;
       art.video.removeEventListener("loadedmetadata", reportVideoSize);
       art.video.removeEventListener("resize", reportVideoSize);
       unbindWidthClass();
@@ -426,6 +423,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         window.removeEventListener("resize", onScrollOrResize);
       }
       miniObserver?.disconnect();
+      localHlsCleanup?.();
+      localHlsCleanup = null;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -436,7 +435,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
       playerRef.current = null;
     };
-  }, [retryCount, src, danmakuEnabled]);
+  }, [retryCount, src, danmakuEnabled, adFilterEnabled]);
 
   useEffect(() => {
     if (playerRef.current && poster) playerRef.current.poster = poster;

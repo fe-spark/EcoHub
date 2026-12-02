@@ -16,6 +16,9 @@ interface PlaySourcePickerProps {
   probingSourceIds: string[];
   preferredSourceId?: string;
   probeBySourceId: Record<string, SourceProbeResult>;
+  adFilterGlobalEnabled: boolean;
+  adFilterSourceEnabled: boolean;
+  playingSourceName?: string;
   sourceMenuRef: React.RefObject<HTMLDivElement | null>;
   sourceTabsRef: React.RefObject<HTMLDivElement | null>;
   activeTabRef: React.RefObject<HTMLDivElement | null>;
@@ -23,6 +26,8 @@ interface PlaySourcePickerProps {
   onSelectViewingSource: (id: string) => void;
   onTogglePrefer: () => void;
   onRetestPrefer: () => void;
+  onToggleAdFilterGlobal: () => void;
+  onToggleAdFilterSource: () => void;
 }
 
 export default function PlaySourcePicker({
@@ -36,6 +41,9 @@ export default function PlaySourcePicker({
   probingSourceIds,
   preferredSourceId,
   probeBySourceId,
+  adFilterGlobalEnabled,
+  adFilterSourceEnabled,
+  playingSourceName,
   sourceMenuRef,
   sourceTabsRef,
   activeTabRef,
@@ -43,6 +51,8 @@ export default function PlaySourcePicker({
   onSelectViewingSource,
   onTogglePrefer,
   onRetestPrefer,
+  onToggleAdFilterGlobal,
+  onToggleAdFilterSource,
 }: PlaySourcePickerProps) {
   const probeOf = (sourceId: string) => {
     const result = probeBySourceId[sourceId];
@@ -167,6 +177,49 @@ export default function PlaySourcePicker({
             </div>
           );
         })}
+      </div>
+
+      <div className={styles.adFilterBar}>
+        <div className={styles.adFilterGroup}>
+          <span className={styles.preferLabel}>广告过滤</span>
+          <button
+            type="button"
+            className={`${styles.preferSwitch} ${adFilterGlobalEnabled ? styles.on : ""}`}
+            role="switch"
+            aria-checked={adFilterGlobalEnabled}
+            aria-label="广告过滤"
+            onClick={onToggleAdFilterGlobal}
+          >
+            <span className={styles.preferKnob} />
+          </button>
+        </div>
+
+        {adFilterGlobalEnabled && playingSourceId ? (
+          <div
+            className={styles.adFilterGroup}
+            title={
+              playingSourceName
+                ? `为当前播放源「${playingSourceName}」单独开关广告过滤`
+                : "为当前播放源单独开关广告过滤"
+            }
+          >
+            <span className={styles.preferLabel}>当前源</span>
+            <button
+              type="button"
+              className={`${styles.preferSwitch} ${adFilterSourceEnabled ? styles.on : ""}`}
+              role="switch"
+              aria-checked={adFilterSourceEnabled}
+              aria-label="当前源广告过滤"
+              onClick={onToggleAdFilterSource}
+            >
+              <span className={styles.preferKnob} />
+            </button>
+          </div>
+        ) : (
+          <span className={styles.adFilterSourceHint}>
+            {adFilterGlobalEnabled ? "自动过滤插播" : "已关闭"}
+          </span>
+        )}
       </div>
     </div>
   );
