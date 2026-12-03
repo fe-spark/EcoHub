@@ -537,6 +537,7 @@ export default function PlayPageView({
                 </div>
               </div>
             ) : (
+              preferBootstrapped &&
               current?.link && (
                 <VideoPlayer
                   key={`${playingSourceId}-${current.index}-${current.link}`}

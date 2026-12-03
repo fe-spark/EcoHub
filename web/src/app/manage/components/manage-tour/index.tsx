@@ -77,9 +77,9 @@ const GUIDE_STEPS: GuideStep[] = [
     title: "分类规则",
     description:
       "把源站原始分类合并到前台展示分类。主站分类乱、重名或过细时在这里映射。",
-    route: "/manage/collect/category/rules",
-    target: "[data-tour='menu-rules']",
-    placement: "right",
+    route: "/manage/collect/category",
+    target: "[data-tour='category-rules-entry']",
+    placement: "bottom",
   },
   {
     title: "计划任务",

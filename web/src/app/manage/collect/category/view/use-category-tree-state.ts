@@ -88,7 +88,11 @@ export function useCategoryTreeState() {
     if (!initializedRef.current) {
       initializedRef.current = true;
       previousPrimaryIdRef.current = primaryId;
-      void fetchFilmClassTree();
+      const initialSourceId =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("sourceId") || ""
+          : "";
+      void fetchFilmClassTree(false, initialSourceId || undefined);
       return;
     }
     const previousPrimaryId = previousPrimaryIdRef.current;

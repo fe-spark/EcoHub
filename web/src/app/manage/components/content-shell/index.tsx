@@ -16,6 +16,7 @@ interface ContentPageShellProps {
   title: string;
   description?: React.ReactNode;
   headerActions?: React.ReactNode;
+  onBack?: () => void;
   dirty?: boolean;
   children: React.ReactNode;
 }
@@ -25,6 +26,7 @@ export function ContentPageShell({
   title,
   description,
   headerActions,
+  onBack,
   dirty = false,
   children,
 }: ContentPageShellProps) {
@@ -45,6 +47,7 @@ export function ContentPageShell({
         title={title}
         description={description}
         actions={headerActions}
+        onBack={onBack}
       />
       {children}
     </div>
@@ -71,18 +74,35 @@ interface ContentSourceSelectProps {
   sourceId: string;
   primaryId?: string;
   disabled?: boolean;
-  onChange: (sourceId: string) => void;
+  readOnly?: boolean;
+  onChange?: (sourceId: string) => void;
 }
 
-/** 内容管理统一站点选择器，仅保留图标前缀与站名，并与主站/非主站标签联动。 */
+/** 内容管理统一站点选择器，仅保留图标前缀与站名，并与主站/非主站标签联动；readOnly 时仅作只读展示。 */
 export function ContentSourceSelect({
   sources,
   sourceId,
   primaryId,
   disabled = false,
+  readOnly = false,
   onChange,
 }: ContentSourceSelectProps) {
   const isPrimary = Boolean(sourceId && primaryId && sourceId === primaryId);
+  if (readOnly) {
+    const currentName = sources.find((item) => item.id === sourceId)?.name || sourceId || "-";
+    return (
+      <div className={styles.sourceField}>
+        <Tag icon={<DatabaseOutlined />} style={{ margin: 0, padding: "4px 10px", fontSize: 13 }}>
+          {currentName}
+        </Tag>
+        {sourceId && primaryId ? (
+          <Tag color={isPrimary ? "processing" : "warning"} style={{ margin: 0 }}>
+            {isPrimary ? "当前主站" : "非主站"}
+          </Tag>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className={styles.sourceField}>
       <Select
@@ -102,7 +122,7 @@ export function ContentSourceSelect({
         }
         value={sourceId || undefined}
         disabled={disabled}
-        onChange={(value) => onChange(String(value))}
+        onChange={(value) => onChange?.(String(value))}
         options={sources.map((source) => ({
           label: source.name,
           value: source.id,
@@ -155,10 +175,10 @@ interface ContentNonPrimaryAlertProps {
   primaryName?: string;
   scopeLabel: string;
   disabled?: boolean;
-  onSwitchToPrimary: (primaryId: string) => void;
+  onSwitchToPrimary?: (primaryId: string) => void;
 }
 
-/** 预配置非主站提示条：明确当前仅修改指定备用站配置，并提供一键切回当前主站入口。 */
+/** 预配置非主站提示条：明确当前仅修改指定备用站配置，并提供可选的一键切回当前主站入口。 */
 export function ContentNonPrimaryAlert({
   sources,
   sourceId,
@@ -181,9 +201,11 @@ export function ContentNonPrimaryAlert({
       showIcon
       title={`正在预配置非主站「${currentName}」的${scopeLabel}，保存仅作用于该站点，不会变更全局主站或线上前台展示`}
       action={
-        <Button size="small" disabled={disabled} onClick={() => onSwitchToPrimary(primaryId)}>
-          {resolvedPrimaryName ? `切回主站「${resolvedPrimaryName}」` : "切回主站"}
-        </Button>
+        onSwitchToPrimary ? (
+          <Button size="small" disabled={disabled} onClick={() => onSwitchToPrimary(primaryId)}>
+            {resolvedPrimaryName ? `切回主站「${resolvedPrimaryName}」` : "切回主站"}
+          </Button>
+        ) : undefined
       }
     />
   );

@@ -1,7 +1,8 @@
 "use client";
 
-import { Button } from "antd";
-import { ApartmentOutlined, ReloadOutlined } from "@ant-design/icons";
+import { useRouter } from "next/navigation";
+import { Button, Space } from "antd";
+import { ApartmentOutlined, ReloadOutlined, SlidersOutlined } from "@ant-design/icons";
 import {
   ContentNonPrimaryAlert,
   ContentPageShell,
@@ -16,6 +17,7 @@ import { useCategoryTreeState } from "./use-category-tree-state";
 import styles from "./index.module.less";
 
 export default function CategoryWorkspacePageView() {
+  const router = useRouter();
   const treeState = useCategoryTreeState();
   const { canWrite } = useManagePermission();
   const { modal } = useAppMessage();
@@ -93,20 +95,41 @@ export default function CategoryWorkspacePageView() {
           </div>
         }
         actions={
-          <Button
-            icon={<ReloadOutlined />}
-            onClick={() =>
-              runUnlessDirty(
-                () => void treeState.fetchFilmClassTree(true),
-                "刷新分类？",
-                "刷新",
-              )
-            }
-            loading={treeState.loadingTree}
-            disabled={treeState.savingTree}
-          >
-            刷新分类
-          </Button>
+          <Space size={8} wrap>
+            <Button
+              icon={<SlidersOutlined />}
+              data-tour="category-rules-entry"
+              disabled={treeState.savingTree}
+              onClick={() =>
+                runUnlessDirty(
+                  () =>
+                    router.push(
+                      treeState.sourceId
+                        ? `/manage/collect/category/rules?sourceId=${encodeURIComponent(treeState.sourceId)}`
+                        : "/manage/collect/category/rules",
+                    ),
+                  "离开当前页面？",
+                  "继续",
+                )
+              }
+            >
+              分类规则
+            </Button>
+            <Button
+              icon={<ReloadOutlined />}
+              onClick={() =>
+                runUnlessDirty(
+                  () => void treeState.fetchFilmClassTree(true),
+                  "刷新分类？",
+                  "刷新",
+                )
+              }
+              loading={treeState.loadingTree}
+              disabled={treeState.savingTree}
+            >
+              刷新分类
+            </Button>
+          </Space>
         }
       >
         <CategoryTreeCard
