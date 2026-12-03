@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button, Form, Input, Pagination, Select, Space, Table, Tag } from "antd";
 import { PlusOutlined, ReloadOutlined, SearchOutlined, SlidersOutlined } from "@ant-design/icons";
 import {
@@ -42,6 +43,7 @@ interface RuleWorkspaceProps {
 
 export default function RuleWorkspace(props: RuleWorkspaceProps) {
   const { ruleTotals, onRuleTotalsChange } = props;
+  const router = useRouter();
   const { canWrite } = useManagePermission();
   const { primary } = usePrimarySource();
   const primaryId = primary?.id || "";
@@ -166,7 +168,11 @@ export default function RuleWorkspace(props: RuleWorkspaceProps) {
   useEffect(() => {
     void (async () => {
       try {
-        const { sources: nextSources, defaultSourceId, currentSourceId } = await getFilmClassTree("");
+        const initialSourceId =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("sourceId") || ""
+            : "";
+        const { sources: nextSources, defaultSourceId, currentSourceId } = await getFilmClassTree(initialSourceId);
         setSources(nextSources);
         setSourceId(currentSourceId || defaultSourceId);
       } catch {
@@ -339,12 +345,19 @@ export default function RuleWorkspace(props: RuleWorkspaceProps) {
     <ContentPageShell
       title="分类规则"
       description="把采集站的分类对应到前台显示的名称。"
+      onBack={() =>
+        router.push(
+          sourceId
+            ? `/manage/collect/category?sourceId=${encodeURIComponent(sourceId)}`
+            : "/manage/collect/category",
+        )
+      }
       headerActions={
         <ContentSourceSelect
           sources={sources}
           sourceId={sourceId}
           primaryId={primaryId}
-          onChange={(value) => setSourceId(value)}
+          readOnly
         />
       }
     >
@@ -354,7 +367,6 @@ export default function RuleWorkspace(props: RuleWorkspaceProps) {
         primaryId={primaryId}
         primaryName={primaryName}
         scopeLabel="分类映射规则"
-        onSwitchToPrimary={(id) => setSourceId(id)}
       />
 
       <ContentFilterBar
