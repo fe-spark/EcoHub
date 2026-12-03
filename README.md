@@ -63,7 +63,7 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/fe-spark/EcoHub/main/scripts/install-release.sh \
-  | ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.9 sh
+  | ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.10 sh
 ```
 
 安装完成后，终端输出访问地址、初始账号与订阅地址。默认 Web 端口为 `3000`，安装目录为 `~/ecohub`，日常维护使用 `ecohub` 命令。

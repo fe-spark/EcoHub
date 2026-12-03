@@ -1,3 +1,20 @@
+正式版 **v3.2.10**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.10`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.10 更新内容
+
+- **M3U8 广告过滤**：播放器接入 HLS 清单广告切片过滤与异常自动回退原流，并在设置面板提供默认开启的切换开关。
+- **过滤结果提示**：命中过滤后在视频首帧起播时于播放器顶部居中展示提示条，兼容常规窗口、网页全屏与原生全屏。
+- **分类规则入口**：将管理端分类规则配置收拢至分类管理页并支持当前主站参数透传，移除独立侧边栏菜单项。
+
+---
+
 正式版 **v3.2.9**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.9`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

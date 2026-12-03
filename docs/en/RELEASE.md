@@ -1,3 +1,20 @@
+Release **v3.2.10**, image `ghcr.io/fe-spark/ecohub:v3.2.10` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.10 changes
+
+- **M3U8 ad filtering**: filter ad segments in HLS playlists with automatic fallback to the original stream on fatal errors, controlled by a default-on toggle in player settings.
+- **Filter toast notification**: display a centered top toast inside the player after the first frame starts playing, supporting normal, web-fullscreen, and native-fullscreen modes.
+- **Category rule entry**: consolidate category rule configuration into the Category Management page with primary-source parameter pass-through and remove the standalone sidebar entry.
+
+---
+
 Release **v3.2.9**, image `ghcr.io/fe-spark/ecohub:v3.2.9` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
