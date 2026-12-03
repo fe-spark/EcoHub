@@ -63,3 +63,64 @@ export function bindPlayerWidthClass(
 export function currentPlayerWidthClass(art: ArtLike): PlayerWidthClass {
   return playerWidthClass(art.template.$player?.clientWidth || 0);
 }
+
+interface MiniArtLike {
+  fullscreen: boolean;
+  fullscreenWeb: boolean;
+  mini: boolean;
+  playing: boolean;
+}
+
+/**
+ * 监听滚动与容器可视区域变化，在宽屏页面滚出视口时自动切换迷你小窗，并返回清理函数。
+ */
+export function bindMiniPlayer(
+  container: HTMLElement | null | undefined,
+  art: MiniArtLike,
+): () => void {
+  if (!container) return () => {};
+
+  let miniRafId = 0;
+  const updateMiniState = () => {
+    // 小窗只在宽屏页面上用：窄窗口、手机上小窗会盖住大半页面。按当前窗口宽度实时判断
+    if (art.fullscreen || art.fullscreenWeb || window.innerWidth < WIDE_FROM) {
+      if (art.mini) art.mini = false;
+      return;
+    }
+    const rect = container.getBoundingClientRect();
+    if (rect.bottom < 100) {
+      if (art.playing && !art.mini) art.mini = true;
+    } else if (rect.top > -50) {
+      if (art.mini) art.mini = false;
+    }
+  };
+
+  const scheduleMiniCheck = () => {
+    if (miniRafId) return;
+    miniRafId = requestAnimationFrame(() => {
+      miniRafId = 0;
+      updateMiniState();
+    });
+  };
+
+  window.addEventListener("scroll", scheduleMiniCheck, { passive: true });
+  window.addEventListener("resize", scheduleMiniCheck);
+
+  let miniObserver: IntersectionObserver | null = null;
+  if (typeof IntersectionObserver !== "undefined") {
+    miniObserver = new IntersectionObserver(scheduleMiniCheck, {
+      root: null,
+      rootMargin: "100px 0px 100px 0px",
+      threshold: [0, 0.01, 1],
+    });
+    miniObserver.observe(container);
+  }
+  scheduleMiniCheck();
+
+  return () => {
+    if (miniRafId) cancelAnimationFrame(miniRafId);
+    window.removeEventListener("scroll", scheduleMiniCheck);
+    window.removeEventListener("resize", scheduleMiniCheck);
+    miniObserver?.disconnect();
+  };
+}

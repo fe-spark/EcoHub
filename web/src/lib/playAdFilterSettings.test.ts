@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  getAdFilterSourceKey,
-  isAdFilterEffectiveForSource,
-  loadAdFilterSettings,
-  setAdFilterSourceDisabled,
-  writeAdFilterGlobalEnabled,
+  readAdFilterEnabled,
+  writeAdFilterEnabled,
   type StorageLike,
 } from "./playAdFilterSettings";
 
@@ -19,45 +16,29 @@ function createMemoryStorage(initial?: Record<string, string>): StorageLike {
   };
 }
 
-test("默认配置为全局开启且无禁用源", () => {
+test("默认广告过滤开关为开启", () => {
   const storage = createMemoryStorage();
-  const cfg = loadAdFilterSettings(storage);
-  assert.equal(cfg.enabled, true);
-  assert.deepEqual(cfg.disabledSourceIds, []);
-  assert.equal(isAdFilterEffectiveForSource(cfg, "src_1"), true);
+  assert.equal(readAdFilterEnabled(storage), true);
 });
 
-test("支持全局开关与单源本地禁用互不干扰", () => {
+test("支持持久化切换广告过滤开关", () => {
   const storage = createMemoryStorage();
-  setAdFilterSourceDisabled("src_bad", true, storage);
-  let cfg = loadAdFilterSettings(storage);
-  assert.equal(isAdFilterEffectiveForSource(cfg, "src_bad"), false);
-  assert.equal(isAdFilterEffectiveForSource(cfg, "src_good"), true);
+  assert.equal(writeAdFilterEnabled(false, storage), false);
+  assert.equal(readAdFilterEnabled(storage), false);
 
-  cfg = writeAdFilterGlobalEnabled(false, storage);
-  assert.equal(cfg.enabled, false);
-  assert.equal(isAdFilterEffectiveForSource(cfg, "src_good"), false);
-
-  cfg = writeAdFilterGlobalEnabled(true, storage);
-  assert.equal(isAdFilterEffectiveForSource(cfg, "src_bad"), false);
-  assert.equal(isAdFilterEffectiveForSource(cfg, "src_good"), true);
-
-  cfg = setAdFilterSourceDisabled("src_bad", false, storage);
-  assert.equal(isAdFilterEffectiveForSource(cfg, "src_bad"), true);
+  assert.equal(writeAdFilterEnabled(true, storage), true);
+  assert.equal(readAdFilterEnabled(storage), true);
 });
 
-test("脏数据或异常 JSON 自动回退安全默认值", () => {
-  const storage = createMemoryStorage({
-    "ecohub.play.adFilter": "{broken json",
-  });
-  const cfg = loadAdFilterSettings(storage);
-  assert.equal(cfg.enabled, true);
-  assert.deepEqual(cfg.disabledSourceIds, []);
-});
-
-test("getAdFilterSourceKey 区分采集源与手动线路", () => {
-  assert.equal(getAdFilterSourceKey({ id: "src_a#0", sourceId: "src_a" }), "src_a");
-  assert.equal(getAdFilterSourceKey({ id: "manual#1", sourceId: "manual" }), "manual#1");
-  assert.equal(getAdFilterSourceKey({ id: "fallback_id" }), "fallback_id");
-  assert.equal(getAdFilterSourceKey(null), "");
+test("存储异常时安全回退默认开启", () => {
+  const brokenStorage: StorageLike = {
+    getItem: () => {
+      throw new Error("storage disabled");
+    },
+    setItem: () => {
+      throw new Error("quota exceeded");
+    },
+  };
+  assert.equal(readAdFilterEnabled(brokenStorage), true);
+  assert.equal(writeAdFilterEnabled(false, brokenStorage), false);
 });

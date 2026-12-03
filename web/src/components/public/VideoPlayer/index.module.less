@@ -276,3 +276,68 @@
     opacity: 1;
   }
 }
+
+/* 广告过滤轻提示：挂载在 $player 内，兼顾常规窗口、网页全屏与原生全屏 */
+.adFilterToast {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 82;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 140, 22, 0.45);
+  background: rgba(18, 20, 24, 0.86);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  color: rgba(255, 255, 255, 0.96);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -10px);
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+.adFilterToastVisible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.adFilterToastWarn {
+  border-color: rgba(255, 77, 79, 0.5);
+}
+
+.adFilterToastIcon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fa8c16;
+}
+
+.adFilterToastWarn .adFilterToastIcon {
+  color: #ff7875;
+}
+
+.adFilterToastText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 576px) {
+  .adFilterToast {
+    top: 12px;
+    padding: 6px 12px;
+    font-size: 12px;
+    gap: 6px;
+  }
+}

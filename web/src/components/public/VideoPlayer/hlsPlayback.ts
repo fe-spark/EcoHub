@@ -12,9 +12,14 @@ export interface AttachHlsStreamOptions {
   onFatalError: (data: ErrorData) => void;
 }
 
+export interface HlsStreamController {
+  setAdFilterEnabled: (enabled: boolean) => void;
+  destroy: () => void;
+}
+
 /**
- * 初始化并挂载 Hls.js 播放实例，支持 M3U8 广告过滤及致命异常时自动回退原流重试。
- * 返回清理函数用于卸载当前及回退重建的 Hls 实例。
+ * 初始化并挂载 Hls.js 播放实例，支持 M3U8 广告过滤、热切换以及致命异常时自动回退原流重试。
+ * 返回控制器用于运行时切换广告过滤或卸载 Hls 实例。
  */
 export function attachHlsStream({
   video,
@@ -24,8 +29,9 @@ export function attachHlsStream({
   onAdFiltered,
   onAdFilterFallback,
   onFatalError,
-}: AttachHlsStreamOptions): () => void {
+}: AttachHlsStreamOptions): HlsStreamController {
   let destroyed = false;
+  let currentAdFilterEnabled = adFilterEnabled;
   let adFilterFallbackTried = false;
   let currentHls: Hls | null = null;
 
@@ -36,9 +42,10 @@ export function attachHlsStream({
     }
   };
 
-  const mount = (enableAdFilter: boolean, seekTime: number, isFallback: boolean) => {
+  const mount = (enableAdFilter: boolean, seekTime: number, resumePlayback: boolean) => {
     if (destroyed) return;
     destroyCurrent();
+    currentAdFilterEnabled = enableAdFilter;
 
     let filteredInSession = false;
     let mediaRecoverTried = false;
@@ -79,7 +86,7 @@ export function attachHlsStream({
       if (seekTime > 0) {
         video.currentTime = seekTime;
       }
-      if (isFallback) {
+      if (resumePlayback) {
         void video.play().catch(() => {});
       }
     });
@@ -90,8 +97,9 @@ export function attachHlsStream({
       }
       adFilterFallbackTried = true;
       const resumeAt = video.currentTime > 0 ? video.currentTime : seekTime;
+      const shouldResume = !video.paused;
       onAdFilterFallback?.();
-      mount(false, resumeAt, true);
+      mount(false, resumeAt, shouldResume);
       return true;
     };
 
@@ -133,8 +141,17 @@ export function attachHlsStream({
 
   mount(adFilterEnabled, initialTime, false);
 
-  return () => {
-    destroyed = true;
-    destroyCurrent();
+  return {
+    setAdFilterEnabled: (nextEnabled: boolean) => {
+      if (destroyed || nextEnabled === currentAdFilterEnabled) return;
+      adFilterFallbackTried = false;
+      const resumeAt = video.currentTime > 0 ? video.currentTime : initialTime;
+      const shouldResume = !video.paused;
+      mount(nextEnabled, resumeAt, shouldResume);
+    },
+    destroy: () => {
+      destroyed = true;
+      destroyCurrent();
+    },
   };
 }

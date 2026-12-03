@@ -24,7 +24,7 @@ import {
   toDanmakuPlayItems,
   type DanmakuBase,
 } from "./danmakuLayout";
-import { WIDE_FROM, bindPlayerWidthClass, currentPlayerWidthClass } from "./playerLayout";
+import { bindMiniPlayer, bindPlayerWidthClass, currentPlayerWidthClass } from "./playerLayout";
 import {
   DANMAKU_LOADING_STATUS,
   renderDanmakuStatus as renderDanmakuStatusDom,
@@ -33,7 +33,10 @@ import {
   type DanmakuMeta,
   type DanmakuStatus,
 } from "./danmakuStatus";
-import { attachHlsStream } from "./hlsPlayback";
+import { readAdFilterEnabled } from "@/lib/playAdFilterSettings";
+import { attachHlsStream, type HlsStreamController } from "./hlsPlayback";
+import { createAdFilterSettingItem } from "./adFilterSetting";
+import { createAdFilterToast, type AdFilterToastController } from "./adFilterToast";
 import styles from "./index.module.less";
 
 interface VideoPlayerProps {
@@ -44,7 +47,6 @@ interface VideoPlayerProps {
   poster?: string;
   autoplay?: boolean;
   initialTime?: number;
-  adFilterEnabled?: boolean;
   onEnded?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onError?: (error: unknown) => void;
@@ -66,7 +68,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   poster,
   autoplay = true,
   initialTime = 0,
-  adFilterEnabled = true,
   onEnded,
   onTimeUpdate,
   onError,
@@ -94,11 +95,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // 核心初始化 Effect
   useEffect(() => {
     let disposed = false;
-    let localHlsCleanup: (() => void) | null = null;
+    let localHlsController: HlsStreamController | null = null;
+    let adFilterToast: AdFilterToastController | null = null;
+    let currentAdFilterEnabled = readAdFilterEnabled();
     let player: Artplayer | null = null;
-    let miniRafId = 0;
-    let onScrollOrResize: (() => void) | null = null;
-    let miniObserver: IntersectionObserver | null = null;
 
     if (!artRef.current) return;
     setHasError(false);
@@ -163,6 +163,16 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       autoPlayback: effectiveInitialTime <= 0,
       airplay: true,
       useSSR: typeof window === "undefined",
+      settings: [
+        createAdFilterSettingItem(currentAdFilterEnabled, (nextEnabled) => {
+          currentAdFilterEnabled = nextEnabled;
+          localHlsController?.setAdFilterEnabled(nextEnabled);
+          adFilterToast?.show({
+            text: nextEnabled ? "已开启广告过滤" : "已关闭广告过滤",
+            durationMs: 2500,
+          });
+        }),
+      ],
       plugins: danmakuEnabled
         ? [
             artplayerPluginDanmuku({
@@ -252,20 +262,28 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
           // 若当前 effect 在触发前已清理（如 React StrictMode），直接跳过避免幽灵实例抢发请求
           if (disposed || art.isDestroy) return;
           if (Hls.isSupported()) {
-            localHlsCleanup?.();
-            localHlsCleanup = attachHlsStream({
+            localHlsController?.destroy();
+            localHlsController = attachHlsStream({
               video,
               url,
               initialTime: effectiveInitialTime,
-              adFilterEnabled,
+              adFilterEnabled: currentAdFilterEnabled,
               onAdFiltered: (result) => {
                 if (disposed || art.isDestroy) return;
                 const sec = Math.max(1, Math.round(result.removedDuration));
-                art.notice.show = `已过滤 ${result.removedCount} 个广告片段（约 ${sec} 秒）`;
+                adFilterToast?.show({
+                  text: `已跳过 ${result.removedCount} 段插播广告 · 约 ${sec} 秒`,
+                  durationMs: 4000,
+                  waitForPlaying: true,
+                });
               },
               onAdFilterFallback: () => {
                 if (disposed || art.isDestroy) return;
-                art.notice.show = "广告过滤异常，已自动切回原流";
+                adFilterToast?.show({
+                  text: "广告过滤异常，已自动切回原流",
+                  tone: "warn",
+                  durationMs: 4000,
+                });
               },
               onFatalError: (data) => {
                 if (disposed || art.isDestroy) return;
@@ -274,7 +292,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               },
             });
           } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-            if (adFilterEnabled) {
+            if (currentAdFilterEnabled) {
               console.info("[AdFilter] 当前环境使用原生 HLS 播放，前端 M3U8 过滤未介入", url);
             }
             video.src = url;
@@ -298,6 +316,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     player = art;
     // 本组件的播放器样式挂在根节点上（网页全屏时根节点会被移出外层容器）
     art.template.$player?.classList.add(styles.artPlayer);
+    adFilterToast = createAdFilterToast(art.template.$player, {
+      root: styles.adFilterToast,
+      visible: styles.adFilterToastVisible,
+      warn: styles.adFilterToastWarn,
+      icon: styles.adFilterToastIcon,
+      text: styles.adFilterToastText,
+    });
     // 按播放器显示宽度切换控制条排版（输入框、网页全屏按钮、状态显示位置），尺寸变化时实时切换
     const unbindWidthClass = bindPlayerWidthClass(art, () => renderDanmakuStatus());
     if (danmakuEnabled) {
@@ -327,42 +352,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     playerRef.current = art;
-
-    if (artRef.current) {
-      const updateMiniState = () => {
-        if (!artRef.current || !art) return;
-        // 小窗只在宽屏页面上用：窄窗口、手机上小窗会盖住大半页面。按当前窗口宽度实时判断
-        if (art.fullscreen || art.fullscreenWeb || window.innerWidth < WIDE_FROM) {
-          if (art.mini) art.mini = false;
-          return;
-        }
-        const rect = artRef.current.getBoundingClientRect();
-        if (rect.bottom < 100) {
-          if (art.playing && !art.mini) art.mini = true;
-        } else if (rect.top > -50) {
-          if (art.mini) art.mini = false;
-        }
-      };
-      const scheduleMiniCheck = () => {
-        if (miniRafId) return;
-        miniRafId = requestAnimationFrame(() => {
-          miniRafId = 0;
-          updateMiniState();
-        });
-      };
-      onScrollOrResize = scheduleMiniCheck;
-      window.addEventListener("scroll", scheduleMiniCheck, { passive: true });
-      window.addEventListener("resize", scheduleMiniCheck);
-      if (typeof IntersectionObserver !== "undefined") {
-        miniObserver = new IntersectionObserver(scheduleMiniCheck, {
-          root: null,
-          rootMargin: "100px 0px 100px 0px",
-          threshold: [0, 0.01, 1],
-        });
-        miniObserver.observe(artRef.current);
-      }
-      scheduleMiniCheck();
-    }
+    const unbindMiniPlayer = bindMiniPlayer(artRef.current, art);
 
     art.on("ready", () => {
       if (effectiveInitialTime > 0 && !isM3U8) {
@@ -404,6 +394,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     art.on("video:playing", () => {
       setHasError(false);
+      adFilterToast?.markPlaying();
       callbacks.current.onPlayStart?.();
     });
 
@@ -412,21 +403,18 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       art.video.removeEventListener("loadedmetadata", reportVideoSize);
       art.video.removeEventListener("resize", reportVideoSize);
       unbindWidthClass();
-      if (miniRafId) cancelAnimationFrame(miniRafId);
-      if (onScrollOrResize) {
-        window.removeEventListener("scroll", onScrollOrResize);
-        window.removeEventListener("resize", onScrollOrResize);
-      }
-      miniObserver?.disconnect();
-      localHlsCleanup?.();
-      localHlsCleanup = null;
+      unbindMiniPlayer();
+      adFilterToast?.destroy();
+      adFilterToast = null;
+      localHlsController?.destroy();
+      localHlsController = null;
       if (player) {
         if (player.mini) player.mini = false;
         player.destroy(true);
       }
       playerRef.current = null;
     };
-  }, [retryCount, src, danmakuEnabled, adFilterEnabled]);
+  }, [retryCount, src, danmakuEnabled]);
 
   useEffect(() => {
     if (playerRef.current && poster) playerRef.current.poster = poster;
