@@ -81,7 +81,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [filmId, filmTitle, episode]);
   const artRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<Artplayer | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
   const lastPlaybackRef = useRef<{ src: string; time: number }>({ src: "", time: 0 });
   const [hasError, setHasError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
@@ -102,6 +101,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     let miniObserver: IntersectionObserver | null = null;
 
     if (!artRef.current) return;
+    setHasError(false);
 
     if (lastPlaybackRef.current.src !== src) {
       lastPlaybackRef.current = { src, time: 0 };
@@ -258,11 +258,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               url,
               initialTime: effectiveInitialTime,
               adFilterEnabled,
-              onHlsInstance: (instance) => {
-                if (!disposed) {
-                  hlsRef.current = instance;
-                }
-              },
               onAdFiltered: (result) => {
                 if (disposed || art.isDestroy) return;
                 const sec = Math.max(1, Math.round(result.removedDuration));
@@ -425,10 +420,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       miniObserver?.disconnect();
       localHlsCleanup?.();
       localHlsCleanup = null;
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
       if (player) {
         if (player.mini) player.mini = false;
         player.destroy(true);

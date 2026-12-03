@@ -307,11 +307,13 @@ export default function PlayPageView({
   );
 
   const handleToggleAdFilterGlobal = useCallback(() => {
+    setPlayerError(false);
     setAdFilterSettings((prev) => writeAdFilterGlobalEnabled(!prev.enabled));
   }, []);
 
   const handleToggleAdFilterSource = useCallback(() => {
     if (!adFilterSourceKey) return;
+    setPlayerError(false);
     setAdFilterSettings((prev) =>
       setAdFilterSourceDisabled(
         adFilterSourceKey,

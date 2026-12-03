@@ -7,7 +7,6 @@ export interface AttachHlsStreamOptions {
   url: string;
   initialTime: number;
   adFilterEnabled: boolean;
-  onHlsInstance: (hls: Hls | null) => void;
   onAdFiltered?: (result: StripM3u8AdsResult) => void;
   onAdFilterFallback?: () => void;
   onFatalError: (data: ErrorData) => void;
@@ -22,7 +21,6 @@ export function attachHlsStream({
   url,
   initialTime,
   adFilterEnabled,
-  onHlsInstance,
   onAdFiltered,
   onAdFilterFallback,
   onFatalError,
@@ -35,7 +33,6 @@ export function attachHlsStream({
     if (currentHls) {
       currentHls.destroy();
       currentHls = null;
-      onHlsInstance(null);
     }
   };
 
@@ -74,7 +71,6 @@ export function attachHlsStream({
     });
 
     currentHls = hls;
-    onHlsInstance(hls);
     hls.loadSource(url);
     hls.attachMedia(video);
 

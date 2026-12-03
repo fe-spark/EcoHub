@@ -121,20 +121,6 @@ function parseSegmentLocation(rawUri: string, baseUrl?: string) {
   }
 }
 
-function isHeaderOnlyTag(trimmed: string): boolean {
-  return (
-    trimmed === "#EXTM3U" ||
-    trimmed.startsWith("#EXT-X-VERSION:") ||
-    trimmed.startsWith("#EXT-X-TARGETDURATION:") ||
-    trimmed.startsWith("#EXT-X-MEDIA-SEQUENCE:") ||
-    trimmed.startsWith("#EXT-X-PLAYLIST-TYPE:") ||
-    trimmed.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:") ||
-    trimmed.startsWith("#EXT-X-ALLOW-CACHE:") ||
-    trimmed.startsWith("#EXT-X-INDEPENDENT-SEGMENTS") ||
-    trimmed.startsWith("#EXT-X-START:")
-  );
-}
-
 function computeBlockStats(block: MediaBlock): void {
   let duration = 0;
   let singleDir: string | null = null;
@@ -247,14 +233,8 @@ export function parseMediaBlocks(m3u8Text: string, baseUrl?: string) {
         const durMatch = trimmed.match(/^#EXTINF:([\d.]+)/);
         pendingDuration = durMatch ? Number(durMatch[1]) || 0 : 0;
         pendingSegTags.push(trimmed);
-      } else if (!inBody && isHeaderOnlyTag(trimmed)) {
+      } else if (!inBody) {
         headerLines.push(trimmed);
-      } else if (!inBody && blocks.length === 0 && currentBlock.segments.length === 0) {
-        if (pendingSegTags.length === 0) {
-          headerLines.push(trimmed);
-        } else {
-          pendingSegTags.push(trimmed);
-        }
       } else {
         pendingSegTags.push(trimmed);
       }
