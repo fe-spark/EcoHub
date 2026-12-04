@@ -43,10 +43,10 @@ func DecodeDanmakuJSON(raw string) (DanmakuConfig, error) {
 }
 
 type DanmakuRecord struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
+	ID        uint      `gorm:"primaryKey;index:idx_mid_episode,priority:3" json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
-	Mid       int64     `gorm:"index:idx_mid_episode;not null" json:"mid"`
-	Episode   int       `gorm:"index:idx_mid_episode;default:1" json:"episode"`
+	Mid       int64     `gorm:"index:idx_mid_episode,priority:1;not null" json:"mid"`
+	Episode   int       `gorm:"index:idx_mid_episode,priority:2;default:1" json:"episode"`
 	Time      float64   `gorm:"type:decimal(10,2);not null" json:"time"`
 	Text      string    `gorm:"size:255;not null" json:"text"`
 	Color     string    `gorm:"size:16;default:'#ffffff'" json:"color"`

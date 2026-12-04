@@ -44,13 +44,16 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 
 	items := make([]model.DanmakuItem, 0)
 
-	// 1. 读取本地数据库用户发送的弹幕（限制单集最多 2000 条防全量拉取与 OOM）
+	// 1. 读取本地数据库最新 2000 条用户发送的弹幕，避免旧弹幕占满后新弹幕被截断，再按播放时间升序整理
 	if db.Mdb != nil && mid > 0 {
 		var locals []model.DanmakuRecord
 		if err := db.Mdb.Where("mid = ? AND episode = ?", mid, episode).
-			Order("time ASC").
+			Order("id DESC").
 			Limit(2000).
 			Find(&locals).Error; err == nil {
+			sort.Slice(locals, func(i, j int) bool {
+				return locals[i].Time < locals[j].Time
+			})
 			for _, r := range locals {
 				items = append(items, model.DanmakuItem{
 					Text:  r.Text,

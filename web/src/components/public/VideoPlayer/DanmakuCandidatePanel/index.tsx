@@ -1,99 +1,71 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useRef } from "react";
 import { createPortal } from "react-dom";
-import { CheckOutlined, CloseOutlined, ReloadOutlined } from "@ant-design/icons";
-import { compactDanmakuReason, type DanmakuCandidate, type DanmakuMeta } from "../danmakuStatus";
+import { CheckOutlined, CloseOutlined, LoadingOutlined, ReloadOutlined } from "@ant-design/icons";
+import {
+  compactDanmakuReason,
+  matchesDanmakuAnime,
+  type DanmakuAnimeRef,
+  type DanmakuCandidate,
+  type DanmakuMeta,
+} from "../danmakuStatus";
+import { usePlayerPopover } from "../usePlayerPopover";
 import styles from "./index.module.less";
 
 interface DanmakuCandidatePanelProps {
   open: boolean;
   loading: boolean;
+  loadingTarget?: DanmakuAnimeRef | null;
   episode: number;
   meta: DanmakuMeta | null;
   hasManualSelection: boolean;
   container: HTMLElement | null;
+  anchorEl: HTMLElement | null;
   onSelect: (candidate: DanmakuCandidate) => void;
   onResetAuto: () => void;
+  onRetry: () => void;
   onClose: () => void;
-}
-
-function matchesMetaAnime(candidate: DanmakuCandidate, meta: DanmakuMeta | null): boolean {
-  if (!meta) return false;
-  if (meta.matchedAnimeId && candidate.animeId) {
-    return meta.matchedAnimeId === candidate.animeId;
-  }
-  return Boolean(meta.matchedAnime) && candidate.animeTitle === meta.matchedAnime;
+  onHoverChange?: (hovered: boolean) => void;
 }
 
 const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
   open,
   loading,
+  loadingTarget,
   episode,
   meta,
   hasManualSelection,
   container,
+  anchorEl,
   onSelect,
   onResetAuto,
+  onRetry,
   onClose,
+  onHoverChange,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
-  const [anchorPos, setAnchorPos] = useState<{ left: number; bottom: number; width: number } | null>(null);
-
-  useLayoutEffect(() => {
-    if (!open || !container) {
-      setAnchorPos(null);
-      return;
-    }
-    const updatePosition = () => {
-      const pRect = container.getBoundingClientRect();
-      if (!pRect.width) return;
-      const width = Math.min(336, Math.max(200, pRect.width - 16));
-      const btn = container.querySelector("[data-ecohub-danmaku-source='1']") as HTMLElement | null;
-      if (!btn) {
-        setAnchorPos({ left: Math.max(8, (pRect.width - width) / 2), bottom: 54, width });
-        return;
-      }
-      const bRect = btn.getBoundingClientRect();
-      const btnCenter = bRect.left - pRect.left + bRect.width / 2;
-      const maxLeft = Math.max(8, pRect.width - width - 8);
-      const left = Math.min(Math.max(8, btnCenter - width / 2), maxLeft);
-      const bottom = Math.max(46, Math.round(pRect.bottom - bRect.top + 10));
-      setAnchorPos({ left: Math.round(left), bottom, width: Math.round(width) });
-    };
-    updatePosition();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updatePosition) : null;
-    ro?.observe(container);
-    window.addEventListener("resize", updatePosition);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener("resize", updatePosition);
-    };
-  }, [open, container]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (panelRef.current?.contains(target)) return;
-      if (target.closest("[data-ecohub-danmaku-source='1']")) return;
-      onClose();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, onClose]);
+  const pos = usePlayerPopover({
+    open,
+    container,
+    anchorEl,
+    panelRef,
+    maxWidth: 320,
+    onClose,
+  });
 
   if (!open || !container) return null;
 
-  const candidates = meta?.candidates ?? [];
+  const candidates = (meta?.candidates ?? []).filter(
+    (item) => Boolean(item.episodeId && item.episodeId > 0),
+  );
+  const metaAnime: DanmakuAnimeRef | null = meta
+    ? { animeId: meta.matchedAnimeId, animeTitle: meta.matchedAnime }
+    : null;
+  const isError = meta?.networkStatus === "error";
+  const hasAttemptedCandidate = candidates.some(
+    (item) => meta?.networkStatus !== "ok" && matchesDanmakuAnime(item, metaAnime),
+  );
   const unmatchedHint =
     meta && meta.networkStatus !== "ok" && meta.networkReason
       ? compactDanmakuReason(meta.networkReason)
@@ -104,12 +76,19 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
       ref={panelRef}
       className={styles.panel}
       style={
-        anchorPos
-          ? { left: `${anchorPos.left}px`, bottom: `${anchorPos.bottom}px`, width: `${anchorPos.width}px` }
+        pos
+          ? {
+              left: `${pos.left}px`,
+              bottom: `${pos.bottom}px`,
+              width: `${pos.width}px`,
+              maxHeight: `${pos.maxHeight}px`,
+            }
           : undefined
       }
       role="dialog"
       aria-label="弹幕作品"
+      onMouseEnter={() => onHoverChange?.(true)}
+      onMouseLeave={() => onHoverChange?.(false)}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
@@ -140,27 +119,47 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
         </div>
       </div>
 
-      {unmatchedHint && <div className={styles.statusHint}>{unmatchedHint}</div>}
+      {unmatchedHint && (
+        <div className={`${styles.statusHint} ${isError ? styles.statusHintError : ""}`}>
+          <span>{unmatchedHint}</span>
+          {isError && candidates.length > 0 && !hasAttemptedCandidate && (
+            <button type="button" className={styles.hintRetryBtn} disabled={loading} onClick={onRetry}>
+              {loading ? "重试中…" : "重试"}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className={styles.list}>
         {candidates.length === 0 ? (
-          <div className={styles.empty}>暂无候选作品</div>
+          <div className={styles.empty}>
+            <div className={styles.emptyText}>
+              {loading ? "正在加载弹幕…" : isError ? "弹幕加载失败，暂无候选作品" : "暂无候选作品"}
+            </div>
+            <button
+              type="button"
+              className={styles.emptyRetryBtn}
+              disabled={loading}
+              onClick={onRetry}
+            >
+              <ReloadOutlined spin={loading} />
+              <span>{loading ? "加载中…" : isError ? "重试" : "重新加载"}</span>
+            </button>
+          </div>
         ) : (
           candidates.map((item, idx) => {
-            const matched = matchesMetaAnime(item, meta);
-            const active = meta?.networkStatus === "ok" && matched;
-            const attempted = meta?.networkStatus !== "ok" && matched;
-            const hasEpisode = Boolean(item.episodeId && item.episodeId > 0);
-            const epText = hasEpisode
-              ? item.episodeTitle || `第${episode}集`
-              : `无第${episode}集`;
+            const matched = matchesDanmakuAnime(item, metaAnime);
+            const itemLoading = loading && matchesDanmakuAnime(item, loadingTarget);
+            const active = !loading && meta?.networkStatus === "ok" && matched;
+            const attempted = !loading && meta?.networkStatus !== "ok" && matched;
+            const epText = item.episodeTitle || `第${episode}集`;
 
             return (
               <button
                 key={`${item.animeId || 0}-${item.animeTitle}-${idx}`}
                 type="button"
-                disabled={!hasEpisode || loading}
-                className={`${styles.item} ${active ? styles.itemActive : ""} ${attempted ? styles.itemAttempted : ""}`}
+                disabled={loading}
+                className={`${styles.item} ${itemLoading ? styles.itemLoading : ""} ${active ? styles.itemActive : ""} ${attempted ? styles.itemAttempted : ""}`}
                 onClick={() => onSelect(item)}
               >
                 <div className={styles.itemBody}>
@@ -170,9 +169,10 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
                   <div className={styles.itemSub}>
                     <span>{item.episodeCount} 集</span>
                     <span className={styles.dot}>·</span>
-                    <span className={hasEpisode ? styles.epText : styles.epMissing}>{epText}</span>
+                    <span className={styles.epText}>{epText}</span>
                   </div>
                 </div>
+                {itemLoading && <LoadingOutlined spin className={styles.loadingIcon} />}
                 {active && <CheckOutlined className={styles.checkIcon} />}
                 {attempted && <ReloadOutlined className={styles.retryIcon} />}
               </button>

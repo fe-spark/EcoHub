@@ -16,21 +16,21 @@ function createMemoryStorage(initial?: Record<string, string>): StorageLike {
   };
 }
 
-test("默认广告过滤开关为开启", () => {
+test("默认广告过滤开关为关闭", () => {
   const storage = createMemoryStorage();
-  assert.equal(readAdFilterEnabled(storage), true);
+  assert.equal(readAdFilterEnabled(storage), false);
 });
 
 test("支持持久化切换广告过滤开关", () => {
   const storage = createMemoryStorage();
-  assert.equal(writeAdFilterEnabled(false, storage), false);
-  assert.equal(readAdFilterEnabled(storage), false);
-
   assert.equal(writeAdFilterEnabled(true, storage), true);
   assert.equal(readAdFilterEnabled(storage), true);
+
+  assert.equal(writeAdFilterEnabled(false, storage), false);
+  assert.equal(readAdFilterEnabled(storage), false);
 });
 
-test("存储异常时安全回退默认开启", () => {
+test("存储异常时安全回退默认关闭", () => {
   const brokenStorage: StorageLike = {
     getItem: () => {
       throw new Error("storage disabled");
@@ -39,6 +39,6 @@ test("存储异常时安全回退默认开启", () => {
       throw new Error("quota exceeded");
     },
   };
-  assert.equal(readAdFilterEnabled(brokenStorage), true);
-  assert.equal(writeAdFilterEnabled(false, brokenStorage), false);
+  assert.equal(readAdFilterEnabled(brokenStorage), false);
+  assert.equal(writeAdFilterEnabled(true, brokenStorage), true);
 });

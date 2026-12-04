@@ -121,3 +121,93 @@ test("非主/级别清单与过滤抛错时均透传原始响应", () => {
   );
   assert.equal(out, raw);
 });
+
+test("createAdFilterPlaylistLoader 支持异步 TS 头部探测剔除碎片化流广告并响应 abort", async () => {
+  const lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:8"];
+  const ptsMap = new Map<string, { pts: number; codecSig: string }>();
+  const specs = [
+    { count: 10, prefix: "aaaa", isAd: false },
+    { count: 5, prefix: "aaaa", isAd: false },
+    { count: 4, prefix: "bbbb", isAd: true },
+    { count: 10, prefix: "aaaa", isAd: false },
+    { count: 10, prefix: "aaaa", isAd: false },
+  ];
+  let idx = 1;
+  let mainPts = 1;
+  let adPts = 0.5;
+  for (const blk of specs) {
+    lines.push("#EXT-X-DISCONTINUITY");
+    for (let i = 0; i < blk.count; i++) {
+      const hex = `${blk.prefix}${(idx++).toString(16).padStart(28, "0")}`;
+      const uri = `${hex}.ts`;
+      lines.push("#EXTINF:4.000,");
+      lines.push(uri);
+      const fullUrl = `https://cdn.example/hls/${uri}`;
+      if (blk.isAd) {
+        ptsMap.set(fullUrl, { pts: adPts, codecSig: "h264:ad" });
+        adPts += 4;
+      } else {
+        ptsMap.set(fullUrl, { pts: mainPts, codecSig: "h264:main" });
+        mainPts += 4;
+      }
+    }
+  }
+  lines.push("#EXT-X-ENDLIST");
+  const m3u8 = lines.join("\n");
+
+  let filteredCount = 0;
+  const LoaderCtor = createAdFilterPlaylistLoader(
+    createFakeHlsCtor(m3u8, "https://cdn.example/hls/mixed.m3u8"),
+    (res) => {
+      filteredCount = res.removedCount;
+    },
+    undefined,
+    async (url) => ptsMap.get(url) ?? null,
+  );
+  assert.ok(LoaderCtor);
+
+  const instance = new LoaderCtor({} as HlsConfig);
+  const receivedData = await new Promise<string>((resolve) => {
+    instance.load(
+      { type: "level", url: "https://cdn.example/hls/mixed.m3u8" } as PlaylistLoaderContext,
+      {} as LoaderConfiguration,
+      {
+        onSuccess: (res) => resolve(String(res.data)),
+        onError: () => {},
+        onTimeout: () => {},
+      },
+    );
+  });
+
+  assert.equal(filteredCount, 4);
+  assert.equal(receivedData.includes("bbbb"), false);
+  assert.equal(receivedData.includes("aaaa"), true);
+
+  // 验证 abort() 会取消进行中的探测且不再触发 onSuccess
+  let abortedCallbackCalled = false;
+  const AbortLoaderCtor = createAdFilterPlaylistLoader(
+    createFakeHlsCtor(m3u8, "https://cdn.example/hls/mixed.m3u8"),
+    undefined,
+    undefined,
+    async (_url, signal) =>
+      new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve(null), { once: true });
+      }),
+  );
+  assert.ok(AbortLoaderCtor);
+  const abortInstance = new AbortLoaderCtor({} as HlsConfig);
+  abortInstance.load(
+    { type: "level", url: "https://cdn.example/hls/mixed.m3u8" } as PlaylistLoaderContext,
+    {} as LoaderConfiguration,
+    {
+      onSuccess: () => {
+        abortedCallbackCalled = true;
+      },
+      onError: () => {},
+      onTimeout: () => {},
+    },
+  );
+  abortInstance.abort?.();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(abortedCallbackCalled, false);
+});

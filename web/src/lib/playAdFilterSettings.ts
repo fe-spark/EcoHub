@@ -1,5 +1,5 @@
 /**
- * 播放页 M3U8 广告过滤开关（纯前端 localStorage 持久化，默认开启）
+ * 播放页 M3U8 广告过滤开关（纯前端 localStorage 持久化，默认关闭）
  */
 
 export interface StorageLike {
@@ -8,7 +8,7 @@ export interface StorageLike {
 }
 
 const STORAGE_KEY = "ecohub.play.adFilterEnabled";
-const DEFAULT_ENABLED = true;
+const DEFAULT_ENABLED = false;
 
 function resolveStorage(storage?: StorageLike | null): StorageLike | null {
   if (storage) return storage;
@@ -20,7 +20,7 @@ function resolveStorage(storage?: StorageLike | null): StorageLike | null {
   }
 }
 
-/** 读取广告过滤全局开关，未设置或读取异常时默认开启 */
+/** 读取广告过滤全局开关，未设置或读取异常时默认关闭 */
 export function readAdFilterEnabled(storage?: StorageLike | null): boolean {
   const store = resolveStorage(storage);
   if (!store) return DEFAULT_ENABLED;

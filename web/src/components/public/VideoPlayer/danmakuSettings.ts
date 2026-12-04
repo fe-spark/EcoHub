@@ -17,7 +17,30 @@ export interface DanmakuSettings {
   margin?: [Size, Size];
   modes?: (0 | 1 | 2)[];
   antiOverlap?: boolean;
+  synchronousPlayback?: boolean;
 }
+
+export interface ResolvedDanmakuSettings {
+  visible: boolean;
+  opacity: number;
+  fontSize: Size;
+  speed: number;
+  margin: [Size, Size];
+  modes: (0 | 1 | 2)[];
+  antiOverlap: boolean;
+  synchronousPlayback: boolean;
+}
+
+export const DEFAULT_DANMAKU_SETTINGS: ResolvedDanmakuSettings = {
+  visible: true,
+  opacity: 1,
+  fontSize: 25,
+  speed: 5,
+  margin: [10, "50%"],
+  modes: [0, 1, 2],
+  antiOverlap: false,
+  synchronousPlayback: true,
+};
 
 const STORAGE_KEY = "ecohub:danmaku-settings";
 
@@ -31,6 +54,7 @@ function sanitize(raw: unknown): DanmakuSettings {
   const out: DanmakuSettings = {};
   if (typeof src.visible === "boolean") out.visible = src.visible;
   if (typeof src.antiOverlap === "boolean") out.antiOverlap = src.antiOverlap;
+  if (typeof src.synchronousPlayback === "boolean") out.synchronousPlayback = src.synchronousPlayback;
   if (typeof src.opacity === "number" && src.opacity >= 0 && src.opacity <= 1) out.opacity = src.opacity;
   if (typeof src.speed === "number" && src.speed >= 1 && src.speed <= 10) out.speed = src.speed;
   if (isSize(src.fontSize)) out.fontSize = src.fontSize;
@@ -63,6 +87,19 @@ export function changedDanmakuSettings(prev: DanmakuSettings, next: DanmakuSetti
     if (JSON.stringify(prev[key]) !== JSON.stringify(next[key])) out[key] = next[key];
   }
   return out as DanmakuSettings;
+}
+
+export function resolveDanmakuSettings(saved: DanmakuSettings = loadDanmakuSettings()): ResolvedDanmakuSettings {
+  return {
+    visible: saved.visible ?? DEFAULT_DANMAKU_SETTINGS.visible,
+    opacity: saved.opacity ?? DEFAULT_DANMAKU_SETTINGS.opacity,
+    fontSize: saved.fontSize ?? DEFAULT_DANMAKU_SETTINGS.fontSize,
+    speed: saved.speed ?? DEFAULT_DANMAKU_SETTINGS.speed,
+    margin: saved.margin ?? DEFAULT_DANMAKU_SETTINGS.margin,
+    modes: saved.modes ?? DEFAULT_DANMAKU_SETTINGS.modes,
+    antiOverlap: saved.antiOverlap ?? DEFAULT_DANMAKU_SETTINGS.antiOverlap,
+    synchronousPlayback: saved.synchronousPlayback ?? DEFAULT_DANMAKU_SETTINGS.synchronousPlayback,
+  };
 }
 
 export function saveDanmakuSettings(patch: DanmakuSettings): void {

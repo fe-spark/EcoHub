@@ -311,16 +311,17 @@ func buildOrderedCandidates(raw []dandanAnime, preferred []danmakuCandidateScore
 			return
 		}
 		ep, ok := findEpisodeInAnime(a, targetEpisode)
-		item := DanmakuCandidate{
+		// 仅保留存在当前目标剧集且 episodeId 有效的可选择作品，避免前端展示选不到的无效条目
+		if !ok || ep.EpisodeID <= 0 {
+			return
+		}
+		out = append(out, DanmakuCandidate{
 			AnimeID:      a.AnimeID,
 			AnimeTitle:   strings.TrimSpace(a.AnimeTitle),
 			EpisodeCount: len(a.Episodes),
-		}
-		if ok {
-			item.EpisodeID = ep.EpisodeID
-			item.EpisodeTitle = ep.EpisodeTitle
-		}
-		out = append(out, item)
+			EpisodeID:    ep.EpisodeID,
+			EpisodeTitle: ep.EpisodeTitle,
+		})
 	}
 
 	for _, s := range preferred {

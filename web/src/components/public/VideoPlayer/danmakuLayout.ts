@@ -19,8 +19,8 @@ const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 120;
 export const DEFAULT_FONT_SIZE = 25;
 export const DEFAULT_MARGIN: [Size, Size] = [10, "50%"];
-// 四档。24px 时大约是 18 / 24 / 32 / 41。同一句永远同一档。
-const DANMAKU_SIZE_SCALES = [0.75, 1, 1.35, 1.7];
+// 四档字号比例按出现权重分布（25px 时约 22 / 25 / 28 / 30）：保留轻度远近层次，避免同屏字号反差过大。同一句永远同一档。
+const DANMAKU_SIZE_SCALES = [0.88, 0.88, 0.88, 1, 1, 1, 1.1, 1.2];
 
 /** 同一句永远同一档，发射时再乘当前全局字号。 */
 export function danmakuFontScale(text: string): number {
@@ -109,95 +109,27 @@ export function computeDanmakuLayout(
   };
 }
 
-interface DanmakuPluginLike {
-  option: Record<string, unknown> & { fontSize?: unknown };
-  config(option: Record<string, unknown>): unknown;
-  reset?(): unknown;
-}
-
-interface ArtLike {
-  template: { $player?: HTMLElement };
-  plugins: unknown;
-  on(name: string, fn: (...args: any[]) => void): unknown;
-}
-
-const plugin = (art: ArtLike) =>
-  (art.plugins as { artplayerPluginDanmuku?: DanmakuPluginLike } | undefined)?.artplayerPluginDanmuku;
-
 /**
- * 播放器尺寸变化（窗口缩放、旋转、全屏）时重新换算字号。
- * 换算出来的值只给插件用，不当成用户设置保存。
- * onUserChange 收到用户在设置面板里真正改动的字段（字号已换回大播放器基准）。
+ * 播放器窄于这个宽度（playerLayout.ts 的 compact、medium 两档）时，顶部/底部固定弹幕按滚动弹幕显示，
+ * 和滚动弹幕一起避让：半屏只有五到八行，固定弹幕会压住滚动弹幕。
  */
-export function bindDanmakuLayout(
-  art: ArtLike,
-  base: DanmakuBase,
-  onUserChange: (changed: Record<string, unknown>) => void,
-  pick: (option: unknown) => Record<string, unknown>,
-  diff: (prev: Record<string, unknown>, next: Record<string, unknown>) => Record<string, unknown>,
-): () => void {
-  let applying = false;
-  let last = pick(plugin(art)?.option);
-  let lastSize = "";
-  const size = () => {
-    const $p = art.template.$player;
-    return { w: $p?.clientWidth || 0, h: $p?.clientHeight || 0 };
-  };
-  const apply = () => {
-    const p = plugin(art);
-    const { w, h } = size();
-    if (!p || !w || !h) return;
-    const next = computeDanmakuLayout(base, w, h);
-    // 尺寸变了：屏幕上正在飞的弹幕还按旧宽度、旧行位排着，换算后会和新弹幕叠在一起，清掉重新发
-    const sizeKey = `${w}x${h}`;
-    const resized = lastSize !== "" && lastSize !== sizeKey;
-    lastSize = sizeKey;
-    if (resized) p.reset?.();
-    if (p.option.fontSize === next.fontSize) return;
-    applying = true;
-    try {
-      p.config({ fontSize: next.fontSize });
-    } finally {
-      applying = false;
-    }
-  };
-  art.on("artplayerPluginDanmuku:config", (option: unknown) => {
-    const next = pick(option);
-    const changed = diff(last, next);
-    last = next;
-    if (applying) return;
-    if (typeof changed.fontSize === "number") {
-      const { w, h } = size();
-      base.fontSize = baseFontSize(changed.fontSize, w, h);
-      changed.fontSize = base.fontSize;
-    }
-    if (Object.keys(changed).length) onUserChange(changed);
-  });
-  for (const name of ["ready", "resize", "fullscreen", "fullscreenWeb"]) art.on(name, apply);
-  // 只改容器尺寸（侧栏开合、页面排版变化）时窗口不触发 resize，另外盯住播放器本身
-  if (typeof ResizeObserver !== "undefined" && art.template.$player) {
-    let raf = 0;
-    const ro = new ResizeObserver(() => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        apply();
-      });
-    });
-    ro.observe(art.template.$player);
-    art.on("destroy", () => ro.disconnect());
-  }
-  return apply;
+export function isScrollOnlyWidth(playerWidth: number): boolean {
+  return playerWidth > 0 && playerWidth < WIDE_FROM;
 }
 
 /**
- * 插件只在同类弹幕之间避让：顶部/底部固定弹幕会压在滚动弹幕上。
- * 播放器窄于 SCROLL_ONLY_WIDTH 时只有几行，显示前把固定弹幕改成滚动弹幕，统一避让。
+ * 计算滚动弹幕横穿屏幕的总时长（秒）。
+ * 以 960px 为 1x 基准；大屏按宽度适度拉长横穿时长，保持物理阅读流速平稳（避免 2K/4K 下流速过快导致晕眩）。
  */
-export function smallPlayerScrollOnly(getPlayer: () => HTMLElement | undefined) {
-  return (danmu: { mode?: number }) => {
-    const w = getPlayer()?.clientWidth || 0;
-    if (w > 0 && w < SCROLL_ONLY_WIDTH && danmu.mode !== 0) danmu.mode = 0;
-    return true;
-  };
+export function danmakuScrollDuration(
+  baseSpeedSeconds: number,
+  playerWidth: number,
+  playbackRate = 1,
+  synchronousPlayback = true,
+): number {
+  const rate = synchronousPlayback && playbackRate > 0 ? playbackRate : 1;
+  const base = baseSpeedSeconds / rate;
+  const w = playerWidth > 0 ? playerWidth : BASE_WIDTH;
+  const widthScale = w > BASE_WIDTH ? 1 + (Math.min(w, 3840) / BASE_WIDTH - 1) * 0.35 : Math.max(0.85, w / BASE_WIDTH);
+  return Math.max(0.5, base * widthScale);
 }
