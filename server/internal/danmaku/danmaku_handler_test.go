@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/repobase"
@@ -97,5 +99,100 @@ func TestDanmakuHandler_PostValidation(t *testing.T) {
 		if resp.Code != dto.FAILED {
 			t.Fatalf("expected validation failure for %+v, got %+v", payload, resp)
 		}
+	}
+}
+
+func TestDanmakuHandler_CandidateChoiceAndMeta(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupDanmakuProxyDB(t, nil)
+	if err := db.Mdb.AutoMigrate(&model.SiteConfigRecord{}, &model.FilmIndex{}, &model.DanmakuRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Mdb.Create(&model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 99},
+		FilmIndexCategory: model.FilmIndexCategory{OriginalCategory: "电视剧", CName: "国产剧"},
+		FilmIndexContent:  model.FilmIndexContent{Name: "神雕侠侣", Year: 2006},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	searchBody := `{"success":true,"animes":[
+		{"animeId":101,"animeTitle":"神雕侠侣（1995）","episodes":[{"episodeId":1001,"episodeTitle":"第1集"},{"episodeId":1002,"episodeTitle":"第2集"}]},
+		{"animeId":102,"animeTitle":"神雕侠侣（2006）","episodes":[{"episodeId":2001,"episodeTitle":"第1集"},{"episodeId":2002,"episodeTitle":"第2集"}]}
+	]}`
+	srv := newFakeDanmuAPI(t,
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(searchBody))
+		},
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"count":1,"comments":[{"p":"2,1,16777215,u","m":"过儿"}]}`))
+		},
+	)
+	if err := repobase.SaveSiteBasic(model.BasicConfig{
+		Danmaku: sniffCfg(srv),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.GET("/api/film/danmaku", DanmakuHd.GetDanmaku)
+
+	// 1. 无片库年份提示且不传选择时触发多同名候选，返回 empty + candidates
+	w1 := httptest.NewRecorder()
+	req1, _ := http.NewRequest(http.MethodGet, "/api/film/danmaku?mid=1&episode=2&title=%E7%A5%9E%E9%9B%95%E4%BE%A0%E4%BE%A3", nil)
+	r.ServeHTTP(w1, req1)
+
+	var resp1 struct {
+		Code int                 `json:"code"`
+		Data []model.DanmakuItem `json:"data"`
+		Meta danmakuMeta         `json:"meta"`
+	}
+	if err := json.Unmarshal(w1.Body.Bytes(), &resp1); err != nil {
+		t.Fatalf("decode resp1: %v", err)
+	}
+	if resp1.Meta.NetworkStatus != networkEmpty || !strings.Contains(resp1.Meta.NetworkReason, "多个同名候选") {
+		t.Fatalf("expected ambiguity meta, got %+v", resp1.Meta)
+	}
+	if len(resp1.Meta.Candidates) != 2 || resp1.Meta.Candidates[0].AnimeID != 101 || resp1.Meta.Candidates[1].EpisodeID != 2002 {
+		t.Fatalf("unexpected candidates: %+v", resp1.Meta.Candidates)
+	}
+
+	// 2. 传入用户选中的 animeId & animeTitle，正常加载弹幕且仍携带候选列表
+	w2 := httptest.NewRecorder()
+	req2, _ := http.NewRequest(http.MethodGet, "/api/film/danmaku?mid=1&episode=2&title=%E7%A5%9E%E9%9B%95%E4%BE%A0%E4%BE%A3&animeId=102&animeTitle=%E7%A5%9E%E9%9B%95%E4%BE%A0%E4%BE%A3%EF%BC%882006%EF%BC%89", nil)
+	r.ServeHTTP(w2, req2)
+
+	var resp2 struct {
+		Code int                 `json:"code"`
+		Data []model.DanmakuItem `json:"data"`
+		Meta danmakuMeta         `json:"meta"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("decode resp2: %v", err)
+	}
+	if resp2.Meta.NetworkStatus != networkOK || resp2.Meta.MatchedAnime != "神雕侠侣（2006）" || resp2.Meta.MatchedAnimeID != 102 {
+		t.Fatalf("expected ok matched meta, got %+v", resp2.Meta)
+	}
+	if len(resp2.Data) != 1 || resp2.Data[0].Text != "过儿" || len(resp2.Meta.Candidates) != 2 {
+		t.Fatalf("unexpected data/candidates: data=%+v candidates=%+v", resp2.Data, resp2.Meta.Candidates)
+	}
+
+	// 3. mid=99 存在片库年份 2006，自动消歧命中 2006 版
+	w3 := httptest.NewRecorder()
+	req3, _ := http.NewRequest(http.MethodGet, "/api/film/danmaku?mid=99&episode=1&title=%E7%A5%9E%E9%9B%95%E4%BE%A0%E4%BE%A3", nil)
+	r.ServeHTTP(w3, req3)
+
+	var resp3 struct {
+		Code int                 `json:"code"`
+		Data []model.DanmakuItem `json:"data"`
+		Meta danmakuMeta         `json:"meta"`
+	}
+	if err := json.Unmarshal(w3.Body.Bytes(), &resp3); err != nil {
+		t.Fatalf("decode resp3: %v", err)
+	}
+	if resp3.Meta.NetworkStatus != networkOK || resp3.Meta.MatchedAnime != "神雕侠侣（2006）" {
+		t.Fatalf("expected hint disambiguation ok, got %+v", resp3.Meta)
 	}
 }

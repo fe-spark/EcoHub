@@ -33,6 +33,14 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 		episode = 1
 	}
 	title := strings.TrimSpace(c.Query("title"))
+	animeID, _ := strconv.ParseInt(c.Query("animeId"), 10, 64)
+	if animeID < 0 {
+		animeID = 0
+	}
+	animeTitle := strings.TrimSpace(c.Query("animeTitle"))
+	if len([]rune(animeTitle)) > 120 {
+		animeTitle = ""
+	}
 
 	items := make([]model.DanmakuItem, 0)
 
@@ -72,12 +80,24 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 		meta.NetworkStatus = networkError
 		meta.NetworkReason = "全网弹幕请求过于频繁，请稍后再试"
 	default:
-		res := fetchSniffedDanmaku(basic.Danmaku, title, episode, true)
+		var hint sniffQueryHint
+		if mid > 0 && db.Mdb != nil && animeID == 0 && animeTitle == "" {
+			hint = loadFilmDanmakuHint(mid)
+		}
+		res := fetchSniffedDanmakuWithOptions(basic.Danmaku, title, episode, danmakuSniffOptions{
+			UseCache:   true,
+			Hint:       hint,
+			AnimeID:    animeID,
+			AnimeTitle: animeTitle,
+		})
 		items = append(items, res.Items...)
 		meta.Network = len(res.Items)
 		meta.NetworkStatus = res.Status
 		meta.NetworkReason = res.Reason
 		meta.NetworkCached = res.Cached
+		meta.MatchedAnimeID = res.AnimeID
+		meta.MatchedAnime = res.AnimeTitle
+		meta.Candidates = res.CandidateList
 	}
 
 	// 按出现时间升序排序
@@ -99,11 +119,39 @@ const (
 // danmakuMeta 弹幕列表的来源统计，挂在响应顶层的 meta 字段。
 // data 仍是弹幕数组，老客户端（鸿蒙端等）不受影响。
 type danmakuMeta struct {
-	Local         int    `json:"local"`                   // 本站用户发送的条数
-	Network       int    `json:"network"`                 // 全网弹幕条数
-	NetworkStatus string `json:"networkStatus"`           // disabled | ok | empty | error
-	NetworkReason string `json:"networkReason,omitempty"` // 给人看的原因，不含地址和密钥
-	NetworkCached bool   `json:"networkCached"`           // 全网弹幕来自缓存
+	Local          int                `json:"local"`                    // 本站用户发送的条数
+	Network        int                `json:"network"`                  // 全网弹幕条数
+	NetworkStatus  string             `json:"networkStatus"`            // disabled | ok | empty | error
+	NetworkReason  string             `json:"networkReason,omitempty"`  // 给人看的原因，不含地址和密钥
+	NetworkCached  bool               `json:"networkCached"`            // 全网弹幕来自缓存
+	MatchedAnimeID int64              `json:"matchedAnimeId,omitempty"` // 当前命中的外部作品 ID
+	MatchedAnime   string             `json:"matchedAnime,omitempty"`   // 当前命中的外部作品名
+	Candidates     []DanmakuCandidate `json:"candidates,omitempty"`     // 供观看者切换的候选作品
+}
+
+func loadFilmDanmakuHint(mid int64) sniffQueryHint {
+	var row struct {
+		Year             int64
+		OriginalCategory string
+		CName            string
+	}
+	err := db.Mdb.Table(model.TableFilmIndex).
+		Select("year, original_category, c_name").
+		Where("mid = ? AND deleted_at IS NULL", mid).
+		Limit(1).
+		Take(&row).Error
+	if err != nil {
+		return sniffQueryHint{}
+	}
+	cat := normalizeHintCategory(row.OriginalCategory)
+	if cat == "" {
+		cat = normalizeHintCategory(row.CName)
+	}
+	year := 0
+	if row.Year >= 1900 && row.Year <= 2100 {
+		year = int(row.Year)
+	}
+	return sniffQueryHint{Year: year, Category: cat}
 }
 
 func respondDanmaku(c *gin.Context, items []model.DanmakuItem, meta danmakuMeta, msg string) {

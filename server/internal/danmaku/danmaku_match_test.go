@@ -411,3 +411,70 @@ func TestFetchSniffedDanmaku_Issue123EndToEnd(t *testing.T) {
 		t.Fatalf("expected diagnostics, got basis=%q candidates=%v", res.MatchBasis, res.Candidates)
 	}
 }
+
+func TestSelectDandanplayEpisode_HintAndCandidateChoice(t *testing.T) {
+	c1 := dandanAnime{AnimeID: 1001, AnimeTitle: "神雕侠侣（1995）", Episodes: []dandanEpisode{ep(11, "第1集"), ep(12, "第2集")}}
+	c2 := dandanAnime{AnimeID: 1002, AnimeTitle: "神雕侠侣（2006）", Episodes: []dandanEpisode{ep(21, "第1集"), ep(22, "第2集")}}
+	c3 := dandanAnime{AnimeID: 1003, AnimeTitle: "初恋【电影】from qq", Episodes: []dandanEpisode{ep(31, "正片")}}
+	c4 := dandanAnime{AnimeID: 1004, AnimeTitle: "初恋【电视剧】from youku", Episodes: []dandanEpisode{ep(41, "第1集"), ep(42, "第2集")}}
+
+	// 1. 没给提示时，年份歧义返回候选列表供人工确认
+	ambig, reason := selectDandanplayEpisodeWithHint("神雕侠侣", 1, []dandanAnime{c1, c2}, sniffQueryHint{})
+	if ambig.EpisodeID != 0 || !strings.Contains(reason, "多个同名候选") {
+		t.Fatalf("expected ambiguity, got ep=%d reason=%q", ambig.EpisodeID, reason)
+	}
+	if len(ambig.CandidateList) != 2 || ambig.CandidateList[0].AnimeID != 1001 || ambig.CandidateList[1].EpisodeID != 21 {
+		t.Fatalf("unexpected CandidateList: %+v", ambig.CandidateList)
+	}
+
+	// 2. 片库年份提示消除同名不同年份歧义
+	hinted, reason := selectDandanplayEpisodeWithHint("神雕侠侣", 2, []dandanAnime{c1, c2}, sniffQueryHint{Year: 2006})
+	if hinted.EpisodeID != 22 || reason != "" || hinted.AnimeID != 1002 {
+		t.Fatalf("expected 2006 ep 22, got %+v reason=%q", hinted, reason)
+	}
+
+	// 3. 片库分类提示消除同名不同品类歧义（国产剧归并到电视剧）
+	catHinted, reason := selectDandanplayEpisodeWithHint("初恋", 1, []dandanAnime{c3, c4}, sniffQueryHint{Category: "国产剧"})
+	if catHinted.EpisodeID != 41 || reason != "" {
+		t.Fatalf("expected tv ep 41, got %+v reason=%q", catHinted, reason)
+	}
+
+	// 4. 仅存在单候选且片库年份偏差时，提示不做硬过滤，仍能命中唯一候选
+	sole, reason := selectDandanplayEpisodeWithHint("神雕侠侣", 1, []dandanAnime{c2}, sniffQueryHint{Year: 2005})
+	if sole.EpisodeID != 21 || reason != "" {
+		t.Fatalf("expected sole candidate fallback ep 21, got %+v reason=%q", sole, reason)
+	}
+
+	// 5. 未匹配到作品时，仍返回原始候选供手动兜底切换
+	noMatch, _ := selectDandanplayEpisodeWithHint("神探狄仁杰", 1, []dandanAnime{
+		anime("神探狄仁杰第一部（2004）", ep(51, "第1集")),
+		anime("神探狄仁杰第二部（2006）", ep(61, "第1集")),
+	}, sniffQueryHint{})
+	if len(noMatch.CandidateList) != 2 {
+		t.Fatalf("expected fallback candidates on no-match, got %+v", noMatch.CandidateList)
+	}
+
+	// 6. 手动按 animeId 跨集选片 & 按 animeTitle 兜底
+	byID, reason := selectDandanplayCandidateByChoice("神雕侠侣", []dandanAnime{c1, c2}, 2, 1001, "")
+	if byID.EpisodeID != 12 || byID.AnimeTitle != "神雕侠侣（1995）" || reason != "" {
+		t.Fatalf("manual by animeId failed: %+v reason=%q", byID, reason)
+	}
+	byTitle, reason := selectDandanplayCandidateByChoice("初恋", []dandanAnime{c3, c4}, 1, 0, "初恋【电影】from qq")
+	if byTitle.EpisodeID != 31 || reason != "" {
+		t.Fatalf("manual by animeTitle failed: %+v reason=%q", byTitle, reason)
+	}
+	missEp, reason := selectDandanplayCandidateByChoice("初恋", []dandanAnime{c3, c4}, 5, 1003, "")
+	if missEp.EpisodeID != 0 || !strings.Contains(reason, "未找到第5集") {
+		t.Fatalf("expected missing episode reason, got %+v reason=%q", missEp, reason)
+	}
+}
+
+func TestBuildSniffCacheKey_SeparatesChoiceAndHint(t *testing.T) {
+	kAuto := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{})
+	kHint := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{Hint: sniffQueryHint{Year: 2006}})
+	kSel1 := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{AnimeID: 1001, AnimeTitle: "神雕侠侣（1995）"})
+	kSel2 := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{AnimeID: 1002, AnimeTitle: "神雕侠侣（2006）"})
+	if kAuto == kHint || kAuto == kSel1 || kSel1 == kSel2 || kHint == kSel2 {
+		t.Fatalf("cache keys collided: auto=%q hint=%q sel1=%q sel2=%q", kAuto, kHint, kSel1, kSel2)
+	}
+}
