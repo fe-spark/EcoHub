@@ -37,12 +37,33 @@ type danmakuSniffOptions struct {
 	AnimeTitle string
 }
 
+const (
+	sniffPositiveCacheTTL = 7 * 24 * time.Hour
+	sniffNegativeCacheTTL = 10 * time.Minute
+	searchPositiveCacheTTL = 30 * time.Minute
+	searchNegativeCacheTTL = 10 * time.Minute
+)
+
 type cachedSniffPayload struct {
-	Items         []model.DanmakuItem `json:"items"`
+	Status        string              `json:"status"`
+	Reason        string              `json:"reason,omitempty"`
+	Items         []model.DanmakuItem `json:"items,omitempty"`
 	AnimeID       int64               `json:"animeId,omitempty"`
 	AnimeTitle    string              `json:"animeTitle,omitempty"`
 	EpisodeTitle  string              `json:"episodeTitle,omitempty"`
-	CandidateList []DanmakuCandidate  `json:"candidates,omitempty"`
+	MatchBasis    string              `json:"matchBasis,omitempty"`
+	Candidates    []string            `json:"candidates,omitempty"`
+	CandidateList []DanmakuCandidate  `json:"candidateList,omitempty"`
+}
+
+// writeSniffCache 将确定的成功或空匹配结果写入 Redis；上游异常绝不入缓存
+func writeSniffCache(useCache bool, cacheKey string, payload cachedSniffPayload, ttl time.Duration) {
+	if !useCache || db.Rdb == nil || ttl <= 0 {
+		return
+	}
+	if data, err := json.Marshal(payload); err == nil {
+		db.Rdb.Set(db.Cxt, cacheKey, string(data), ttl)
+	}
 }
 
 // SniffResult 弹幕嗅探结果别名，供管理后台测试接口复用。
@@ -61,7 +82,7 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOptions) string {
 	keyTitle := cacheTitleKey(title)
 	if opts.AnimeID > 0 || strings.TrimSpace(opts.AnimeTitle) != "" {
-		return fmt.Sprintf("%s:Danmaku:v3:%s:%s:sel:%d:%s:%d",
+		return fmt.Sprintf("%s:Danmaku:v5:%s:%s:sel:%d:%s:%d",
 			config.RedisKeyPrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
@@ -72,7 +93,7 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 	}
 	hintCat := normalizeHintCategory(opts.Hint.Category)
 	if opts.Hint.Year > 0 || hintCat != "" {
-		return fmt.Sprintf("%s:Danmaku:v3:%s:%s:h:%d:%s:%d",
+		return fmt.Sprintf("%s:Danmaku:v5:%s:%s:h:%d:%s:%d",
 			config.RedisKeyPrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
@@ -81,7 +102,7 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 			episode,
 		)
 	}
-	return fmt.Sprintf("%s:Danmaku:v3:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
+	return fmt.Sprintf("%s:Danmaku:v5:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
 }
 
 func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episode int, opts danmakuSniffOptions) sniffResult {
@@ -96,15 +117,31 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 	if opts.UseCache && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, cacheKey).Result(); err == nil && data != "" {
 			var cached cachedSniffPayload
-			if json.Unmarshal([]byte(data), &cached) == nil && len(cached.Items) > 0 {
-				return sniffResult{
-					Items:         cached.Items,
-					Status:        networkOK,
-					Cached:        true,
-					AnimeID:       cached.AnimeID,
-					AnimeTitle:    cached.AnimeTitle,
-					EpisodeTitle:  cached.EpisodeTitle,
-					CandidateList: cached.CandidateList,
+			if json.Unmarshal([]byte(data), &cached) == nil {
+				switch cached.Status {
+				case networkOK:
+					if len(cached.Items) > 0 {
+						return sniffResult{
+							Items:         cached.Items,
+							Status:        networkOK,
+							Cached:        true,
+							AnimeID:       cached.AnimeID,
+							AnimeTitle:    cached.AnimeTitle,
+							EpisodeTitle:  cached.EpisodeTitle,
+							CandidateList: cached.CandidateList,
+						}
+					}
+				case networkEmpty:
+					return sniffResult{
+						Status:        networkEmpty,
+						Reason:        cached.Reason,
+						Cached:        true,
+						AnimeID:       cached.AnimeID,
+						AnimeTitle:    cached.AnimeTitle,
+						MatchBasis:    cached.MatchBasis,
+						Candidates:    cached.Candidates,
+						CandidateList: cached.CandidateList,
+					}
 				}
 			}
 		}
@@ -127,6 +164,16 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 			if reason == "" {
 				reason = "没有匹配到这部片"
 			}
+			// 明确未匹配或存在多候选歧义时写入短时负缓存，防止冷门片反复打穿上游并发信号量
+			writeSniffCache(opts.UseCache, cacheKey, cachedSniffPayload{
+				Status:        networkEmpty,
+				Reason:        reason,
+				AnimeID:       match.AnimeID,
+				AnimeTitle:    match.AnimeTitle,
+				MatchBasis:    match.Basis,
+				Candidates:    match.Candidates,
+				CandidateList: match.CandidateList,
+			}, sniffNegativeCacheTTL)
 			return sniffResult{
 				Status:        networkEmpty,
 				Reason:        reason,
@@ -153,20 +200,26 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 		}
 		if len(items) == 0 {
 			res.Status, res.Reason = networkEmpty, "匹配到了这部片，但这一集没有弹幕"
-			return res, nil
-		}
-		if opts.UseCache && db.Rdb != nil {
-			payload := cachedSniffPayload{
-				Items:         items,
+			writeSniffCache(opts.UseCache, cacheKey, cachedSniffPayload{
+				Status:        networkEmpty,
+				Reason:        res.Reason,
 				AnimeID:       match.AnimeID,
 				AnimeTitle:    match.AnimeTitle,
 				EpisodeTitle:  match.EpisodeTitle,
+				MatchBasis:    match.Basis,
+				Candidates:    match.Candidates,
 				CandidateList: match.CandidateList,
-			}
-			if data, err := json.Marshal(payload); err == nil {
-				db.Rdb.Set(db.Cxt, cacheKey, string(data), 7*24*time.Hour)
-			}
+			}, sniffNegativeCacheTTL)
+			return res, nil
 		}
+		writeSniffCache(opts.UseCache, cacheKey, cachedSniffPayload{
+			Status:        networkOK,
+			Items:         items,
+			AnimeID:       match.AnimeID,
+			AnimeTitle:    match.AnimeTitle,
+			EpisodeTitle:  match.EpisodeTitle,
+			CandidateList: match.CandidateList,
+		}, sniffPositiveCacheTTL)
 		res.Items, res.Status = items, networkOK
 		return res, nil
 	})
@@ -188,8 +241,12 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 	if opts.UseCache && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, searchCacheKey).Result(); err == nil && data != "" {
 			var cached []dandanAnime
-			if json.Unmarshal([]byte(data), &cached) == nil && len(cached) > 0 {
-				animes = cached
+			if json.Unmarshal([]byte(data), &cached) == nil {
+				if cached == nil {
+					animes = []dandanAnime{}
+				} else {
+					animes = cached
+				}
 			}
 		}
 	}
@@ -238,10 +295,18 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 		if !res.Success && strings.TrimSpace(res.ErrorMessage) != "" {
 			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口报错：" + truncateRunes(res.ErrorMessage, 60)}
 		}
-		animes = res.Animes
-		if opts.UseCache && db.Rdb != nil && len(animes) > 0 {
+		if res.Animes == nil {
+			animes = []dandanAnime{}
+		} else {
+			animes = res.Animes
+		}
+		if opts.UseCache && db.Rdb != nil {
+			ttl := searchNegativeCacheTTL
+			if len(animes) > 0 {
+				ttl = searchPositiveCacheTTL
+			}
 			if data, err := json.Marshal(animes); err == nil {
-				db.Rdb.Set(db.Cxt, searchCacheKey, string(data), 30*time.Minute)
+				db.Rdb.Set(db.Cxt, searchCacheKey, string(data), ttl)
 			}
 		}
 	}

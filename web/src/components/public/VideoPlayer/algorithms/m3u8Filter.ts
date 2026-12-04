@@ -36,14 +36,32 @@ const AD_PATH_PATTERNS: RegExp[] = [
 const MAX_REMOVAL_RATIO = 0.2;
 const MIN_DOMINANT_SEGMENTS = 20;
 const MIN_DOMINANT_DIR_RATIO = 0.65;
-const MAX_MIDROLL_DURATION = 45;
-const MAX_PREROLL_DURATION = 45;
-const MAX_ISLAND_SEGMENTS = 25;
+export const MAX_MIDROLL_DURATION = 45;
+export const MAX_PREROLL_DURATION = 45;
+export const MAX_ISLAND_SEGMENTS = 25;
 const SOFT_MAX_REMOVED_SECONDS = 180;
 const SOFT_MAX_REMOVED_DURATION_RATIO = 0.05;
 const HARD_MAX_REMOVED_SECONDS = 360;
 const KEY_NONE_SENTINEL = "__NONE__";
-const NON_SEQUENTIAL_FORMATS = new Set(["hex32", "hex16_plus", "random_alnum"]);
+export const NON_SEQUENTIAL_FORMATS = new Set(["hex32", "hex16_plus", "random_alnum"]);
+
+/** 校验本次删片是否在安全比例与时长熔断阈值之内 */
+export function passesRemovalSafetyCheck(
+  totalSegments: number,
+  totalDuration: number,
+  removedCount: number,
+  removedDuration: number,
+): boolean {
+  if (removedCount <= 0) return false;
+  const remainingCount = totalSegments - removedCount;
+  const durationRatio = totalDuration > 0 ? removedDuration / totalDuration : 1;
+  return !(
+    remainingCount === 0 ||
+    removedCount / totalSegments > MAX_REMOVAL_RATIO ||
+    removedDuration > HARD_MAX_REMOVED_SECONDS ||
+    (removedDuration > SOFT_MAX_REMOVED_SECONDS && durationRatio > SOFT_MAX_REMOVED_DURATION_RATIO)
+  );
+}
 
 function matchesAdPath(seg: ParsedSegment): boolean {
   return AD_PATH_PATTERNS.some((pattern) => pattern.test(seg.matchPath));
@@ -170,6 +188,14 @@ function applyDiscontinuityAdRules(
     }
   }
 
+  // 若清单中存在大量高频短块 DISCONTINUITY（如每隔 5 个分片切一次的防屏蔽切片），
+  // 纯结构长度启发式无法区分正片与广告，必须禁用 nonSequentialIsland 避免误删正片
+  const shortBlockCount = blocks.filter(
+    (b) => b.segments.length <= 8 || b.duration <= MAX_MIDROLL_DURATION,
+  ).length;
+  const isFragmentedDiscontinuityStream =
+    blocks.length >= 10 && shortBlockCount / blocks.length > 0.45;
+
   // 规则 3b：同目录下受 DISCONTINUITY 隔离的插播孤岛（前后主序号连续、命名格式或加密密钥不匹配）
   for (let b = 1; b < blocks.length - 1; b++) {
     const block = blocks[b];
@@ -209,15 +235,15 @@ function applyDiscontinuityAdRules(
       block.segments.every((seg) => getNormalizedKeyTag(seg) !== dominantKey);
 
     // 针对随机哈希命名（如 hex32/random_alnum）且无序列号可循的 VOD 流：
-    // 被双侧 DISCONTINUITY 夹在较长正片块之间的短孤岛（<=45s）直接视为中插广告
+    // 仅在非高频碎片流、且双侧均为足够长的连续正片块（>=10 片且均 >=2 倍孤岛时长）时视为中插广告
     const nonSequentialIsland =
+      !isFragmentedDiscontinuityStream &&
       dominantFormat !== null &&
       NON_SEQUENTIAL_FORMATS.has(dominantFormat) &&
-      prevBlock.segments.length >= 5 &&
-      nextBlock.segments.length >= 5 &&
-      prevBlock.duration > block.duration &&
-      nextBlock.duration > block.duration &&
-      (prevBlock.duration >= block.duration * 2 || nextBlock.duration >= block.duration * 2);
+      prevBlock.segments.length >= 10 &&
+      nextBlock.segments.length >= 10 &&
+      prevBlock.duration >= block.duration * 2 &&
+      nextBlock.duration >= block.duration * 2;
 
     if (contiguousAround || formatMismatch || keyMismatch || nonSequentialIsland) {
       dropWholeBlock(block);
@@ -324,14 +350,7 @@ export function stripM3u8Ads(
   }
   if (removedCount === 0) return noop;
 
-  const remainingCount = totalSegments - removedCount;
-  const durationRatio = totalDuration > 0 ? removedDuration / totalDuration : 1;
-  if (
-    remainingCount === 0 ||
-    removedCount / totalSegments > MAX_REMOVAL_RATIO ||
-    removedDuration > HARD_MAX_REMOVED_SECONDS ||
-    (removedDuration > SOFT_MAX_REMOVED_SECONDS && durationRatio > SOFT_MAX_REMOVED_DURATION_RATIO)
-  ) {
+  if (!passesRemovalSafetyCheck(totalSegments, totalDuration, removedCount, removedDuration)) {
     return noop;
   }
 

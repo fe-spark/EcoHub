@@ -3,6 +3,7 @@ package danmaku
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -194,5 +195,76 @@ func TestDanmakuHandler_CandidateChoiceAndMeta(t *testing.T) {
 	}
 	if resp3.Meta.NetworkStatus != networkOK || resp3.Meta.MatchedAnime != "神雕侠侣（2006）" {
 		t.Fatalf("expected hint disambiguation ok, got %+v", resp3.Meta)
+	}
+}
+
+func TestDanmakuHandler_Latest2000LocalVisible(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupDanmakuProxyDB(t, nil)
+	if err := db.Mdb.AutoMigrate(&model.SiteConfigRecord{}, &model.DanmakuRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repobase.SaveSiteBasic(model.BasicConfig{
+		Danmaku: model.DanmakuConfig{Enabled: true, AutoSniff: false},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	records := make([]model.DanmakuRecord, 0, 2005)
+	for i := 0; i < 2005; i++ {
+		tm := float64(10 + (i % 500))
+		if i == 0 {
+			tm = 1.0 // 最早插入、时间最靠前的旧弹幕
+		}
+		if i == 2004 {
+			tm = 999.0 // 最新插入、时间较靠后的新弹幕
+		}
+		records = append(records, model.DanmakuRecord{
+			Mid:     888,
+			Episode: 1,
+			Time:    tm,
+			Text:    fmt.Sprintf("msg-%d", i),
+			Color:   "#ffffff",
+			Mode:    0,
+		})
+	}
+	if err := db.Mdb.CreateInBatches(&records, 200).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.GET("/api/film/danmaku", DanmakuHd.GetDanmaku)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodGet, "/api/film/danmaku?mid=888&episode=1", nil)
+	r.ServeHTTP(w, req)
+
+	var resp struct {
+		Code int                 `json:"code"`
+		Data []model.DanmakuItem `json:"data"`
+		Meta danmakuMeta         `json:"meta"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode resp: %v", err)
+	}
+	if resp.Code != 0 || len(resp.Data) != 2000 || resp.Meta.Local != 2000 {
+		t.Fatalf("expected 2000 local danmakus, got len=%d local=%d code=%d", len(resp.Data), resp.Meta.Local, resp.Code)
+	}
+	var foundOldest, foundNewest bool
+	for i, item := range resp.Data {
+		if i > 0 && item.Time < resp.Data[i-1].Time {
+			t.Fatalf("danmakus not sorted ascending at index %d: %v < %v", i, item.Time, resp.Data[i-1].Time)
+		}
+		if item.Text == "msg-0" {
+			foundOldest = true
+		}
+		if item.Text == "msg-2004" {
+			foundNewest = true
+		}
+	}
+	if foundOldest {
+		t.Fatalf("expected oldest record msg-0 to be evicted past 2000 limit")
+	}
+	if !foundNewest {
+		t.Fatalf("expected newest record msg-2004 to be returned")
 	}
 }

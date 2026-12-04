@@ -8,9 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"server/internal/infra/db"
 	"server/internal/model"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 )
 
 // 模拟兼容弹弹play协议的自建 danmu-api，路径里带 token
@@ -175,5 +178,67 @@ func TestThinDanmaku_SpreadsIntegerSecond(t *testing.T) {
 		if math.Abs(got[i].Time-w) > 1e-9 || got[i].Text != items[i].Text {
 			t.Fatalf("[%d] = %s@%v, want %s@%v", i, got[i].Text, got[i].Time, items[i].Text, w)
 		}
+	}
+}
+
+func TestFetchSniffedDanmaku_NegativeCache(t *testing.T) {
+	setupDanmakuProxyDB(t, nil)
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mr.Close)
+
+	origRdb := db.Rdb
+	db.Rdb = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() {
+		_ = db.Rdb.Close()
+		db.Rdb = origRdb
+	})
+
+	searchCalls := 0
+	returnError := false
+	srv := newFakeDanmuAPI(t,
+		func(w http.ResponseWriter) {
+			searchCalls++
+			if returnError {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"animes":[]}`))
+		},
+		func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusInternalServerError)
+		},
+	)
+
+	cfg := sniffCfg(srv)
+
+	// 1. 确定性空结果应写入负缓存，二次请求命中缓存不再打上游
+	res1 := fetchSniffedDanmaku(cfg, "冷门无匹配剧集", 1, true)
+	if res1.Status != networkEmpty || res1.Cached {
+		t.Fatalf("res1 = %+v, want status=empty cached=false", res1)
+	}
+	res2 := fetchSniffedDanmaku(cfg, "冷门无匹配剧集", 1, true)
+	if res2.Status != networkEmpty || !res2.Cached {
+		t.Fatalf("res2 = %+v, want status=empty cached=true", res2)
+	}
+	if searchCalls != 1 {
+		t.Fatalf("searchCalls = %d, want 1 (negative cache hit)", searchCalls)
+	}
+
+	// 2. 上游瞬态 502 错误绝不能入缓存，下一次仍需重新请求上游
+	returnError = true
+	err1 := fetchSniffedDanmaku(cfg, "瞬态故障片名", 1, true)
+	if err1.Status != networkError {
+		t.Fatalf("err1 = %+v, want error", err1)
+	}
+	err2 := fetchSniffedDanmaku(cfg, "瞬态故障片名", 1, true)
+	if err2.Status != networkError {
+		t.Fatalf("err2 = %+v, want error", err2)
+	}
+	if searchCalls != 3 {
+		t.Fatalf("searchCalls = %d, want 3 (networkError must not cache)", searchCalls)
 	}
 }

@@ -261,3 +261,37 @@ test("规则3b：同目录 hex32 哈希流中被双侧 DISCONTINUITY 包裹的�
   assert.equal(res.content.includes(`${(1).toString(16).padStart(32, "a")}.ts`), true);
   assert.equal(res.content.includes(`${(500).toString(16).padStart(32, "a")}.ts`), true);
 });
+
+test("高频 DISCONTINUITY 碎片化 hex32 正片流不会被误判为中插广告", () => {
+  const makeHexSegments = (count: number, seed: number, duration = 4) => {
+    const lines: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const hex = (seed + i).toString(16).padStart(32, "b");
+      lines.push(`#EXTINF:${duration.toFixed(3)},`);
+      lines.push(`${hex}.ts`);
+    }
+    return lines;
+  };
+
+  // 模拟每 5/10/20 片插入一次 DISCONTINUITY 的正片清单，短块占比超过一半
+  const blockSizes = [5, 5, 5, 10, 5, 5, 15, 5, 10, 5, 20, 5, 5];
+  const body: string[] = [];
+  let seed = 100;
+  for (const size of blockSizes) {
+    body.push("#EXT-X-DISCONTINUITY");
+    body.push(...makeHexSegments(size, seed, 4));
+    seed += size;
+  }
+
+  const m3u8 = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:3",
+    "#EXT-X-TARGETDURATION:8",
+    ...body,
+    "#EXT-X-ENDLIST",
+  ].join("\n");
+
+  const res = stripM3u8Ads(m3u8, "https://vip.example/20230925/3000k/hls/mixed.m3u8");
+  assert.equal(res.removedCount, 0);
+  assert.equal(res.content, m3u8);
+});

@@ -1,5 +1,5 @@
 import Hls, { type ErrorData } from "hls.js";
-import type { StripM3u8AdsResult } from "@/lib/m3u8Filter";
+import type { StripM3u8AdsResult } from "./algorithms/m3u8Filter";
 import { createAdFilterPlaylistLoader } from "./hlsAdFilterLoader";
 
 export interface AttachHlsStreamOptions {

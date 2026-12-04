@@ -467,6 +467,14 @@ func TestSelectDandanplayEpisode_HintAndCandidateChoice(t *testing.T) {
 	if missEp.EpisodeID != 0 || !strings.Contains(reason, "未找到第5集") {
 		t.Fatalf("expected missing episode reason, got %+v reason=%q", missEp, reason)
 	}
+
+	// 7. 缺失当前目标集号的候选作品不得出现在 CandidateList 中
+	fullWork := dandanAnime{AnimeID: 2001, AnimeTitle: "仙逆(2023)", Episodes: []dandanEpisode{ep(201, "第1集"), ep(202, "第2集"), ep(203, "第3集")}}
+	movieSpinOff := dandanAnime{AnimeID: 2002, AnimeTitle: "仙逆剧场版(2025)", Episodes: []dandanEpisode{ep(211, "正片")}}
+	ep3Res, _ := selectDandanplayEpisodeWithHint("仙逆", 3, []dandanAnime{movieSpinOff, fullWork}, sniffQueryHint{})
+	if len(ep3Res.CandidateList) != 1 || ep3Res.CandidateList[0].AnimeID != 2001 {
+		t.Fatalf("expected only candidates having ep 3, got %+v", ep3Res.CandidateList)
+	}
 }
 
 func TestBuildSniffCacheKey_SeparatesChoiceAndHint(t *testing.T) {
