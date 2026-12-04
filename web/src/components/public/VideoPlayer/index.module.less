@@ -155,36 +155,6 @@
   text-overflow: ellipsis;
 }
 
-/* 弹幕加载状态点：在输入框左侧，悬停看完整说明 */
-.artPlayer :global(.ecohub-danmaku-status) {
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  margin: 0 6px 0 2px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.5);
-
-  &[data-tone="ok"] {
-    background: #52c41a;
-  }
-
-  &[data-tone="warn"] {
-    background: #faad14;
-  }
-
-  &[data-tone="error"] {
-    background: #ff4d4f;
-  }
-
-  &[data-tone="none"] {
-    display: none;
-  }
-
-  &[data-tone="loading"] {
-    animation: ecohubDanmakuPulse 1s ease-in-out infinite;
-  }
-}
-
 /*
  * 按播放器显示宽度排版（档位由 playerLayout.ts 写在播放器根节点的 data-ecohub-width 上，
  * 尺寸变化时实时更新；和浏览器标识、是否触屏无关）。
@@ -248,37 +218,35 @@
   overscroll-behavior: contain;
 }
 
-/* 弹幕开关上的状态点：只在输入框收起（compact）时显示 */
-.artPlayer :global(.apd-toggle) {
-  position: relative;
-}
-
-.artPlayer :global(.ecohub-danmaku-status.ecohub-danmaku-status--toggle) {
-  display: none;
-  position: absolute;
-  top: 0;
-  right: -3px;
-  margin: 0;
-  pointer-events: none;
-}
-
-.artPlayer[data-ecohub-width="compact"] :global(.ecohub-danmaku-status.ecohub-danmaku-status--toggle:not([data-tone="none"])) {
-  display: block;
-}
-
 .danmakuSourceBtn {
   position: relative;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
-  color: inherit;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  opacity: 0.75;
+  outline: none;
   cursor: pointer;
+  transition: opacity 0.2s ease;
+
+  &:hover {
+    opacity: 1;
+  }
 
   &[data-tone="warn"] .danmakuSourceBadge {
     display: block;
     background: #faad14;
+  }
+
+  &[data-tone="error"] .danmakuSourceBadge {
+    display: block;
+    background: #ff4d4f;
   }
 
   &[data-tone="ok"] .danmakuSourceBadge {
@@ -296,8 +264,8 @@
 .danmakuSourceBadge {
   display: none;
   position: absolute;
-  top: 2px;
-  right: 1px;
+  top: 0;
+  right: -2px;
   width: 6px;
   height: 6px;
   border-radius: 50%;

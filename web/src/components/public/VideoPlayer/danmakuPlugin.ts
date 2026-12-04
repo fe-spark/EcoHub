@@ -115,7 +115,7 @@ export function createDanmakuController(opts: CreateDanmakuControllerOptions) {
               (respMeta.candidates?.length ?? 0) > 1 &&
               respMeta.networkReason?.includes("多个同名候选")
             ) {
-              art.notice.show = "存在多个同名候选，请选择弹幕作品";
+              art.notice.show = "存在多个同名候选，请点击弹幕切换按钮";
             }
           } else {
             status = danmakuRequestFailedStatus(resp.msg);

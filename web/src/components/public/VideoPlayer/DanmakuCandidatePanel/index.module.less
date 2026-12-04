@@ -1,9 +1,9 @@
 .panel {
   position: absolute;
-  right: 12px;
+  left: 8px;
   bottom: 54px;
   z-index: 96;
-  width: min(336px, calc(100% - 24px));
+  width: min(336px, calc(100% - 16px));
   max-height: calc(100% - 66px);
   display: flex;
   flex-direction: column;
@@ -228,9 +228,6 @@
 
 @media (max-width: 576px) {
   .panel {
-    right: 8px;
-    bottom: 48px;
-    width: calc(100% - 16px);
     max-height: calc(100% - 58px);
   }
 }

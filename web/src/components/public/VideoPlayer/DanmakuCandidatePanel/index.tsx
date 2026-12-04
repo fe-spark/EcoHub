@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckOutlined, CloseOutlined, ReloadOutlined } from "@ant-design/icons";
-import type { DanmakuCandidate, DanmakuMeta } from "../danmakuStatus";
+import { compactDanmakuReason, type DanmakuCandidate, type DanmakuMeta } from "../danmakuStatus";
 import styles from "./index.module.less";
 
 interface DanmakuCandidatePanelProps {
@@ -38,6 +38,38 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
   onClose,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
+  const [anchorPos, setAnchorPos] = useState<{ left: number; bottom: number; width: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !container) {
+      setAnchorPos(null);
+      return;
+    }
+    const updatePosition = () => {
+      const pRect = container.getBoundingClientRect();
+      if (!pRect.width) return;
+      const width = Math.min(336, Math.max(200, pRect.width - 16));
+      const btn = container.querySelector("[data-ecohub-danmaku-source='1']") as HTMLElement | null;
+      if (!btn) {
+        setAnchorPos({ left: Math.max(8, (pRect.width - width) / 2), bottom: 54, width });
+        return;
+      }
+      const bRect = btn.getBoundingClientRect();
+      const btnCenter = bRect.left - pRect.left + bRect.width / 2;
+      const maxLeft = Math.max(8, pRect.width - width - 8);
+      const left = Math.min(Math.max(8, btnCenter - width / 2), maxLeft);
+      const bottom = Math.max(46, Math.round(pRect.bottom - bRect.top + 10));
+      setAnchorPos({ left: Math.round(left), bottom, width: Math.round(width) });
+    };
+    updatePosition();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updatePosition) : null;
+    ro?.observe(container);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [open, container]);
 
   useEffect(() => {
     if (!open) return;
@@ -45,7 +77,7 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (panelRef.current?.contains(target)) return;
-      if (target.closest("[data-ecohub-danmaku-source='1'], .ecohub-danmaku-status")) return;
+      if (target.closest("[data-ecohub-danmaku-source='1']")) return;
       onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -63,12 +95,19 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
 
   const candidates = meta?.candidates ?? [];
   const unmatchedHint =
-    meta && meta.networkStatus !== "ok" && meta.networkReason ? meta.networkReason : "";
+    meta && meta.networkStatus !== "ok" && meta.networkReason
+      ? compactDanmakuReason(meta.networkReason)
+      : "";
 
   return createPortal(
     <div
       ref={panelRef}
       className={styles.panel}
+      style={
+        anchorPos
+          ? { left: `${anchorPos.left}px`, bottom: `${anchorPos.bottom}px`, width: `${anchorPos.width}px` }
+          : undefined
+      }
       role="dialog"
       aria-label="弹幕作品"
       onClick={(e) => e.stopPropagation()}

@@ -15,7 +15,6 @@ import {
 import { bindDanmakuLayout } from "./danmakuLayout";
 import { bindMiniPlayer, bindPlayerWidthClass } from "./playerLayout";
 import {
-  danmakuSourceControlHtml,
   renderDanmakuStatus as renderDanmakuStatusDom,
   type DanmakuCandidate,
   type DanmakuMeta,
@@ -113,8 +112,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     Artplayer.PLAYBACK_RATE = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
     const isM3U8 = src.includes(".m3u8") || src.includes("m3u8");
-    const openPicker = () => {
-      if (autoSniffEnabled) setCandidatePanelOpen(true);
+    const togglePicker = () => {
+      if (autoSniffEnabled) setCandidatePanelOpen((prev) => !prev);
     };
     const danmakuCtrl = danmakuEnabled
       ? createDanmakuController({
@@ -124,7 +123,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
           getFilmMeta: () => danmakuMetaRef.current,
           isDisposed: () => disposed,
           getArt: () => player,
-          renderStatusDom: ($p, s) => renderDanmakuStatusDom($p, s, autoSniffEnabled ? openPicker : undefined),
+          renderStatusDom: ($p, s) =>
+            renderDanmakuStatusDom(
+              $p,
+              s,
+              autoSniffEnabled ? togglePicker : undefined,
+              autoSniffEnabled ? { btn: styles.danmakuSourceBtn, badge: styles.danmakuSourceBadge } : undefined,
+            ),
           onLoadingChange: setDanmakuLoading,
           onManualSelectionChange: setHasManualSelection,
           onResponseMeta: setDanmakuResponseMeta,
@@ -234,16 +239,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     // 按播放器显示宽度切换控制条排版（输入框、网页全屏按钮、状态显示位置），尺寸变化时实时切换
     const unbindWidthClass = bindPlayerWidthClass(art, () => danmakuCtrl?.renderStatus());
     if (danmakuCtrl) {
-      if (autoSniffEnabled) {
-        art.controls.add({
-          name: "danmakuSource",
-          position: "right",
-          index: 5,
-          tooltip: "弹幕作品",
-          html: danmakuSourceControlHtml(styles.danmakuSourceBtn, styles.danmakuSourceBadge),
-          click: () => setCandidatePanelOpen((prev) => !prev),
-        });
-      }
       art.on("ready", danmakuCtrl.renderStatus);
       // 插件每次改设置都发整份参数：只存用户真正改过的字段；按尺寸换算出来的字号、显示区域不存
       bindDanmakuLayout(
