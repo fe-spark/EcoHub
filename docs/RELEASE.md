@@ -1,3 +1,20 @@
+正式版 **v3.2.11**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.11`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.11 更新内容
+
+- **弹幕候选作品切换**：全网弹幕支持通过播放器内嵌浮层手动选择或切换候选作品，按影片本地记忆并跨集自动沿用（#131）。
+- **片库元数据消歧**：自动嗅探结合站内片库年份与分类辅助消歧，减少同名作品匹配失败，并将弹幕正文请求超时放宽至 18 秒。
+- **弹幕状态与交互优化**：将弹幕源切换按钮整合进播放器弹幕控件组，精简状态提示文案并支持失败重试。
+
+---
+
 正式版 **v3.2.10**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.10`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
