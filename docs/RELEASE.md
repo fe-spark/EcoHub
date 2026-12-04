@@ -1,3 +1,20 @@
+正式版 **v3.2.12**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.12`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.12 更新内容
+
+- **Canvas 弹幕引擎**：替换弹幕插件为自研离屏精灵池与四层视差渲染引擎，支持停滞补发、重排裁剪与控制栏设置面板（#133）。
+- **TS 探测广告过滤**：新增基于 MPEG-TS 头部 PTS/SPS 指纹的分治探测以识别碎片化插播广告，并将广告过滤开关移入播放器设置且默认关闭。
+- **弹幕缓存与本地拉取**：全网嗅探空结果写入 10 分钟短时负缓存并过滤无效候选剧集，本地弹幕改为按最新 2000 条拉取后按播放时间升序展示。
+
+---
+
 正式版 **v3.2.11**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.11`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

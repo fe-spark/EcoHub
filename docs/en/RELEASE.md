@@ -1,3 +1,20 @@
+Release **v3.2.12**, image `ghcr.io/fe-spark/ecohub:v3.2.12` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.12 changes
+
+- **Canvas danmaku engine**: replace the third-party danmaku plugin with a custom offscreen-sprite engine featuring 4-layer parallax depth, stalled refill, and an integrated control-bar settings UI (#133).
+- **TS-probe ad filter**: add divide-and-conquer MPEG-TS header PTS/SPS probing for fragmented streams, move the toggle into player settings (off by default), and isolate algorithms under `VideoPlayer/algorithms/`.
+- **Danmaku cache and local query**: add a 10-minute negative cache for deterministic empty sniff results, filter unplayable candidates, and fetch the latest 2,000 local danmakus sorted by playback time.
+
+---
+
 Release **v3.2.11**, image `ghcr.io/fe-spark/ecohub:v3.2.11` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
