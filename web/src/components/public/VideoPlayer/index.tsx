@@ -2,37 +2,31 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Artplayer from "artplayer";
-import artplayerPluginDanmuku from "artplayer-plugin-danmuku";
 import Hls from "hls.js";
 import { Button, Result } from "antd";
 import { CloseCircleFilled, ReloadOutlined } from "@ant-design/icons";
-import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import {
   changedDanmakuSettings,
-  loadDanmakuSettings,
   pickDanmakuSettings,
   saveDanmakuSettings,
   type DanmakuSettings,
 } from "./danmakuSettings";
+import { bindDanmakuLayout } from "./danmakuLayout";
+import { bindMiniPlayer, bindPlayerWidthClass } from "./playerLayout";
 import {
-  DEFAULT_FONT_SIZE,
-  DEFAULT_MARGIN,
-  bindDanmakuLayout,
-  computeDanmakuLayout,
-  smallPlayerScrollOnly,
-  toDanmakuPlayItems,
-  type DanmakuBase,
-} from "./danmakuLayout";
-import { bindMiniPlayer, bindPlayerWidthClass, currentPlayerWidthClass } from "./playerLayout";
-import {
-  DANMAKU_LOADING_STATUS,
+  danmakuSourceControlHtml,
   renderDanmakuStatus as renderDanmakuStatusDom,
-  danmakuLoadedStatus,
-  danmakuRequestFailedStatus,
+  type DanmakuCandidate,
   type DanmakuMeta,
-  type DanmakuStatus,
 } from "./danmakuStatus";
+import { createDanmakuController } from "./danmakuPlugin";
+import {
+  clearDanmakuSelection,
+  loadDanmakuSelection,
+  saveDanmakuSelection,
+} from "./danmakuSelection";
+import DanmakuCandidatePanel from "./DanmakuCandidatePanel";
 import { readAdFilterEnabled } from "@/lib/playAdFilterSettings";
 import { attachHlsStream, type HlsStreamController } from "./hlsPlayback";
 import { createAdFilterSettingItem } from "./adFilterSetting";
@@ -76,6 +70,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 }) => {
   const { config: siteConfig } = useSiteConfig();
   const danmakuEnabled = Boolean(siteConfig?.danmaku?.enabled);
+  const autoSniffEnabled = danmakuEnabled && Boolean(siteConfig?.danmaku?.autoSniff);
   const danmakuMetaRef = useRef({ filmId, filmTitle, episode });
   useEffect(() => {
     danmakuMetaRef.current = { filmId, filmTitle, episode };
@@ -85,6 +80,11 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const lastPlaybackRef = useRef<{ src: string; time: number }>({ src: "", time: 0 });
   const [hasError, setHasError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [candidatePanelOpen, setCandidatePanelOpen] = useState(false);
+  const [playerRoot, setPlayerRoot] = useState<HTMLElement | null>(null);
+  const [danmakuLoading, setDanmakuLoading] = useState(false);
+  const [danmakuResponseMeta, setDanmakuResponseMeta] = useState<DanmakuMeta | null>(null);
+  const [hasManualSelection, setHasManualSelection] = useState(() => Boolean(loadDanmakuSelection(filmId)));
 
   // 回调保护
   const callbacks = useRef({ onEnded, onTimeUpdate, onError, onPlayStart, onVideoSize });
@@ -113,34 +113,23 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     Artplayer.PLAYBACK_RATE = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
     const isM3U8 = src.includes(".m3u8") || src.includes("m3u8");
-    type DanmakuMode = 0 | 1 | 2;
-    const toMode = (m?: number): DanmakuMode => (m === 1 ? 1 : m === 2 ? 2 : 0);
-    // 弹幕列表返回前用户已发出的弹幕：插件 load 完会清空队列，这里记下来随列表一起装回去
-    const sentBeforeLoad: { text: string; time: number; color: string; mode: DanmakuMode }[] = [];
-    let listLoaded = false;
-    // 弹幕字号和显示区域：保存的是用户设定（字号按大播放器计，显示区域相对画面），
-    // 实际传给插件的值按播放器尺寸换算，尺寸变化时重算（见 danmakuLayout.ts）
-    const savedDanmaku = loadDanmakuSettings();
-    const danmakuBase: DanmakuBase = {
-      fontSize: savedDanmaku.fontSize ?? DEFAULT_FONT_SIZE,
-      margin: savedDanmaku.margin ?? DEFAULT_MARGIN,
+    const openPicker = () => {
+      if (autoSniffEnabled) setCandidatePanelOpen(true);
     };
-    const initialDanmakuLayout = computeDanmakuLayout(
-      danmakuBase,
-      artRef.current.clientWidth,
-      artRef.current.clientHeight,
-    );
-    // 弹幕加载状态画在控制条上，不用 notice 盖在画面上：输入框显示时在输入框（灰字 + 状态点），
-    // 窄播放器收起输入框时在弹幕开关上（状态点），见 danmakuStatus.ts / playerLayout.ts。
-    // 插件控件可能晚于本函数挂上，记下最新状态，ready 时再补一次。
-    let danmakuStatus: DanmakuStatus | null = null;
-    const renderDanmakuStatus = () => renderDanmakuStatusDom(art?.template?.$player, danmakuStatus);
-    const showDanmakuStatus = (status: DanmakuStatus) => {
-      danmakuStatus = status;
-      renderDanmakuStatus();
-      // 输入框收起时状态点很小：失败再用播放器 notice 简短提示一次，其余状态不打扰
-      if (status.tone === "error" && currentPlayerWidthClass(art) === "compact") art.notice.show = status.title;
-    };
+    const danmakuCtrl = danmakuEnabled
+      ? createDanmakuController({
+          playerWidth: artRef.current.clientWidth,
+          playerHeight: artRef.current.clientHeight,
+          autoSniffEnabled,
+          getFilmMeta: () => danmakuMetaRef.current,
+          isDisposed: () => disposed,
+          getArt: () => player,
+          renderStatusDom: ($p, s) => renderDanmakuStatusDom($p, s, autoSniffEnabled ? openPicker : undefined),
+          onLoadingChange: setDanmakuLoading,
+          onManualSelectionChange: setHasManualSelection,
+          onResponseMeta: setDanmakuResponseMeta,
+        })
+      : null;
     const art = new Artplayer({
       container: artRef.current,
       url: src,
@@ -173,89 +162,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
           });
         }),
       ],
-      plugins: danmakuEnabled
-        ? [
-            artplayerPluginDanmuku({
-              ...savedDanmaku,
-              fontSize: initialDanmakuLayout.fontSize,
-              margin: initialDanmakuLayout.margin,
-              // 中、窄播放器上固定弹幕按滚动显示，和滚动弹幕一起避让
-              beforeVisible: smallPlayerScrollOnly(() => art?.template?.$player),
-              antiOverlap: savedDanmaku.antiOverlap ?? false,
-              synchronousPlayback: true,
-              // 不按播放器宽度把弹幕栏挪到播放器外面（外层容器 overflow:hidden 会把它裁掉）
-              width: 0,
-              emitter: true,
-              // 插件创建时自己调用一次，只拉一次列表
-              danmuku: async () => {
-                // 插件在 new Artplayer() 里同步调用本函数，先让出一拍，等 art 赋值后再用
-                await Promise.resolve();
-                if (disposed || art.isDestroy) return [];
-                const meta = danmakuMetaRef.current;
-                let list: ReturnType<typeof toDanmakuPlayItems> = [];
-                if (meta.filmId != null && meta.filmId !== "") {
-                  showDanmakuStatus(DANMAKU_LOADING_STATUS);
-                  let status: DanmakuStatus;
-                  try {
-                    const resp = await ApiGet<{ text: string; time: number; color?: string; mode?: number; local?: boolean }[]>(
-                      "/film/danmaku",
-                      { mid: meta.filmId, episode: meta.episode || 1, title: meta.filmTitle || "" },
-                    );
-                    if (disposed || art.isDestroy) return [];
-                    if (resp.code === 0 && Array.isArray(resp.data)) {
-                      list = toDanmakuPlayItems(resp.data);
-                      status = danmakuLoadedStatus(list.length, (resp as { meta?: DanmakuMeta }).meta);
-                    } else {
-                      status = danmakuRequestFailedStatus(resp.msg);
-                    }
-                  } catch (e) {
-                    console.error("加载弹幕失败", e);
-                    status = danmakuRequestFailedStatus();
-                  }
-                  showDanmakuStatus(status);
-                }
-                listLoaded = true;
-                // 刚发出的弹幕被 load 清掉后按当前进度重新飞一次
-                const sent = sentBeforeLoad.splice(0);
-                return sent.length ? list.concat(sent.map((d) => ({ ...d, time: Math.max(d.time, art.currentTime) }))) : list;
-              },
-              beforeEmit: async (danmu) => {
-                const meta = danmakuMetaRef.current;
-                const mid = Number(meta.filmId);
-                if (meta.filmId == null || meta.filmId === "" || Number.isNaN(mid)) {
-                  art.notice.show = "缺少影片信息，无法发送弹幕";
-                  return false;
-                }
-                try {
-                  const resp = await ApiPost("/film/danmaku", {
-                    mid,
-                    episode: meta.episode || 1,
-                    time: danmu.time || 0,
-                    text: danmu.text,
-                    color: danmu.color || "#ffffff",
-                    mode: danmu.mode || 0,
-                  });
-                  if (resp.code !== 0) {
-                    art.notice.show = resp.msg || "发送弹幕失败";
-                    return false;
-                  }
-                  if (!listLoaded) {
-                    sentBeforeLoad.push({
-                      text: danmu.text,
-                      time: danmu.time || art.currentTime,
-                      color: danmu.color || "#ffffff",
-                      mode: toMode(danmu.mode),
-                    });
-                  }
-                  return true;
-                } catch (e: any) {
-                  art.notice.show = "发送弹幕失败: " + (e?.message || e);
-                  return false;
-                }
-              },
-            }),
-          ]
-        : [],
+      plugins: danmakuCtrl ? [danmakuCtrl.plugin] : [],
       customType: {
         m3u8: function (video: HTMLMediaElement, url: string) {
           // Artplayer 通过 setTimeout(0) 异步调用 customType 且销毁时不检查 isDestroy，
@@ -314,6 +221,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       },
     });
     player = art;
+    setPlayerRoot(art.template.$player ?? null);
     // 本组件的播放器样式挂在根节点上（网页全屏时根节点会被移出外层容器）
     art.template.$player?.classList.add(styles.artPlayer);
     adFilterToast = createAdFilterToast(art.template.$player, {
@@ -324,13 +232,23 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       text: styles.adFilterToastText,
     });
     // 按播放器显示宽度切换控制条排版（输入框、网页全屏按钮、状态显示位置），尺寸变化时实时切换
-    const unbindWidthClass = bindPlayerWidthClass(art, () => renderDanmakuStatus());
-    if (danmakuEnabled) {
-      art.on("ready", renderDanmakuStatus);
+    const unbindWidthClass = bindPlayerWidthClass(art, () => danmakuCtrl?.renderStatus());
+    if (danmakuCtrl) {
+      if (autoSniffEnabled) {
+        art.controls.add({
+          name: "danmakuSource",
+          position: "right",
+          index: 5,
+          tooltip: "弹幕作品",
+          html: danmakuSourceControlHtml(styles.danmakuSourceBtn, styles.danmakuSourceBadge),
+          click: () => setCandidatePanelOpen((prev) => !prev),
+        });
+      }
+      art.on("ready", danmakuCtrl.renderStatus);
       // 插件每次改设置都发整份参数：只存用户真正改过的字段；按尺寸换算出来的字号、显示区域不存
       bindDanmakuLayout(
         art,
-        danmakuBase,
+        danmakuCtrl.danmakuBase,
         (changed) => saveDanmakuSettings(changed as DanmakuSettings),
         (option) => pickDanmakuSettings(option) as Record<string, unknown>,
         (prev, next) => changedDanmakuSettings(prev as DanmakuSettings, next as DanmakuSettings) as Record<string, unknown>,
@@ -412,13 +330,28 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         if (player.mini) player.mini = false;
         player.destroy(true);
       }
+      setPlayerRoot(null);
       playerRef.current = null;
     };
-  }, [retryCount, src, danmakuEnabled]);
+  }, [retryCount, src, danmakuEnabled, autoSniffEnabled]);
 
   useEffect(() => {
     if (playerRef.current && poster) playerRef.current.poster = poster;
   }, [poster]);
+
+  const handleSelectCandidate = (candidate: DanmakuCandidate) => {
+    saveDanmakuSelection(filmId, { animeId: candidate.animeId, animeTitle: candidate.animeTitle });
+    setHasManualSelection(true);
+    setCandidatePanelOpen(false);
+    (playerRef.current?.plugins as any)?.artplayerPluginDanmuku?.load();
+  };
+
+  const handleResetAutoMatch = () => {
+    clearDanmakuSelection(filmId);
+    setHasManualSelection(false);
+    setCandidatePanelOpen(false);
+    (playerRef.current?.plugins as any)?.artplayerPluginDanmuku?.load();
+  };
 
   return (
     <div className={styles.playerWrapper}>
@@ -430,6 +363,19 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
           display: hasError ? "none" : "block",
         }}
       />
+      {autoSniffEnabled && (
+        <DanmakuCandidatePanel
+          open={candidatePanelOpen}
+          loading={danmakuLoading}
+          episode={episode}
+          meta={danmakuResponseMeta}
+          hasManualSelection={hasManualSelection}
+          container={playerRoot}
+          onSelect={handleSelectCandidate}
+          onResetAuto={handleResetAutoMatch}
+          onClose={() => setCandidatePanelOpen(false)}
+        />
+      )}
       {hasError && (
         <div className={styles.errorOverlay}>
           <Result

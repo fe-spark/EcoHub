@@ -1,3 +1,11 @@
+export interface DanmakuCandidate {
+  animeId?: number;
+  animeTitle: string;
+  episodeId?: number;
+  episodeTitle?: string;
+  episodeCount: number;
+}
+
 /** GET /film/danmaku 响应顶层的 meta：本站和全网弹幕各多少条，全网弹幕拉取结果 */
 export interface DanmakuMeta {
   local: number;
@@ -5,6 +13,9 @@ export interface DanmakuMeta {
   networkStatus: "disabled" | "ok" | "empty" | "error";
   networkReason?: string;
   networkCached?: boolean;
+  matchedAnimeId?: number;
+  matchedAnime?: string;
+  candidates?: DanmakuCandidate[];
 }
 
 /** 状态点颜色：加载中 / 正常 / 没有全网弹幕 / 失败；none 不显示状态点 */
@@ -39,10 +50,28 @@ export function danmakuRequestFailedStatus(msg?: string): DanmakuStatus {
 export function danmakuLoadedStatus(total: number, meta?: DanmakuMeta | null): DanmakuStatus {
   const say = total > 0 ? `共 ${total} 条弹幕，说点什么吧` : DEFAULT_DANMAKU_PLACEHOLDER;
   switch (meta?.networkStatus) {
-    case "ok":
-      return { placeholder: say, title: `已加载 ${total} 条弹幕（全网 ${meta.network} 条）`, tone: "ok" };
+    case "ok": {
+      const matched = meta.matchedAnime ? ` · ${meta.matchedAnime}` : "";
+      return { placeholder: say, title: `已加载 ${total} 条弹幕（全网 ${meta.network} 条${matched}）`, tone: "ok" };
+    }
     case "empty": {
       const reason = meta.networkReason ? `：${meta.networkReason}` : "";
+      const hasCandidates = (meta.candidates?.length ?? 0) > 0;
+      const ambiguous = hasCandidates && Boolean(meta.networkReason?.includes("多个同名候选"));
+      if (ambiguous) {
+        return {
+          placeholder: total > 0 ? `共 ${total} 条弹幕，请选择作品` : "存在多个同名候选，点击选作品",
+          title: `${total > 0 ? `已加载 ${total} 条弹幕，` : ""}${meta.networkReason || "存在多个同名候选"}`,
+          tone: "warn",
+        };
+      }
+      if (hasCandidates) {
+        return {
+          placeholder: total > 0 ? `共 ${total} 条弹幕，可切换候选` : "未找到全网弹幕，可切换候选",
+          title: `${total > 0 ? `已加载 ${total} 条弹幕，` : ""}未找到全网弹幕${reason}`,
+          tone: "warn",
+        };
+      }
       return {
         placeholder: total > 0 ? `共 ${total} 条弹幕，未找到全网弹幕` : "未找到全网弹幕，说点什么吧",
         title: `${total > 0 ? `已加载 ${total} 条弹幕，` : ""}未找到全网弹幕${reason}`,
@@ -69,7 +98,15 @@ export function danmakuLoadedStatus(total: number, meta?: DanmakuMeta | null): D
  * - 弹幕开关：右上角状态点 + 悬停说明（窄播放器收起输入框时）
  * 插件控件可能晚于状态到达才挂上，调用方在 ready 时再调一次。
  */
-export function renderDanmakuStatus($player: HTMLElement | null | undefined, status: DanmakuStatus | null): void {
+export function danmakuSourceControlHtml(btnClass: string, badgeClass: string): string {
+  return `<span class="${btnClass}" data-ecohub-danmaku-source="1" data-tone="none"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h11M4 12h8M4 17h6"/><path d="m16 14 3 3 3-3"/><path d="M19 10v7"/></svg><span class="${badgeClass}"></span></span>`;
+}
+
+export function renderDanmakuStatus(
+  $player: HTMLElement | null | undefined,
+  status: DanmakuStatus | null,
+  onOpenPicker?: () => void,
+): void {
   if (!$player || !status) return;
   const $input = $player.querySelector(".apd-input") as HTMLInputElement | null;
   if ($input) {
@@ -83,6 +120,14 @@ export function renderDanmakuStatus($player: HTMLElement | null | undefined, sta
     }
     $dot.dataset.tone = status.tone;
     $dot.title = status.title;
+    if (onOpenPicker && !$dot.dataset.pickerBound) {
+      $dot.dataset.pickerBound = "1";
+      $dot.style.cursor = "pointer";
+      $dot.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onOpenPicker();
+      });
+    }
   }
   const $toggle = $player.querySelector(".apd-toggle") as HTMLElement | null;
   if ($toggle) {
@@ -94,5 +139,10 @@ export function renderDanmakuStatus($player: HTMLElement | null | undefined, sta
     }
     $dot.dataset.tone = status.tone;
     $toggle.title = status.title;
+  }
+  const $sourceBtn = $player.querySelector("[data-ecohub-danmaku-source='1']") as HTMLElement | null;
+  if ($sourceBtn) {
+    $sourceBtn.dataset.tone = status.tone;
+    $sourceBtn.title = status.title;
   }
 }

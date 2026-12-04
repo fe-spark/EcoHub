@@ -266,6 +266,44 @@
   display: block;
 }
 
+.danmakuSourceBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: inherit;
+  cursor: pointer;
+
+  &[data-tone="warn"] .danmakuSourceBadge {
+    display: block;
+    background: #faad14;
+  }
+
+  &[data-tone="ok"] .danmakuSourceBadge {
+    display: block;
+    background: #52c41a;
+  }
+
+  &[data-tone="loading"] .danmakuSourceBadge {
+    display: block;
+    background: rgba(255, 255, 255, 0.7);
+    animation: ecohubDanmakuPulse 1s ease-in-out infinite;
+  }
+}
+
+.danmakuSourceBadge {
+  display: none;
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
 @keyframes ecohubDanmakuPulse {
   0%,
   100% {

@@ -1,14 +1,9 @@
 package danmaku
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -19,83 +14,35 @@ import (
 	"server/internal/config"
 	"server/internal/infra/db"
 	"server/internal/model"
-	"server/internal/repobase"
-	"server/internal/utils"
 )
-
-func signDandanplayRequest(req *http.Request, appID, appSecret, apiPath string) {
-	appID = strings.TrimSpace(appID)
-	appSecret = strings.TrimSpace(appSecret)
-	if appID == "" {
-		return
-	}
-	req.Header.Set("X-AppId", appID)
-	if appSecret != "" {
-		timestamp := time.Now().Unix()
-		toSign := fmt.Sprintf("%s%d%s%s", appID, timestamp, apiPath, appSecret)
-		hash := sha256.Sum256([]byte(toSign))
-		sig := base64.StdEncoding.EncodeToString(hash[:])
-
-		req.Header.Set("X-Timestamp", strconv.FormatInt(timestamp, 10))
-		req.Header.Set("X-Signature", sig)
-	}
-}
-
-func resolveDanmuBaseURL(cfg model.DanmakuConfig) string {
-	raw := strings.TrimSpace(cfg.ApiURL)
-	if raw != "" {
-		return strings.TrimRight(raw, "/")
-	}
-	return "https://api.dandanplay.net/api/v2"
-}
 
 // sniffResult 一次全网弹幕嗅探的结果
 type sniffResult struct {
-	Items        []model.DanmakuItem
-	Status       string // networkOK | networkEmpty | networkError
-	Reason       string
-	Cached       bool
-	AnimeTitle   string   // 匹配到的作品名（缓存命中时为空）
-	EpisodeTitle string   // 匹配到的分集名（缓存命中时为空）
-	MatchBasis   string   // 匹配依据（供后台测试诊断）
-	Candidates   []string // 候选作品标题列表（供后台测试诊断）
+	Items         []model.DanmakuItem
+	Status        string // networkOK | networkEmpty | networkError
+	Reason        string
+	Cached        bool
+	AnimeID       int64
+	AnimeTitle    string             // 匹配到的作品名
+	EpisodeTitle  string             // 匹配到的分集名
+	MatchBasis    string             // 匹配依据（供后台测试诊断）
+	Candidates    []string           // 候选作品标题列表（供后台测试诊断）
+	CandidateList []DanmakuCandidate // 供观看者手动切换的候选列表
 }
 
-// danmakuUpstreamError 带给人看的原因；原始错误只写日志，避免把接口地址或 token 回给前端
-type danmakuUpstreamError struct {
-	reason string
+type danmakuSniffOptions struct {
+	UseCache   bool
+	Hint       sniffQueryHint
+	AnimeID    int64
+	AnimeTitle string
 }
 
-func (e *danmakuUpstreamError) Error() string { return e.reason }
-
-// errProxyConfig 读不到后台「网络代理」配置时不发请求，避免绕过代理设置直连
-var errProxyConfig = &danmakuUpstreamError{reason: "读取网络代理配置失败"}
-
-func upstreamReason(err error) string {
-	var ue *danmakuUpstreamError
-	if errors.As(err, &ue) {
-		return ue.reason
-	}
-	return "弹幕接口请求失败"
-}
-
-func requestFailure(err error) error {
-	var netErr interface{ Timeout() bool }
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return &danmakuUpstreamError{reason: "弹幕接口请求超时"}
-	}
-	return &danmakuUpstreamError{reason: "无法连接弹幕接口"}
-}
-
-func statusFailure(code int, official bool) error {
-	switch {
-	case (code == http.StatusUnauthorized || code == http.StatusForbidden) && official:
-		return &danmakuUpstreamError{reason: fmt.Sprintf("弹弹play 鉴权失败（HTTP %d），请检查 AppId / AppSecret", code)}
-	case code == http.StatusUnauthorized || code == http.StatusForbidden:
-		return &danmakuUpstreamError{reason: fmt.Sprintf("弹幕接口拒绝访问（HTTP %d），请检查接口地址里的 token", code)}
-	default:
-		return &danmakuUpstreamError{reason: fmt.Sprintf("弹幕接口返回 HTTP %d", code)}
-	}
+type cachedSniffPayload struct {
+	Items         []model.DanmakuItem `json:"items"`
+	AnimeID       int64               `json:"animeId,omitempty"`
+	AnimeTitle    string              `json:"animeTitle,omitempty"`
+	EpisodeTitle  string              `json:"episodeTitle,omitempty"`
+	CandidateList []DanmakuCandidate  `json:"candidates,omitempty"`
 }
 
 // SniffResult 弹幕嗅探结果别名，供管理后台测试接口复用。
@@ -108,6 +55,36 @@ func FetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 
 // fetchSniffedDanmaku 从公开弹幕库嗅探对应剧集弹幕。useCache=false 时跳过读写缓存（后台测试用）。
 func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, useCache bool) sniffResult {
+	return fetchSniffedDanmakuWithOptions(cfg, title, episode, danmakuSniffOptions{UseCache: useCache})
+}
+
+func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOptions) string {
+	keyTitle := cacheTitleKey(title)
+	if opts.AnimeID > 0 || strings.TrimSpace(opts.AnimeTitle) != "" {
+		return fmt.Sprintf("%s:Danmaku:v3:%s:%s:sel:%d:%s:%d",
+			config.RedisKeyPrefix,
+			url.QueryEscape(baseURL),
+			keyTitle,
+			opts.AnimeID,
+			url.QueryEscape(strings.TrimSpace(opts.AnimeTitle)),
+			episode,
+		)
+	}
+	hintCat := normalizeHintCategory(opts.Hint.Category)
+	if opts.Hint.Year > 0 || hintCat != "" {
+		return fmt.Sprintf("%s:Danmaku:v3:%s:%s:h:%d:%s:%d",
+			config.RedisKeyPrefix,
+			url.QueryEscape(baseURL),
+			keyTitle,
+			opts.Hint.Year,
+			url.QueryEscape(hintCat),
+			episode,
+		)
+	}
+	return fmt.Sprintf("%s:Danmaku:v3:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
+}
+
+func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episode int, opts danmakuSniffOptions) sniffResult {
 	if strings.TrimSpace(cfg.ApiURL) == "" && strings.TrimSpace(cfg.AppID) == "" {
 		return sniffResult{Status: networkError, Reason: "未配置自建弹幕接口，也没有填写弹弹play AppId"}
 	}
@@ -115,12 +92,20 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 	if cleanSearchTitle(title) == "" {
 		return sniffResult{Status: networkEmpty, Reason: "缺少有效片名"}
 	}
-	cacheKey := fmt.Sprintf("%s:Danmaku:v2:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), cacheTitleKey(title), episode)
-	if useCache && db.Rdb != nil {
+	cacheKey := buildSniffCacheKey(baseURL, title, episode, opts)
+	if opts.UseCache && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, cacheKey).Result(); err == nil && data != "" {
-			var cached []model.DanmakuItem
-			if json.Unmarshal([]byte(data), &cached) == nil {
-				return sniffResult{Items: cached, Status: networkOK, Cached: true}
+			var cached cachedSniffPayload
+			if json.Unmarshal([]byte(data), &cached) == nil && len(cached.Items) > 0 {
+				return sniffResult{
+					Items:         cached.Items,
+					Status:        networkOK,
+					Cached:        true,
+					AnimeID:       cached.AnimeID,
+					AnimeTitle:    cached.AnimeTitle,
+					EpisodeTitle:  cached.EpisodeTitle,
+					CandidateList: cached.CandidateList,
+				}
 			}
 		}
 	}
@@ -133,7 +118,7 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 			return sniffResult{Status: networkError, Reason: "弹幕嗅探并发繁忙，请稍后重试"}, nil
 		}
 
-		match, err := searchDandanplayEpisode(cfg, baseURL, title, episode)
+		match, err := searchDandanplayEpisodeWithOptions(cfg, baseURL, title, episode, opts)
 		if err != nil {
 			return sniffResult{Status: networkError, Reason: upstreamReason(err)}, nil
 		}
@@ -143,20 +128,24 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 				reason = "没有匹配到这部片"
 			}
 			return sniffResult{
-				Status:     networkEmpty,
-				Reason:     reason,
-				AnimeTitle: match.AnimeTitle,
-				MatchBasis: match.Basis,
-				Candidates: match.Candidates,
+				Status:        networkEmpty,
+				Reason:        reason,
+				AnimeID:       match.AnimeID,
+				AnimeTitle:    match.AnimeTitle,
+				MatchBasis:    match.Basis,
+				Candidates:    match.Candidates,
+				CandidateList: match.CandidateList,
 			}, nil
 		}
 
 		items, err := loadDandanplayComments(cfg, baseURL, match.EpisodeID)
 		res := sniffResult{
-			AnimeTitle:   match.AnimeTitle,
-			EpisodeTitle: match.EpisodeTitle,
-			MatchBasis:   match.Basis,
-			Candidates:   match.Candidates,
+			AnimeID:       match.AnimeID,
+			AnimeTitle:    match.AnimeTitle,
+			EpisodeTitle:  match.EpisodeTitle,
+			MatchBasis:    match.Basis,
+			Candidates:    match.Candidates,
+			CandidateList: match.CandidateList,
 		}
 		if err != nil {
 			res.Status, res.Reason = networkError, upstreamReason(err)
@@ -166,8 +155,15 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 			res.Status, res.Reason = networkEmpty, "匹配到了这部片，但这一集没有弹幕"
 			return res, nil
 		}
-		if useCache && db.Rdb != nil {
-			if data, err := json.Marshal(items); err == nil {
+		if opts.UseCache && db.Rdb != nil {
+			payload := cachedSniffPayload{
+				Items:         items,
+				AnimeID:       match.AnimeID,
+				AnimeTitle:    match.AnimeTitle,
+				EpisodeTitle:  match.EpisodeTitle,
+				CandidateList: match.CandidateList,
+			}
+			if data, err := json.Marshal(payload); err == nil {
 				db.Rdb.Set(db.Cxt, cacheKey, string(data), 7*24*time.Hour)
 			}
 		}
@@ -177,109 +173,85 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 	return val.(sniffResult)
 }
 
-// danmakuHTTPClient 按后台「网络代理」的弹幕模块开关选择出口。
-// 无代理时：目标已是内网或环回字面量才允许拨私网；主机名仍校验最终 IP，避免 DNS 重绑定。
-func danmakuHTTPClient(timeout time.Duration, rawURL string) (*http.Client, error) {
-	ok, proxyURL, err := repobase.ResolveDanmakuProxy()
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		proxyURL = ""
-	}
-	transport := utils.GetOrCreateProxyTransport("")
-	if proxyURL != "" {
-		transport = utils.GetOrCreateDirectOrProxyTransport(proxyURL)
-	} else if danmakuHostAllowsPrivateDial(rawURL) {
-		transport = utils.GetOrCreateDirectOrProxyTransport("")
-	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			if req == nil || req.URL == nil || !utils.ValidURL(req.URL.String()) || danmakuHostBlocked(req.URL.Hostname()) {
-				return errors.New("重定向目标地址无效")
-			}
-			return nil
-		},
-	}, nil
-}
-
-func danmakuHostAllowsPrivateDial(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	host := u.Hostname()
-	ip := net.ParseIP(host)
-	return ip != nil && !utils.IsPublicOutboundIP(ip) && !danmakuHostBlocked(host)
-}
-
-func danmakuHostBlocked(host string) bool {
-	ip := net.ParseIP(strings.TrimSpace(host))
-	if ip == nil {
-		return false
-	}
-	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
-}
-
 func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int) (dandanMatch, error) {
+	return searchDandanplayEpisodeWithOptions(cfg, baseURL, title, targetEpisode, danmakuSniffOptions{})
+}
+
+func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int, opts danmakuSniffOptions) (dandanMatch, error) {
 	searchTitle := cleanSearchTitle(title)
 	if searchTitle == "" {
 		searchTitle = strings.TrimSpace(title)
 	}
-	apiPath := "/api/v2/search/episodes"
-	apiURL := fmt.Sprintf("%s/search/episodes?anime=%s", baseURL, url.QueryEscape(searchTitle))
-	req, err := http.NewRequest("GET", apiURL, nil)
-	if err != nil {
-		return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口地址无效"}
-	}
-	req.Header.Set("User-Agent", "EcoHub-Client/3.0")
-	req.Header.Set("Accept", "application/json")
-	signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
 
-	client, err := danmakuHTTPClient(6*time.Second, apiURL)
-	if err != nil {
-		log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
-		return dandanMatch{}, errProxyConfig
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Printf("[Danmaku] 请求弹幕搜索失败 title=%s err=%v", searchTitle, err)
-		return dandanMatch{}, requestFailure(err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("[Danmaku] 弹幕源返回状态码 status=%d (若使用官方接口请在后台配置 AppId 与 AppSecret，或使用自建免鉴权 danmu-api)", resp.StatusCode)
-		return dandanMatch{}, statusFailure(resp.StatusCode, strings.TrimSpace(cfg.ApiURL) == "")
+	var animes []dandanAnime
+	searchCacheKey := fmt.Sprintf("%s:DanmakuSearch:v1:%s:%s", config.RedisKeyPrefix, url.QueryEscape(baseURL), url.QueryEscape(searchTitle))
+	if opts.UseCache && db.Rdb != nil {
+		if data, err := db.Rdb.Get(db.Cxt, searchCacheKey).Result(); err == nil && data != "" {
+			var cached []dandanAnime
+			if json.Unmarshal([]byte(data), &cached) == nil && len(cached) > 0 {
+				animes = cached
+			}
+		}
 	}
 
-	body, err := readLimitedDanmakuBody(resp.Body)
-	if err != nil {
-		return dandanMatch{}, requestFailure(err)
+	if animes == nil {
+		apiPath := "/api/v2/search/episodes"
+		apiURL := fmt.Sprintf("%s/search/episodes?anime=%s", baseURL, url.QueryEscape(searchTitle))
+		req, err := http.NewRequest("GET", apiURL, nil)
+		if err != nil {
+			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口地址无效"}
+		}
+		req.Header.Set("User-Agent", "EcoHub-Client/3.0")
+		req.Header.Set("Accept", "application/json")
+		signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
+
+		client, err := danmakuHTTPClient(6*time.Second, apiURL)
+		if err != nil {
+			log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
+			return dandanMatch{}, errProxyConfig
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("[Danmaku] 请求弹幕搜索失败 title=%s err=%v", searchTitle, err)
+			return dandanMatch{}, requestFailure(err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			log.Printf("[Danmaku] 弹幕源返回状态码 status=%d (若使用官方接口请在后台配置 AppId 与 AppSecret，或使用自建免鉴权 danmu-api)", resp.StatusCode)
+			return dandanMatch{}, statusFailure(resp.StatusCode, strings.TrimSpace(cfg.ApiURL) == "")
+		}
+
+		body, err := readLimitedDanmakuBody(resp.Body)
+		if err != nil {
+			return dandanMatch{}, requestFailure(err)
+		}
+
+		var res struct {
+			Success      bool          `json:"success"`
+			ErrorMessage string        `json:"errorMessage"`
+			Animes       []dandanAnime `json:"animes"`
+		}
+		if err := json.Unmarshal(body, &res); err != nil {
+			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口返回的内容无法解析"}
+		}
+		if !res.Success && strings.TrimSpace(res.ErrorMessage) != "" {
+			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口报错：" + truncateRunes(res.ErrorMessage, 60)}
+		}
+		animes = res.Animes
+		if opts.UseCache && db.Rdb != nil && len(animes) > 0 {
+			if data, err := json.Marshal(animes); err == nil {
+				db.Rdb.Set(db.Cxt, searchCacheKey, string(data), 30*time.Minute)
+			}
+		}
 	}
 
-	var res struct {
-		Success      bool          `json:"success"`
-		ErrorMessage string        `json:"errorMessage"`
-		Animes       []dandanAnime `json:"animes"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口返回的内容无法解析"}
-	}
-	if !res.Success && strings.TrimSpace(res.ErrorMessage) != "" {
-		return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口报错：" + truncateRunes(res.ErrorMessage, 60)}
-	}
-	if len(res.Animes) == 0 {
+	if len(animes) == 0 {
 		return dandanMatch{Candidates: []string{}}, nil
 	}
 
-	candidates := make([]string, 0, min(len(res.Animes), 20))
-	for i, anime := range res.Animes {
+	candidates := make([]string, 0, min(len(animes), 20))
+	for i, anime := range animes {
 		if i >= 20 {
 			break
 		}
@@ -288,18 +260,16 @@ func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, tar
 		}
 	}
 
-	match, reason := selectDandanplayEpisode(title, targetEpisode, res.Animes)
+	var match dandanMatch
+	var reason string
+	if opts.AnimeID > 0 || strings.TrimSpace(opts.AnimeTitle) != "" {
+		match, reason = selectDandanplayCandidateByChoice(title, animes, targetEpisode, opts.AnimeID, opts.AnimeTitle)
+	} else {
+		match, reason = selectDandanplayEpisodeWithHint(title, targetEpisode, animes, opts.Hint)
+	}
 	match.Reason = reason
 	match.Candidates = candidates
 	return match, nil
-}
-
-func truncateRunes(s string, n int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= n {
-		return string(r)
-	}
-	return string(r[:n]) + "…"
 }
 
 func loadDandanplayComments(cfg model.DanmakuConfig, baseURL string, episodeID int64) ([]model.DanmakuItem, error) {
@@ -313,7 +283,7 @@ func loadDandanplayComments(cfg model.DanmakuConfig, baseURL string, episodeID i
 	req.Header.Set("Accept", "application/json")
 	signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
 
-	client, err := danmakuHTTPClient(8*time.Second, apiURL)
+	client, err := danmakuHTTPClient(18*time.Second, apiURL)
 	if err != nil {
 		log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
 		return nil, errProxyConfig
