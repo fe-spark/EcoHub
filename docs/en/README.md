@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/ghcr.io-fe--spark%2Fecohub-2496ED?logo=docker&logoColor=white)](https://github.com/fe-spark/EcoHub/pkgs/container/ecohub)
 [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue)](../../LICENSE)
 
-**Self-hosted, full-stack multi-source media aggregation system for public sites and private deployments: all-in-one image bundling the Next.js site and admin panel, Go API, and subscription endpoints for EcoHub native clients, TVBox, and MacCMS.**
+**Self-hosted multi-source media aggregation system for public sites and private deployments, bundling the web UI, Go API, and subscription endpoints in a single image**
 
 [中文](../../README.md) | English
 
