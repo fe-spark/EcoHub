@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -210,4 +211,79 @@ func TestThrottleStore_DynamicIntervalPacesLaunches(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < 50*time.Millisecond {
 		t.Fatalf("动态间隔未生效，3 次请求仅耗时 %s", elapsed)
 	}
+}
+
+func TestConcurrencyGate_FIFOAndCancelNoLeak(t *testing.T) {
+	gate := newConcurrencyGate(func() int { return 1 })
+	if err := gate.acquire(context.Background()); err != nil {
+		t.Fatalf("initial acquire failed: %v", err)
+	}
+
+	var mu sync.Mutex
+	var order []int
+	ctxCancel, cancel := context.WithCancel(context.Background())
+
+	// 依次排队：1（正常）、2（会被取消）、3（正常）
+	w1Ready := make(chan struct{})
+	w2Ready := make(chan struct{})
+	w3Ready := make(chan struct{})
+	var doneWG sync.WaitGroup
+	doneWG.Add(3)
+
+	go func() {
+		defer doneWG.Done()
+		close(w1Ready)
+		if err := gate.acquire(context.Background()); err != nil {
+			t.Errorf("waiter 1 acquire failed: %v", err)
+			return
+		}
+		mu.Lock()
+		order = append(order, 1)
+		mu.Unlock()
+		gate.release()
+	}()
+	<-w1Ready
+	time.Sleep(15 * time.Millisecond)
+
+	go func() {
+		defer doneWG.Done()
+		close(w2Ready)
+		err := gate.acquire(ctxCancel)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("waiter 2 expected Canceled, got %v", err)
+		}
+	}()
+	<-w2Ready
+	time.Sleep(15 * time.Millisecond)
+
+	go func() {
+		defer doneWG.Done()
+		close(w3Ready)
+		if err := gate.acquire(context.Background()); err != nil {
+			t.Errorf("waiter 3 acquire failed: %v", err)
+			return
+		}
+		mu.Lock()
+		order = append(order, 3)
+		mu.Unlock()
+		gate.release()
+	}()
+	<-w3Ready
+	time.Sleep(15 * time.Millisecond)
+
+	cancel()
+	time.Sleep(15 * time.Millisecond)
+	gate.release()
+	doneWG.Wait()
+
+	if len(order) != 2 || order[0] != 1 || order[1] != 3 {
+		t.Fatalf("FIFO order mismatch: %v", order)
+	}
+	// 确认名额未泄露：可再次立即获取并释放。
+	ctxQuick, cancelQuick := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelQuick()
+	if err := gate.acquire(ctxQuick); err != nil {
+		t.Fatalf("slot leaked after cancel: %v", err)
+	}
+	gate.release()
 }

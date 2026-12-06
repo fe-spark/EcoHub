@@ -25,58 +25,109 @@ const (
 	intervalRecoverFloor = 100 * time.Millisecond
 )
 
+type gateWaiter struct {
+	ch       chan struct{}
+	canceled bool
+	granted  bool
+}
+
 type concurrencyGate struct {
 	mu       sync.Mutex
-	cond     *sync.Cond
 	inflight int
 	limit    func() int
+	waiters  []*gateWaiter
 }
 
 func newConcurrencyGate(limit func() int) *concurrencyGate {
-	g := &concurrencyGate{limit: limit}
-	g.cond = sync.NewCond(&g.mu)
-	return g
+	return &concurrencyGate{limit: limit}
+}
+
+func (g *concurrencyGate) resolvedLimit() int {
+	if g.limit == nil {
+		return 1
+	}
+	limit := g.limit()
+	if limit < 1 {
+		return 1
+	}
+	return limit
 }
 
 func (g *concurrencyGate) acquire(ctx context.Context) error {
-	stop := context.AfterFunc(ctx, func() {
-		g.mu.Lock()
-		g.cond.Broadcast()
-		g.mu.Unlock()
-	})
-	defer stop()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
+	if g.inflight < g.resolvedLimit() && len(g.waiters) == 0 {
+		g.inflight++
+		g.mu.Unlock()
+		return nil
+	}
+	w := &gateWaiter{ch: make(chan struct{})}
+	g.waiters = append(g.waiters, w)
+	g.mu.Unlock()
+
+	select {
+	case <-w.ch:
+		return nil
+	case <-ctx.Done():
+		g.mu.Lock()
+		if w.granted {
+			// 名额刚在取消竞争瞬间授予，必须归还，避免名额泄露。
+			g.releaseLocked()
+		} else {
+			w.canceled = true
+			g.pruneCanceledWaitersLocked()
 		}
-		limit := g.limit()
-		if limit < 1 {
-			limit = 1
-		}
-		if g.inflight < limit {
-			g.inflight++
-			return nil
-		}
-		timer := time.AfterFunc(20*time.Millisecond, func() {
-			g.mu.Lock()
-			g.cond.Broadcast()
-			g.mu.Unlock()
-		})
-		g.cond.Wait()
-		timer.Stop()
+		g.mu.Unlock()
+		return ctx.Err()
 	}
 }
 
 func (g *concurrencyGate) release() {
 	g.mu.Lock()
+	g.releaseLocked()
+	g.mu.Unlock()
+}
+
+func (g *concurrencyGate) releaseLocked() {
 	if g.inflight > 0 {
 		g.inflight--
 	}
-	g.cond.Broadcast()
-	g.mu.Unlock()
+	limit := g.resolvedLimit()
+	for len(g.waiters) > 0 && g.inflight < limit {
+		w := g.waiters[0]
+		g.waiters[0] = nil
+		g.waiters = g.waiters[1:]
+		if w.canceled {
+			continue
+		}
+		w.granted = true
+		g.inflight++
+		close(w.ch)
+	}
+	if len(g.waiters) == 0 {
+		g.waiters = nil
+	}
+}
+
+func (g *concurrencyGate) pruneCanceledWaitersLocked() {
+	n := 0
+	for _, w := range g.waiters {
+		if !w.canceled {
+			g.waiters[n] = w
+			n++
+		}
+	}
+	for i := n; i < len(g.waiters); i++ {
+		g.waiters[i] = nil
+	}
+	if n == 0 {
+		g.waiters = nil
+		return
+	}
+	g.waiters = g.waiters[:n]
 }
 
 type sourceWindow struct {

@@ -316,9 +316,10 @@ func loadCollectRuntimeConfig() {
 	if CollectSourceConcurrency > 0 {
 		srcLimit = fmt.Sprintf("%d", CollectSourceConcurrency)
 	}
-	fmt.Printf("[Config] 采集配置: 核数=%d 写槽上限=%d | 页并发=%d 站并发=%s 取数在途=%d | retain=%ds\n",
+	fmt.Printf("[Config] 采集配置: 核数=%d 写槽上限=%d 待写上限=%d | 页并发=%d 站并发=%s 取数在途=%d | retain=%ds\n",
 		runtime.GOMAXPROCS(0),
 		WriteSlotMax(),
+		WriteQueueMax(),
 		CollectPageWorkers, srcLimit, CollectFetchInFlight,
 		CollectProgressRetainSec)
 }

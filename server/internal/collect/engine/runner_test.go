@@ -295,3 +295,64 @@ func TestCollectPages_SeedPg1PreCanceledNoGoroutineLeak(t *testing.T) {
 		t.Fatalf("suspected goroutine leak on pre-canceled seed run: before=%d after=%d", before, after)
 	}
 }
+
+func TestWritePool_BackpressureLimitsQueuedPages(t *testing.T) {
+	pool := NewWritePool(func() int { return 2 })
+	maxQueued := 2 * config.CollectWriteQueueFactor // 4
+
+	var maxQueuedInPool atomic.Int32
+	releaseWrite := make(chan struct{})
+	firstEntered := make(chan struct{}, 2)
+
+	const totalPages = 10
+	var submitDone atomic.Int32
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for pg := 1; pg <= totalPages; pg++ {
+			pool.Submit(context.Background(), pg, func(context.Context) (model.Mids, error) {
+				pool.queueGate.mu.Lock()
+				curQueued := int32(pool.queueGate.inflight)
+				pool.queueGate.mu.Unlock()
+				for {
+					prev := maxQueuedInPool.Load()
+					if curQueued <= prev || maxQueuedInPool.CompareAndSwap(prev, curQueued) {
+						break
+					}
+				}
+				select {
+				case firstEntered <- struct{}{}:
+				default:
+				}
+				<-releaseWrite
+				return model.Mids{}, nil
+			}, func(WriteResult) {})
+			submitDone.Add(1)
+		}
+	}()
+
+	// 等前 2 个写槽进入写入，再轮询等待前 4 个入队完成，随后确认第 5 个 Submit 被背压阻塞不再推进。
+	<-firstEntered
+	<-firstEntered
+	deadline := time.Now().Add(time.Second)
+	for submitDone.Load() < int32(maxQueued) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	if got := submitDone.Load(); got != int32(maxQueued) {
+		close(releaseWrite)
+		wg.Wait()
+		t.Fatalf("WritePool 背压异常，期望已入队提交页数=%d，实际=%d", maxQueued, got)
+	}
+
+	close(releaseWrite)
+	wg.Wait()
+	if err := pool.Wait(context.Background()); err != nil {
+		t.Fatalf("pool.Wait failed: %v", err)
+	}
+	if got := maxQueuedInPool.Load(); got > int32(maxQueued) {
+		t.Fatalf("在途+排队写页数峰值=%d 超过上限=%d", got, maxQueued)
+	}
+}

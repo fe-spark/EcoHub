@@ -22,10 +22,11 @@ type WriteResult struct {
 	Err          error
 }
 
-// WritePool 全局有界写库槽位池，不再按采集站串行阻塞写入。
+// WritePool 全局有界写库槽位池，限制写并发与待写排队页数，防止抓取快于入库时内存积压。
 type WritePool struct {
-	gate     *concurrencyGate
-	activeWG sync.WaitGroup
+	gate      *concurrencyGate
+	queueGate *concurrencyGate
+	activeWG  sync.WaitGroup
 }
 
 // NewWritePool 创建有界全局写池。
@@ -33,7 +34,17 @@ func NewWritePool(limitFn func() int) *WritePool {
 	if limitFn == nil {
 		limitFn = config.WriteSlotMax
 	}
-	return &WritePool{gate: newConcurrencyGate(limitFn)}
+	queueLimitFn := func() int {
+		n := limitFn()
+		if n < 1 {
+			n = 1
+		}
+		return n * config.CollectWriteQueueFactor
+	}
+	return &WritePool{
+		gate:      newConcurrencyGate(limitFn),
+		queueGate: newConcurrencyGate(queueLimitFn),
+	}
 }
 
 var defaultWritePool = NewWritePool(nil)
@@ -48,16 +59,21 @@ func WaitPendingWrites(ctx context.Context) error {
 	return defaultWritePool.Wait(ctx)
 }
 
-// Submit 异步提交一页落库任务，在槽位可用前受 ctx 取消控制，开始写库后持有 30s 事务超时并捕获 panic。
+// Submit 提交一页落库任务；若待写排队已满则同步阻塞反压抓取端，直到队列出现空位或 ctx 取消。
 func (p *WritePool) Submit(
 	ctx context.Context,
 	page int,
 	fn func(context.Context) (model.Mids, error),
 	onDone func(WriteResult),
 ) {
+	if err := p.queueGate.acquire(ctx); err != nil {
+		onDone(WriteResult{Page: page, Stage: "enqueue", Err: err})
+		return
+	}
 	p.activeWG.Add(1)
 	go func() {
 		defer p.activeWG.Done()
+		defer p.queueGate.release()
 		if err := p.gate.acquire(ctx); err != nil {
 			onDone(WriteResult{Page: page, Stage: "enqueue", Err: err})
 			return
