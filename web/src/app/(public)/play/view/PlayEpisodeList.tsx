@@ -15,6 +15,7 @@ interface PlayEpisodeListProps {
   linkList: any[];
   visibleActiveEpisodeKey: string;
   currentEpisodeKey: string;
+  theaterMode?: boolean;
   episodeListRef: React.RefObject<HTMLDivElement | null>;
   activeEpRef: React.RefObject<HTMLDivElement | null>;
   onSelectEpisode: (sourceId: string, index: number, item: any) => void;
@@ -61,6 +62,7 @@ export default function PlayEpisodeList({
   linkList,
   visibleActiveEpisodeKey,
   currentEpisodeKey,
+  theaterMode = false,
   episodeListRef,
   activeEpRef,
   onSelectEpisode,
@@ -129,7 +131,7 @@ export default function PlayEpisodeList({
   };
 
   return (
-    <div className={styles.episodeSection}>
+    <div className={`${styles.episodeSection} ${theaterMode ? styles.theaterSection : ""}`}>
       <div className={styles.episodesToolbar}>
         <div className={styles.episodesToolbarLeft}>
           <span className={styles.episodesToolbarTitle}>选集</span>
@@ -200,7 +202,9 @@ export default function PlayEpisodeList({
       )}
 
       <div
-        className={`${styles.episodeList} ${viewMode === "list" ? styles.listMode : styles.gridMode}`}
+        className={`${styles.episodeList} ${viewMode === "list" ? styles.listMode : styles.gridMode} ${
+          theaterMode ? styles.theaterList : ""
+        }`}
         ref={episodeListRef}
       >
         {displayEpisodes.map((item: any) => {

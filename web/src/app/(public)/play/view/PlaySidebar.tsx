@@ -109,6 +109,7 @@ export default function PlaySidebar({
           linkList={linkList}
           visibleActiveEpisodeKey={visibleActiveEpisodeKey}
           currentEpisodeKey={currentEpisodeKey}
+          theaterMode={theaterMode}
           episodeListRef={episodeListRef}
           activeEpRef={activeEpRef}
           onSelectEpisode={onSelectEpisode}

@@ -13,6 +13,7 @@ Release **v3.2.14**, image `ghcr.io/fe-spark/ecohub:v3.2.14` (`:latest` also poi
 - **Library filter**: unify the filter console and auto-expand rows with active items.
 - **Recommend sync**: merge home recommend groups automatically when root category rules apply.
 - **Play breadcrumbs**: resolve rule-mapped categories for breadcrumbs and header highlight.
+- **Theater episodes**: remove sidebar height cap and add multi-column list grid.
 - **Browsing fixes**: strip HTML entities, add fallbacks, and support stream replay.
 
 ---
