@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/ghcr.io-fe--spark%2Fecohub-2496ED?logo=docker&logoColor=white)](https://github.com/fe-spark/EcoHub/pkgs/container/ecohub)
 [![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue)](./LICENSE)
 
-**面向个人与小型团队的自托管影视聚合系统：单镜像集成前端、Go 后端与多端订阅接口。**
+**自托管全栈多源影视采集聚合系统，支持公开建站与私有部署：单镜像集成 Next.js 观影站点与管理后台、Go 后端及 EcoHub 原生端、TVBox、MacCMS 订阅接口。**
 
 中文 | [English](./docs/en/README.md)
 
