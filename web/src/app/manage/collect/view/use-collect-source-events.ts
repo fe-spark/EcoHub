@@ -122,7 +122,16 @@ export function useCollectSourceEvents({
         setSiteList((prev) =>
           prev.map((s) => (s.id === evt.sourceId ? { ...s, deleting: false } : s)),
         );
-        message.error("删除失败");
+        const prefix = evt.sourceName ? `「${evt.sourceName}」` : "";
+        const detail = evt.message?.trim();
+        const deletedFilms = evt.deletedFilms ?? 0;
+        if (detail) {
+          message.error(`${prefix}删除失败：${detail}`);
+        } else if (deletedFilms > 0) {
+          message.error(`${prefix}删除中断（已清理 ${deletedFilms.toLocaleString()} 部档案，可重试继续）`);
+        } else {
+          message.error(`${prefix}删除失败`);
+        }
         void reloadList?.();
       }
     },

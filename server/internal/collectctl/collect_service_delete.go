@@ -257,6 +257,10 @@ func (s *CollectService) DelFilmSource(id string) (int, error) {
 }
 
 func (s *CollectService) delFilmSource(id string) (int, error) {
+	return s.delFilmSourceWithProgress(id, nil)
+}
+
+func (s *CollectService) delFilmSourceWithProgress(id string, onProgress func(deletedFilms int)) (int, error) {
 	if !progress.IsSourceDeleting(id) {
 		progress.SetSourceDeleting(id, true)
 		defer progress.SetSourceDeleting(id, false)
@@ -283,14 +287,14 @@ func (s *CollectService) delFilmSource(id string) (int, error) {
 			return err
 		}
 		defer release()
-		orphanMids, err := collect.DelCollectResource(id)
+		orphanMids, err := collect.DelCollectResourceWithProgress(id, onProgress)
+		deletedCount = len(orphanMids)
 		if err != nil {
 			if len(orphanMids) > 0 {
 				filmsnapshot.InvalidateCachesAfterSourceDelete(id)
 			}
 			return err
 		}
-		deletedCount = len(orphanMids)
 		filmsnapshot.InvalidateCachesAfterSourceDelete(id)
 		if len(orphanMids) > 0 {
 			syslog.Infof("[Collect] 删除采集源 %s(%s)，已删除该站档案 %d 部", src.Name, id, len(orphanMids))
@@ -302,7 +306,7 @@ func (s *CollectService) delFilmSource(id string) (int, error) {
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return deletedCount, err
 	}
 	collect.DropSourceRuntime(id)
 	filmrepo.RefreshInventoryStatsAsync()

@@ -180,3 +180,29 @@ func OpenLongReadConn(dsn string) (*sql.DB, error) {
 	}
 	return conn, nil
 }
+
+// OpenLongSession 在 MySQL 环境下返回独立长读/写超时（30m）的 *gorm.DB 会话，
+// 用于删站等重型批量维护，避免命中全局池默认 30s readTimeout；非 MySQL 环境回退到 fallback。
+func OpenLongSession(fallback *gorm.DB) (*gorm.DB, func()) {
+	if fallback == nil || fallback.Dialector == nil || fallback.Dialector.Name() != "mysql" || strings.TrimSpace(config.MysqlDsn) == "" {
+		return fallback, func() {}
+	}
+	sqlDB, err := OpenLongReadConn(config.MysqlDsn)
+	if err != nil {
+		return fallback, func() {}
+	}
+	gdb, err := gorm.Open(mysql.New(mysql.Config{
+		Conn:                      sqlDB,
+		SkipInitializeWithVersion: true,
+	}), &gorm.Config{
+		NamingStrategy: schema.NamingStrategy{
+			SingularTable: true,
+		},
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		_ = sqlDB.Close()
+		return fallback, func() {}
+	}
+	return gdb, func() { _ = sqlDB.Close() }
+}

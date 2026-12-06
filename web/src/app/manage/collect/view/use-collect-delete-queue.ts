@@ -168,11 +168,16 @@ export function useCollectDeleteQueue() {
       const totalDeletedFilms = deleteQueueItems.reduce((sum, i) => sum + (i.deletedFilms || 0), 0);
       const noticeKey = "collect-delete-queue-finished";
       if (failedCount > 0) {
-        message.warning({
-          key: noticeKey,
-          content: total > 1 ? `删除结束，其中 ${failedCount} 站失败` : "删除失败",
-          duration: 3,
-        });
+        // 单站失败时由 useCollectSourceEvents 输出具体站点与进度错误提示，这里仅在多站批量队列结束时汇总。
+        if (total > 1) {
+          const progressHint =
+            totalDeletedFilms > 0 ? `（已清理 ${totalDeletedFilms.toLocaleString()} 部档案）` : "";
+          message.warning({
+            key: noticeKey,
+            content: `删除结束，其中 ${failedCount} 站失败${progressHint}`,
+            duration: 3,
+          });
+        }
       } else if (canceledCount > 0) {
         const doneCount = total - canceledCount;
         const extraText = doneCount > 0 ? `，已清理 ${doneCount} 站` : "";

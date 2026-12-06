@@ -119,10 +119,15 @@ func processAsyncDeleteSource(job deleteSourceJob) {
 	syslog.Infof("[Collect] 异步删除站点开始 id=%s name=%s", id, name)
 	started := time.Now()
 	progress.BroadcastSourceDeleteStatus(id, name, "deleting", "", 0)
-	deletedFilms, err := CollectSvc.delFilmSource(id)
+	var lastReported atomic.Int64
+	deletedFilms, err := CollectSvc.delFilmSourceWithProgress(id, func(count int) {
+		lastReported.Store(int64(count))
+		progress.BroadcastSourceDeleteStatus(id, name, "deleting", "", count)
+	})
 	if err != nil {
-		syslog.Errorf("[Collect] 异步删除站点失败 id=%s name=%s 耗时=%s err=%v", id, name, time.Since(started).Round(time.Millisecond), err)
-		progress.BroadcastSourceDeleteStatus(id, name, "failed", err.Error(), 0)
+		syslog.Errorf("[Collect] 异步删除站点失败 id=%s name=%s 已清理=%d 耗时=%s err=%v", id, name, deletedFilms, time.Since(started).Round(time.Millisecond), err)
+		reported := max(deletedFilms, int(lastReported.Load()))
+		progress.BroadcastSourceDeleteStatus(id, name, "failed", err.Error(), reported)
 		return
 	}
 	syslog.Infof("[Collect] 异步删除站点完成 id=%s name=%s 删除影片=%d 耗时=%s", id, name, deletedFilms, time.Since(started).Round(time.Millisecond))

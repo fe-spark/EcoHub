@@ -1,16 +1,140 @@
 package catalog
 
 import (
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"server/internal/infra/db"
 	"server/internal/model"
 
 	"gorm.io/gorm"
 )
+
+var (
+	// 单轮从 film_index 捞取待删 mid 的窗口上限，随后在内存中按主键升序切批，避免 SQL filesort。
+	sourceCleanPluckWindow = 2000
+	// 单事务级联删除归属影片档案的初始批大小（由 1000 降为 200，控制二级索引写放大与锁持有时间）。
+	sourceCleanOwnedBatch = 200
+	// 发生超时或瞬时断连时，归属影片单批降级重试的最小批大小。
+	sourceCleanOwnedMinBatch = 25
+	// DeleteBySourceBatched 的初始批大小（由 3000 降为 500，降低含 longtext 表删除单批耗时）。
+	sourceCleanRowBatch = 500
+	// DeleteBySourceBatched 降批重试的最小批大小。
+	sourceCleanRowMinBatch = 50
+	// 进度回调上报步长（每累计清理满该数量向前端推送一次已删计数）。
+	sourceCleanProgressStep = 1000
+	// 仅供单元测试注入瞬时超时/异常的钩子，生产环境恒为 nil。
+	cleanBeforeOwnedChunkHook func(mids []int64) error
+)
+
+type longCleanSession struct {
+	db      *gorm.DB
+	cleanup func()
+}
+
+func newLongCleanSession() *longCleanSession {
+	conn, cleanup := db.OpenLongSession(db.Mdb)
+	return &longCleanSession{db: conn, cleanup: cleanup}
+}
+
+func (s *longCleanSession) reopen() {
+	if s.cleanup != nil {
+		s.cleanup()
+	}
+	s.db, s.cleanup = db.OpenLongSession(db.Mdb)
+}
+
+func (s *longCleanSession) close() {
+	if s.cleanup != nil {
+		s.cleanup()
+		s.cleanup = nil
+	}
+}
+
+type adaptiveBatchControl struct {
+	defaultSize int
+	minSize     int
+	size        int
+	cleanStreak int
+	minRetried  bool
+}
+
+func newAdaptiveBatchControl(initial, minVal, defInitial, defMin int) *adaptiveBatchControl {
+	defSize := initial
+	if defSize <= 0 {
+		defSize = defInitial
+	}
+	minSize := minVal
+	if minSize <= 0 {
+		minSize = defMin
+	}
+	if minSize > defSize {
+		minSize = defSize
+	}
+	return &adaptiveBatchControl{defaultSize: defSize, minSize: minSize, size: defSize}
+}
+
+func (c *adaptiveBatchControl) handleRetryableErr(attempted int, err error, reopen func(), onShrink func(oldSize, newSize int)) bool {
+	c.cleanStreak = 0
+	if !isRetryableCleanErr(err) {
+		return false
+	}
+	base := attempted
+	if base <= 0 || c.size < base {
+		base = c.size
+	}
+	if base > c.minSize {
+		next := max(base/2, c.minSize)
+		onShrink(attempted, next)
+		c.size = next
+		c.minRetried = false
+		reopen()
+		return true
+	}
+	if !c.minRetried {
+		c.minRetried = true
+		reopen()
+		return true
+	}
+	return false
+}
+
+func (c *adaptiveBatchControl) recordSuccess() {
+	c.minRetried = false
+	c.cleanStreak++
+	if c.size < c.defaultSize && c.cleanStreak >= 4 {
+		c.size = min(c.size*2, c.defaultSize)
+		c.cleanStreak = 0
+	}
+}
+
+func isRetryableCleanErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, driver.ErrBadConn) {
+		return true
+	}
+	var mysqlErr *mysqldriver.MySQLError
+	if errors.As(err, &mysqlErr) {
+		switch mysqlErr.Number {
+		case 1205, 1213, 1317, 2006, 2013:
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	for _, kw := range []string{"i/o timeout", "timeout", "deadline exceeded", "invalid connection", "bad connection", "broken pipe", "connection reset", "unexpected eof"} {
+		if strings.Contains(msg, kw) {
+			return true
+		}
+	}
+	return false
+}
 
 // CascadeCleanSourceData 分短事务批量删除该站档案与挂载数据，避免大站长事务锁库。
 func CascadeCleanSourceData(id string) ([]int64, error) {
@@ -43,43 +167,85 @@ func deleteHomeRecommendsBySource(conn *gorm.DB, sourceID string) error {
 }
 
 func CleanSourceDataBatched(id string) ([]int64, error) {
+	return CleanSourceDataBatchedWithProgress(id, nil)
+}
+
+// CleanSourceDataBatchedWithProgress 使用独立长读超时会话分小批清理指定采集站的归属档案与挂载表，
+// 支持主键内存排序、超时自动降批重试及实时已清理进度回调。
+func CleanSourceDataBatchedWithProgress(id string, onProgress func(deletedFilms int)) ([]int64, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, errors.New("采集站不存在")
 	}
+	if db.Mdb == nil {
+		return nil, errors.New("数据库未连接")
+	}
 	_ = EnsureFilmSourceDeletedIndex()
+	pluckWindow := sourceCleanPluckWindow
+	if pluckWindow <= 0 {
+		pluckWindow = 2000
+	}
+
+	session := newLongCleanSession()
+	defer session.close()
+
 	var allOwned []int64
+	lastReported := 0
+	flushProgress := func() {
+		if onProgress != nil && len(allOwned) > lastReported {
+			lastReported = len(allOwned)
+			onProgress(lastReported)
+		}
+	}
 	for {
 		var chunkMids []int64
-		if err := db.Mdb.Unscoped().Model(&model.FilmIndex{}).Where("first_source_id = ?", id).Limit(5000).Pluck("mid", &chunkMids).Error; err != nil {
-			return allOwned, err
+		if err := session.db.Unscoped().Model(&model.FilmIndex{}).Where("first_source_id = ?", id).Limit(pluckWindow).Pluck("mid", &chunkMids).Error; err != nil {
+			if isRetryableCleanErr(err) {
+				session.reopen()
+				err = session.db.Unscoped().Model(&model.FilmIndex{}).Where("first_source_id = ?", id).Limit(pluckWindow).Pluck("mid", &chunkMids).Error
+			}
+			if err != nil {
+				return allOwned, wrapPartialCleanErr(len(allOwned), err)
+			}
 		}
 		if len(chunkMids) == 0 {
 			break
 		}
-		if err := deleteOwnedFilmsBatched(id, chunkMids); err != nil {
-			return allOwned, err
-		}
-		allOwned = append(allOwned, chunkMids...)
-	}
-	if err := DeleteBySourceBatched(&model.FilmSourcePlaylist{}, model.TableFilmSourcePlaylist, "source_id", id); err != nil {
-		return allOwned, err
-	}
-	if err := DeleteBySourceBatched(&model.MovieSourceMapping{}, model.TableMovieSourceMapping, "source_id", id); err != nil {
-		return allOwned, err
-	}
-	if err := db.Mdb.Where("source_id = ?", id).Delete(&model.BannerSlot{}).Error; err != nil {
-		return allOwned, err
-	}
-	if db.Mdb.Migrator().HasTable(&model.BannerQuickConfig{}) {
-		if err := db.Mdb.Where("source_id = ?", id).Delete(&model.BannerQuickConfig{}).Error; err != nil {
-			return allOwned, err
+		// 内存按主键 mid 升序排列后切批，兼顾无 SQL filesort 与聚集索引页局部顺序访问。
+		slices.Sort(chunkMids)
+		committed, err := deleteOwnedFilmsBatched(session, id, chunkMids, len(allOwned), &lastReported, onProgress)
+		allOwned = append(allOwned, committed...)
+		if err != nil {
+			flushProgress()
+			return allOwned, wrapPartialCleanErr(len(allOwned), err)
 		}
 	}
-	if err := deleteHomeRecommendsBySource(db.Mdb, id); err != nil {
-		return allOwned, err
+	flushProgress()
+	if err := deleteBySourceWithSession(session, &model.FilmSourcePlaylist{}, model.TableFilmSourcePlaylist, "source_id", id); err != nil {
+		return allOwned, wrapPartialCleanErr(len(allOwned), err)
+	}
+	if err := deleteBySourceWithSession(session, &model.MovieSourceMapping{}, model.TableMovieSourceMapping, "source_id", id); err != nil {
+		return allOwned, wrapPartialCleanErr(len(allOwned), err)
+	}
+	if err := session.db.Where("source_id = ?", id).Delete(&model.BannerSlot{}).Error; err != nil {
+		return allOwned, wrapPartialCleanErr(len(allOwned), err)
+	}
+	if session.db.Migrator().HasTable(&model.BannerQuickConfig{}) {
+		if err := session.db.Where("source_id = ?", id).Delete(&model.BannerQuickConfig{}).Error; err != nil {
+			return allOwned, wrapPartialCleanErr(len(allOwned), err)
+		}
+	}
+	if err := deleteHomeRecommendsBySource(session.db, id); err != nil {
+		return allOwned, wrapPartialCleanErr(len(allOwned), err)
 	}
 	return allOwned, nil
+}
+
+func wrapPartialCleanErr(cleaned int, err error) error {
+	if err == nil || cleaned <= 0 {
+		return err
+	}
+	return fmt.Errorf("已清理 %d 部归属影片（可直接重试继续清理剩余数据）: %w", cleaned, err)
 }
 
 // AssertSourceDataCleanedTx 删站前断言该站核心数据已全部清理完毕。
@@ -112,29 +278,46 @@ func AssertSourceDataCleanedTx(tx *gorm.DB, sourceID string) error {
 }
 
 func DeleteBySourceBatched(modelPtr any, tableName, col, sourceID string) error {
+	if db.Mdb == nil || strings.TrimSpace(sourceID) == "" {
+		return nil
+	}
+	session := newLongCleanSession()
+	defer session.close()
+	return deleteBySourceWithSession(session, modelPtr, tableName, col, sourceID)
+}
+
+func deleteBySourceWithSession(session *longCleanSession, modelPtr any, tableName, col, sourceID string) error {
 	sourceID = strings.TrimSpace(sourceID)
-	if db.Mdb == nil || sourceID == "" {
+	if session == nil || session.db == nil || sourceID == "" {
 		return nil
 	}
-	if !db.Mdb.Migrator().HasTable(tableName) {
+	if !session.db.Migrator().HasTable(tableName) {
 		return nil
 	}
-	if db.Mdb.Dialector == nil || db.Mdb.Dialector.Name() != "mysql" {
-		return db.Mdb.Where(col+" = ?", sourceID).Delete(modelPtr).Error
+	if session.db.Dialector == nil || session.db.Dialector.Name() != "mysql" {
+		return session.db.Where(col+" = ?", sourceID).Delete(modelPtr).Error
 	}
-	const batchLimit = 3000
+	batchCtrl := newAdaptiveBatchControl(sourceCleanRowBatch, sourceCleanRowMinBatch, 500, 50)
 	query := "DELETE FROM " + tableName + " WHERE " + col + " = ? LIMIT ?"
 	totalDeleted := int64(0)
 	for {
-		res := db.Mdb.Exec(query, sourceID, batchLimit)
-		if res.Error != nil {
-			return res.Error
+		res := session.db.Exec(query, sourceID, batchCtrl.size)
+		err := res.Error
+		rowsAffected := res.RowsAffected
+		if err != nil {
+			if batchCtrl.handleRetryableErr(batchCtrl.size, err, session.reopen, func(oldSize, newSize int) {
+				log.Printf("[Spider] 分批清理 %s 触发降批重试: 原批次=%d 新批次=%d (source_id=%s, err=%v)", tableName, oldSize, newSize, sourceID, err)
+			}) {
+				continue
+			}
+			return err
 		}
-		totalDeleted += res.RowsAffected
-		if res.RowsAffected < batchLimit {
+		totalDeleted += rowsAffected
+		if rowsAffected < int64(batchCtrl.size) {
 			break
 		}
-		if totalDeleted%12000 == 0 {
+		batchCtrl.recordSuccess()
+		if totalDeleted%10000 < int64(batchCtrl.size) {
 			log.Printf("[Spider] 分批清理 %s 进行中: 已清理 %d 行 (source_id=%s)", tableName, totalDeleted, sourceID)
 		}
 	}
@@ -146,33 +329,64 @@ func DeleteBySourceBatched(modelPtr any, tableName, col, sourceID string) error 
 
 // DeleteFilmCascadeTx 在事务内按 mid 分批级联删除影片关联数据（播放源、匹配键、映射、轮播、刮削记录与索引）。
 func DeleteFilmCascadeTx(tx *gorm.DB, mids []int64) error {
-	for i := 0; i < len(mids); i += 1000 {
-		if err := deleteOwnedFilmChunk(tx, mids[i:min(i+1000, len(mids))]); err != nil {
+	for i := 0; i < len(mids); i += 200 {
+		if err := deleteOwnedFilmChunk(tx, mids[i:min(i+200, len(mids))]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func deleteOwnedFilmsBatched(sourceID string, mids []int64) error {
+func deleteOwnedFilmsBatched(session *longCleanSession, sourceID string, mids []int64, baseOwned int, lastReported *int, onProgress func(deletedFilms int)) ([]int64, error) {
 	total := len(mids)
 	if total == 0 {
-		return nil
+		return nil, nil
 	}
-	log.Printf("[Spider] 开始分批删除归属站点影片档案 source_id=%s 总数=%d", sourceID, total)
-	for i := 0; i < total; i += 1000 {
-		end := min(i+1000, total)
-		chunk := mids[i:end]
-		if err := db.Mdb.Transaction(func(tx *gorm.DB) error {
-			return deleteOwnedFilmChunk(tx, chunk)
-		}); err != nil {
-			return err
+	batchCtrl := newAdaptiveBatchControl(sourceCleanOwnedBatch, sourceCleanOwnedMinBatch, 200, 25)
+	progressStep := sourceCleanProgressStep
+	if progressStep <= 0 {
+		progressStep = 1000
+	}
+	committed := make([]int64, 0, total)
+	if baseOwned == 0 {
+		log.Printf("[Spider] 开始分批删除归属站点影片档案 source_id=%s 首批待删=%d 初始批大小=%d", sourceID, total, batchCtrl.size)
+	}
+	offset := 0
+	for offset < total {
+		end := min(offset+batchCtrl.size, total)
+		chunk := mids[offset:end]
+		var err error
+		if cleanBeforeOwnedChunkHook != nil {
+			err = cleanBeforeOwnedChunkHook(chunk)
 		}
-		if (end%10000 == 0) || end == total {
-			log.Printf("[Spider] 分批清理影片档案进度: %d/%d (source_id=%s)", end, total, sourceID)
+		if err == nil {
+			err = session.db.Transaction(func(tx *gorm.DB) error {
+				return deleteOwnedFilmChunk(tx, chunk)
+			})
+		}
+		if err != nil {
+			if batchCtrl.handleRetryableErr(len(chunk), err, session.reopen, func(oldSize, newSize int) {
+				log.Printf("[Spider] 删站影片档案触发降批重试 source_id=%s 原批次=%d 新批次=%d 已清理=%d err=%v",
+					sourceID, oldSize, newSize, baseOwned+len(committed), err)
+			}) {
+				continue
+			}
+			return committed, err
+		}
+		committed = append(committed, chunk...)
+		offset = end
+		batchCtrl.recordSuccess()
+
+		totalCleaned := baseOwned + len(committed)
+		if onProgress != nil && totalCleaned-*lastReported >= progressStep {
+			*lastReported = totalCleaned
+			onProgress(totalCleaned)
+		}
+		if totalCleaned%10000 < len(chunk) || offset == total {
+			log.Printf("[Spider] 分批清理影片档案进度: 累计=%d 本轮=%d/%d (source_id=%s)", totalCleaned, offset, total, sourceID)
 		}
 	}
-	return nil
+	return committed, nil
 }
 
 func deleteOwnedFilmChunk(tx *gorm.DB, mids []int64) error {

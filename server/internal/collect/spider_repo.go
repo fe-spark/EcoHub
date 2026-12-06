@@ -181,11 +181,16 @@ func TouchCollectSourceStatsTx(tx *gorm.DB, sourceID string, at time.Time) error
 // DelCollectResource 删除采集站。
 // 重型数据按短事务分批清理避免长事务锁库，最后在同一事务里收口分类、历史批次与站点配置行。
 func DelCollectResource(id string) ([]int64, error) {
+	return DelCollectResourceWithProgress(id, nil)
+}
+
+// DelCollectResourceWithProgress 删除采集站并回调实时已清理的归属影片数量。
+func DelCollectResourceWithProgress(id string, onProgress func(deletedFilms int)) ([]int64, error) {
 	if db.Mdb == nil {
 		return nil, errors.New("database not available")
 	}
 	_ = catalog.EnsureFilmSourceDeletedIndex()
-	orphanMids, err := catalog.CleanSourceDataBatched(id)
+	orphanMids, err := catalog.CleanSourceDataBatchedWithProgress(id, onProgress)
 	if err != nil {
 		return orphanMids, err
 	}
