@@ -1,3 +1,21 @@
+正式版 **v3.2.15**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.15`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.15 更新内容
+
+- **弹幕兜底匹配**：无第 2 季续作且主候选缺集时自动兜底唯一第一季，并支持同类镜像降级重试。
+- **弹幕缓存与刷新**：缩短空集负缓存至 30 秒且不覆盖正缓存，重试与切源请求支持绕过缓存刷新。
+- **嗅探超时与并发**：放宽自建弹幕接口超时并限制整轮请求预算，透传请求取消信号防止并发槽位阻塞。
+- **播放底部动作条**：将连播与下一集操作下移至播放器底部动作栏，释放右侧选集区域高度。
+
+---
+
 正式版 **v3.2.14**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.14`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

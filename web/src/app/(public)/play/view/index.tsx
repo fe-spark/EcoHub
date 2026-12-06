@@ -11,6 +11,7 @@ import { trackPageView } from "@/lib/track-page-view";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import RelatedFilmsSection from "./RelatedFilmsSection";
 import PlayHeaderCard from "./PlayHeaderCard";
+import PlayActionBar from "./PlayActionBar";
 import PlaySidebar from "./PlaySidebar";
 import PlayTopStageBar from "./PlayTopStageBar";
 import { useSourcePrefer } from "./useSourcePrefer";
@@ -387,6 +388,15 @@ export default function PlayPageView({
               )
             )}
           </div>
+
+          <PlayActionBar
+            currentEpisodeName={current?.episode}
+            playingSourceName={playingSource?.name}
+            autoplay={autoplay}
+            hasNext={Boolean(hasNext)}
+            onToggleAutoplay={() => setAutoplay(!autoplay)}
+            onPlayNext={handlePlayNext}
+          />
         </div>
 
         <PlaySidebar
@@ -399,14 +409,12 @@ export default function PlayPageView({
           isSourceMenuOpen={isSourceMenuOpen}
           visibleActiveEpisodeKey={visibleActiveEpisodeKey}
           currentEpisodeKey={currentEpisodeKey}
-          autoplay={autoplay}
           theaterMode={theaterMode}
           preferEnabled={preferEnabled}
           isProbing={isProbing}
           probingSourceIds={probingSourceIds}
           preferredSourceId={preferredSourceId}
           probeBySourceId={probeBySourceId}
-          hasNext={hasNext}
           sourceMenuRef={sourceMenuRef}
           sourceTabsRef={sourceTabsRef}
           activeTabRef={activeTabRef}
@@ -426,10 +434,8 @@ export default function PlayPageView({
               scroll: false,
             });
           }}
-          onToggleAutoplay={() => setAutoplay(!autoplay)}
           onTogglePrefer={togglePrefer}
           onRetestPrefer={retestPrefer}
-          onPlayNext={handlePlayNext}
         />
       </div>
 

@@ -1,0 +1,140 @@
+.actionBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--public-border-1);
+  background: var(--public-surface-1);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: var(--public-shadow-md);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.statusGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fa8c16;
+  box-shadow: 0 0 8px rgba(250, 140, 22, 0.55);
+  flex-shrink: 0;
+}
+
+.statusLabel {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--public-text-3);
+  line-height: 1;
+}
+
+.episodeBadge {
+  flex-shrink: 0;
+  max-width: 180px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #fa8c16;
+  background: rgba(250, 140, 22, 0.12);
+  border: 1px solid rgba(250, 140, 22, 0.25);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sourceName {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--public-text-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.actionBtn {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--public-border-1);
+  border-radius: 10px;
+  background: var(--public-surface-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--public-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+
+  &:hover {
+    background: var(--public-surface-hover);
+    border-color: var(--public-border-2);
+    color: var(--public-text-1);
+  }
+
+  &.active {
+    color: #fa8c16;
+    border-color: rgba(250, 140, 22, 0.35);
+    background: rgba(250, 140, 22, 0.1);
+  }
+
+  &.nextBtn:hover {
+    color: #fa8c16;
+    border-color: rgba(250, 140, 22, 0.45);
+    background: rgba(250, 140, 22, 0.08);
+  }
+}
+
+@media (max-width: 768px) {
+  .actionBar {
+    min-height: 48px;
+    padding: 8px var(--public-safe-gutter, 16px);
+    margin-inline: calc(var(--public-safe-gutter, 16px) * -1);
+    width: calc(100% + var(--public-safe-gutter, 16px) * 2);
+    border-radius: 0;
+    border: none;
+    border-bottom: 1px solid var(--public-border-1);
+    background: transparent;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  .statusLabel,
+  .sourceName {
+    display: none;
+  }
+
+  .episodeBadge {
+    max-width: 140px;
+  }
+
+  .actionBtn {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+}

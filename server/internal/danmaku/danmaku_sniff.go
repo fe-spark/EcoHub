@@ -1,13 +1,12 @@
 package danmaku
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,15 +30,18 @@ type sniffResult struct {
 }
 
 type danmakuSniffOptions struct {
+	Ctx        context.Context
 	UseCache   bool
+	Refresh    bool
 	Hint       sniffQueryHint
 	AnimeID    int64
 	AnimeTitle string
 }
 
 const (
-	sniffPositiveCacheTTL = 7 * 24 * time.Hour
-	sniffNegativeCacheTTL = 10 * time.Minute
+	sniffPositiveCacheTTL  = 7 * 24 * time.Hour
+	sniffNegativeCacheTTL  = 10 * time.Minute
+	episodeEmptyCacheTTL   = 30 * time.Second // 已命中剧集但上游返回 0 条时，短缓存防上游抖动锁死 10 分钟
 	searchPositiveCacheTTL = 30 * time.Minute
 	searchNegativeCacheTTL = 10 * time.Minute
 )
@@ -56,12 +58,17 @@ type cachedSniffPayload struct {
 	CandidateList []DanmakuCandidate  `json:"candidateList,omitempty"`
 }
 
-// writeSniffCache 将确定的成功或空匹配结果写入 Redis；上游异常绝不入缓存
-func writeSniffCache(useCache bool, cacheKey string, payload cachedSniffPayload, ttl time.Duration) {
+// writeSniffCache 将确定的成功或空匹配结果写入 Redis；上游异常绝不入缓存。
+// onlyIfAbsent 为真时使用 SetNX，防止并发慢请求的空结果覆盖刚刷新好的正缓存。
+func writeSniffCache(useCache bool, cacheKey string, payload cachedSniffPayload, ttl time.Duration, onlyIfAbsent bool) {
 	if !useCache || db.Rdb == nil || ttl <= 0 {
 		return
 	}
 	if data, err := json.Marshal(payload); err == nil {
+		if onlyIfAbsent {
+			db.Rdb.SetNX(db.Cxt, cacheKey, string(data), ttl)
+			return
+		}
 		db.Rdb.Set(db.Cxt, cacheKey, string(data), ttl)
 	}
 }
@@ -82,7 +89,7 @@ func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOptions) string {
 	keyTitle := cacheTitleKey(title)
 	if opts.AnimeID > 0 || strings.TrimSpace(opts.AnimeTitle) != "" {
-		return fmt.Sprintf("%s:Danmaku:v5:%s:%s:sel:%d:%s:%d",
+		return fmt.Sprintf("%s:Danmaku:v6:%s:%s:sel:%d:%s:%d",
 			config.RedisKeyPrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
@@ -93,7 +100,7 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 	}
 	hintCat := normalizeHintCategory(opts.Hint.Category)
 	if opts.Hint.Year > 0 || hintCat != "" {
-		return fmt.Sprintf("%s:Danmaku:v5:%s:%s:h:%d:%s:%d",
+		return fmt.Sprintf("%s:Danmaku:v6:%s:%s:h:%d:%s:%d",
 			config.RedisKeyPrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
@@ -102,7 +109,7 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 			episode,
 		)
 	}
-	return fmt.Sprintf("%s:Danmaku:v5:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
+	return fmt.Sprintf("%s:Danmaku:v6:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
 }
 
 func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episode int, opts danmakuSniffOptions) sniffResult {
@@ -114,7 +121,7 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 		return sniffResult{Status: networkEmpty, Reason: "缺少有效片名"}
 	}
 	cacheKey := buildSniffCacheKey(baseURL, title, episode, opts)
-	if opts.UseCache && db.Rdb != nil {
+	if opts.UseCache && !opts.Refresh && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, cacheKey).Result(); err == nil && data != "" {
 			var cached cachedSniffPayload
 			if json.Unmarshal([]byte(data), &cached) == nil {
@@ -147,7 +154,19 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 		}
 	}
 
-	val, _, _ := danmakuSniffSF.Do(cacheKey, func() (any, error) {
+	reqCtx := opts.Ctx
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if err := reqCtx.Err(); err != nil {
+		return sniffResult{Status: networkError, Reason: "请求已取消"}
+	}
+
+	sfKey := cacheKey
+	if opts.Refresh {
+		sfKey = cacheKey + ":refresh"
+	}
+	ch := danmakuSniffSF.DoChan(sfKey, func() (any, error) {
 		select {
 		case danmakuSniffSem <- struct{}{}:
 			defer func() { <-danmakuSniffSem }()
@@ -155,7 +174,12 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 			return sniffResult{Status: networkError, Reason: "弹幕嗅探并发繁忙，请稍后重试"}, nil
 		}
 
-		match, err := searchDandanplayEpisodeWithOptions(cfg, baseURL, title, episode, opts)
+		budgetCtx, cancel := context.WithTimeout(context.Background(), danmakuSniffBudget(cfg))
+		defer cancel()
+
+		searchOpts := opts
+		searchOpts.Ctx = budgetCtx
+		match, err := searchDandanplayEpisodeWithOptions(cfg, baseURL, title, episode, searchOpts)
 		if err != nil {
 			return sniffResult{Status: networkError, Reason: upstreamReason(err)}, nil
 		}
@@ -173,7 +197,7 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 				MatchBasis:    match.Basis,
 				Candidates:    match.Candidates,
 				CandidateList: match.CandidateList,
-			}, sniffNegativeCacheTTL)
+			}, sniffNegativeCacheTTL, true)
 			return sniffResult{
 				Status:        networkEmpty,
 				Reason:        reason,
@@ -185,12 +209,12 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 			}, nil
 		}
 
-		items, err := loadDandanplayComments(cfg, baseURL, match.EpisodeID)
+		items, hit, err := fetchCommentsWithFallback(budgetCtx, cfg, baseURL, match)
 		res := sniffResult{
-			AnimeID:       match.AnimeID,
-			AnimeTitle:    match.AnimeTitle,
-			EpisodeTitle:  match.EpisodeTitle,
-			MatchBasis:    match.Basis,
+			AnimeID:       hit.AnimeID,
+			AnimeTitle:    hit.AnimeTitle,
+			EpisodeTitle:  hit.EpisodeTitle,
+			MatchBasis:    hit.Basis,
 			Candidates:    match.Candidates,
 			CandidateList: match.CandidateList,
 		}
@@ -203,27 +227,32 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 			writeSniffCache(opts.UseCache, cacheKey, cachedSniffPayload{
 				Status:        networkEmpty,
 				Reason:        res.Reason,
-				AnimeID:       match.AnimeID,
-				AnimeTitle:    match.AnimeTitle,
-				EpisodeTitle:  match.EpisodeTitle,
-				MatchBasis:    match.Basis,
+				AnimeID:       hit.AnimeID,
+				AnimeTitle:    hit.AnimeTitle,
+				EpisodeTitle:  hit.EpisodeTitle,
+				MatchBasis:    hit.Basis,
 				Candidates:    match.Candidates,
 				CandidateList: match.CandidateList,
-			}, sniffNegativeCacheTTL)
+			}, episodeEmptyCacheTTL, true)
 			return res, nil
 		}
 		writeSniffCache(opts.UseCache, cacheKey, cachedSniffPayload{
 			Status:        networkOK,
 			Items:         items,
-			AnimeID:       match.AnimeID,
-			AnimeTitle:    match.AnimeTitle,
-			EpisodeTitle:  match.EpisodeTitle,
+			AnimeID:       hit.AnimeID,
+			AnimeTitle:    hit.AnimeTitle,
+			EpisodeTitle:  hit.EpisodeTitle,
 			CandidateList: match.CandidateList,
-		}, sniffPositiveCacheTTL)
+		}, sniffPositiveCacheTTL, false)
 		res.Items, res.Status = items, networkOK
 		return res, nil
 	})
-	return val.(sniffResult)
+	select {
+	case r := <-ch:
+		return r.Val.(sniffResult)
+	case <-reqCtx.Done():
+		return sniffResult{Status: networkError, Reason: "请求已取消"}
+	}
 }
 
 func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int) (dandanMatch, error) {
@@ -238,7 +267,7 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 
 	var animes []dandanAnime
 	searchCacheKey := fmt.Sprintf("%s:DanmakuSearch:v1:%s:%s", config.RedisKeyPrefix, url.QueryEscape(baseURL), url.QueryEscape(searchTitle))
-	if opts.UseCache && db.Rdb != nil {
+	if opts.UseCache && !opts.Refresh && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, searchCacheKey).Result(); err == nil && data != "" {
 			var cached []dandanAnime
 			if json.Unmarshal([]byte(data), &cached) == nil {
@@ -252,9 +281,13 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 	}
 
 	if animes == nil {
+		searchCtx := opts.Ctx
+		if searchCtx == nil {
+			searchCtx = context.Background()
+		}
 		apiPath := "/api/v2/search/episodes"
 		apiURL := fmt.Sprintf("%s/search/episodes?anime=%s", baseURL, url.QueryEscape(searchTitle))
-		req, err := http.NewRequest("GET", apiURL, nil)
+		req, err := http.NewRequestWithContext(searchCtx, "GET", apiURL, nil)
 		if err != nil {
 			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口地址无效"}
 		}
@@ -262,7 +295,7 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 		req.Header.Set("Accept", "application/json")
 		signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
 
-		client, err := danmakuHTTPClient(6*time.Second, apiURL)
+		client, err := danmakuHTTPClient(danmakuSearchTimeout(cfg), apiURL)
 		if err != nil {
 			log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
 			return dandanMatch{}, errProxyConfig
@@ -301,12 +334,12 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 			animes = res.Animes
 		}
 		if opts.UseCache && db.Rdb != nil {
-			ttl := searchNegativeCacheTTL
-			if len(animes) > 0 {
-				ttl = searchPositiveCacheTTL
-			}
 			if data, err := json.Marshal(animes); err == nil {
-				db.Rdb.Set(db.Cxt, searchCacheKey, string(data), ttl)
+				if len(animes) > 0 {
+					db.Rdb.Set(db.Cxt, searchCacheKey, string(data), searchPositiveCacheTTL)
+				} else {
+					db.Rdb.SetNX(db.Cxt, searchCacheKey, string(data), searchNegativeCacheTTL)
+				}
 			}
 		}
 	}
@@ -337,129 +370,56 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 	return match, nil
 }
 
-func loadDandanplayComments(cfg model.DanmakuConfig, baseURL string, episodeID int64) ([]model.DanmakuItem, error) {
-	apiPath := fmt.Sprintf("/api/v2/comment/%d", episodeID)
-	apiURL := fmt.Sprintf("%s/comment/%d?withRelated=true&chConvert=1", baseURL, episodeID)
-	req, err := http.NewRequest("GET", apiURL, nil)
-	if err != nil {
-		return nil, &danmakuUpstreamError{reason: "弹幕接口地址无效"}
+// fetchCommentsWithFallback 依次尝试主匹配及其同类备用候选；任一候选拉到有效弹幕即返回对应作品信息。
+// 若遇超时错误或整体预算耗尽，立即中止继续串行降级；若存在报错且无一候选成功，则保留错误不按空集缓存。
+func fetchCommentsWithFallback(ctx context.Context, cfg model.DanmakuConfig, baseURL string, match dandanMatch) ([]model.DanmakuItem, dandanEpisodeTarget, error) {
+	primary := dandanEpisodeTarget{
+		EpisodeID:    match.EpisodeID,
+		AnimeID:      match.AnimeID,
+		AnimeTitle:   match.AnimeTitle,
+		EpisodeTitle: match.EpisodeTitle,
+		Basis:        match.Basis,
 	}
-	req.Header.Set("User-Agent", "EcoHub-Client/3.0")
-	req.Header.Set("Accept", "application/json")
-	signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
+	targets := make([]dandanEpisodeTarget, 0, 1+len(match.Fallbacks))
+	targets = append(targets, primary)
+	targets = append(targets, match.Fallbacks...)
 
-	client, err := danmakuHTTPClient(18*time.Second, apiURL)
-	if err != nil {
-		log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
-		return nil, errProxyConfig
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Printf("[Danmaku] 请求弹幕详情失败 episodeID=%d err=%v", episodeID, err)
-		return nil, requestFailure(err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("[Danmaku] 获取弹幕内容失败 status=%d", resp.StatusCode)
-		return nil, statusFailure(resp.StatusCode, strings.TrimSpace(cfg.ApiURL) == "")
-	}
-
-	body, err := readLimitedDanmakuBody(resp.Body)
-	if err != nil {
-		return nil, requestFailure(err)
-	}
-
-	var res struct {
-		Comments []struct {
-			P string `json:"p"` // "time,mode,color,user"
-			M string `json:"m"` // 弹幕文字
-		} `json:"comments"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, &danmakuUpstreamError{reason: "弹幕接口返回的内容无法解析"}
-	}
-	if len(res.Comments) == 0 {
-		return nil, nil
-	}
-
-	items := make([]model.DanmakuItem, 0, len(res.Comments))
-	for _, c := range res.Comments {
-		if c.M == "" {
+	var (
+		sawEmpty    bool
+		emptyTarget dandanEpisodeTarget
+		lastErr     error
+	)
+	for _, target := range targets {
+		if target.EpisodeID <= 0 {
 			continue
 		}
-		parts := strings.Split(c.P, ",")
-		if len(parts) < 3 {
-			continue
-		}
-		t, err := strconv.ParseFloat(parts[0], 64)
-		if err != nil || t < 0 || t > 86400 {
-			continue
-		}
-		modeVal, _ := strconv.Atoi(parts[1])
-		colorInt, colorErr := strconv.ParseInt(strings.TrimSpace(parts[2]), 10, 64)
-
-		mode := 0 // scroll
-		if modeVal == 5 {
-			mode = 1 // top
-		} else if modeVal == 4 {
-			mode = 2 // bottom
-		}
-
-		color := "#ffffff"
-		if colorErr == nil && colorInt >= 0 && colorInt <= 0xffffff {
-			color = fmt.Sprintf("#%06x", colorInt)
-		}
-
-		items = append(items, model.DanmakuItem{
-			Text:  c.M,
-			Time:  t,
-			Color: color,
-			Mode:  mode,
-		})
-	}
-	return thinDanmaku(items), nil
-}
-
-// thinDanmaku 去掉同一时刻的重复句，再把仍挤在同一时刻的句子匀开。不限每秒条数。
-func thinDanmaku(items []model.DanmakuItem) []model.DanmakuItem {
-	const maxIn = 30000
-	if len(items) > maxIn {
-		items = items[:maxIn]
-	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Time < items[j].Time })
-	seen := map[string]struct{}{}
-	out := make([]model.DanmakuItem, 0, len(items))
-	for _, it := range items {
-		key := fmt.Sprintf("%d\n%s", int(it.Time*10), strings.TrimSpace(it.Text))
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, it)
-	}
-	spreadSameMoment(out)
-	return out
-}
-
-// spreadSameMoment 把同一时刻的句子摊到下一时刻之前，最多占满 1 秒。
-// 弹幕源只给整秒时，不摊开就会在同一帧一起出发，屏上排成一竖条。
-func spreadSameMoment(items []model.DanmakuItem) {
-	for i := 0; i < len(items); {
-		j := i + 1
-		for j < len(items) && items[j].Time == items[i].Time {
-			j++
-		}
-		if n := j - i; n > 1 {
-			end := items[i].Time + 1
-			if j < len(items) && items[j].Time < end {
-				end = items[j].Time
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if lastErr == nil {
+				lastErr = requestFailure(ctxErr)
 			}
-			span := end - items[i].Time
-			for k := 1; k < n; k++ {
-				items[i+k].Time += span * float64(k) / float64(n)
-			}
+			break
 		}
-		i = j
+		items, err := loadDandanplayComments(ctx, cfg, baseURL, target.EpisodeID)
+		if err != nil {
+			lastErr = err
+			if isDanmakuTimeoutError(err) {
+				break
+			}
+			continue
+		}
+		if len(items) > 0 {
+			return items, target, nil
+		}
+		if !sawEmpty {
+			sawEmpty = true
+			emptyTarget = target
+		}
 	}
+	if lastErr != nil {
+		return nil, primary, lastErr
+	}
+	if sawEmpty {
+		return nil, emptyTarget, nil
+	}
+	return nil, primary, nil
 }

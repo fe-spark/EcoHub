@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { PlayCircleOutlined, StepForwardOutlined } from "@ant-design/icons";
 import type { SourceProbeResult } from "@/lib/playSourceProbe";
 import PlaySourcePicker from "./PlaySourcePicker";
 import PlayEpisodeList from "./PlayEpisodeList";
@@ -17,14 +16,12 @@ interface PlaySidebarProps {
   isSourceMenuOpen: boolean;
   visibleActiveEpisodeKey: string;
   currentEpisodeKey: string;
-  autoplay: boolean;
   theaterMode?: boolean;
   preferEnabled: boolean;
   isProbing: boolean;
   probingSourceIds: string[];
   preferredSourceId?: string;
   probeBySourceId: Record<string, SourceProbeResult>;
-  hasNext: boolean;
   sourceMenuRef: React.RefObject<HTMLDivElement | null>;
   sourceTabsRef: React.RefObject<HTMLDivElement | null>;
   activeTabRef: React.RefObject<HTMLDivElement | null>;
@@ -33,10 +30,8 @@ interface PlaySidebarProps {
   onToggleSourceMenu: () => void;
   onSelectViewingSource: (id: string) => void;
   onSelectEpisode: (sourceId: string, index: number, item: any) => void;
-  onToggleAutoplay: () => void;
   onTogglePrefer: () => void;
   onRetestPrefer: () => void;
-  onPlayNext: () => void;
 }
 
 export default function PlaySidebar({
@@ -49,14 +44,12 @@ export default function PlaySidebar({
   isSourceMenuOpen,
   visibleActiveEpisodeKey,
   currentEpisodeKey,
-  autoplay,
   theaterMode = false,
   preferEnabled,
   isProbing,
   probingSourceIds,
   preferredSourceId,
   probeBySourceId,
-  hasNext,
   sourceMenuRef,
   sourceTabsRef,
   activeTabRef,
@@ -65,10 +58,8 @@ export default function PlaySidebar({
   onToggleSourceMenu,
   onSelectViewingSource,
   onSelectEpisode,
-  onToggleAutoplay,
   onTogglePrefer,
   onRetestPrefer,
-  onPlayNext,
 }: PlaySidebarProps) {
   const linkList: any[] = useMemo(() => {
     return Array.isArray(viewingSource?.linkList) ? viewingSource.linkList : [];
@@ -114,22 +105,6 @@ export default function PlaySidebar({
           activeEpRef={activeEpRef}
           onSelectEpisode={onSelectEpisode}
         />
-
-        <div className={styles.sideFooter}>
-          <div
-            className={`${styles.footerBtn} ${autoplay ? styles.active : ""}`}
-            onClick={onToggleAutoplay}
-          >
-            <PlayCircleOutlined />
-            <span>{autoplay ? "连播 开" : "连播 关"}</span>
-          </div>
-          {hasNext && (
-            <div className={styles.footerBtn} onClick={onPlayNext}>
-              <StepForwardOutlined />
-              <span>下一集</span>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );

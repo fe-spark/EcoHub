@@ -1,3 +1,21 @@
+Release **v3.2.15**, image `ghcr.io/fe-spark/ecohub:v3.2.15` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.15 changes
+
+- **Danmaku fallback**: fall back to the sole season-1 entry when no sequel exists, and retry across sibling mirrors.
+- **Danmaku cache & refresh**: shorten empty-episode cache to 30s with `SetNX` protection, and bypass cache on manual retries.
+- **Sniff timeouts & budget**: extend custom API timeouts with an overall request budget and propagate request cancellation.
+- **Player action bar**: move autoplay and next-episode controls below the player to expand sidebar episode list space.
+
+---
+
 Release **v3.2.14**, image `ghcr.io/fe-spark/ecohub:v3.2.14` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English

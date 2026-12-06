@@ -134,7 +134,6 @@ export default function PlayEpisodeList({
     <div className={`${styles.episodeSection} ${theaterMode ? styles.theaterSection : ""}`}>
       <div className={styles.episodesToolbar}>
         <div className={styles.episodesToolbarLeft}>
-          <span className={styles.episodesToolbarTitle}>选集</span>
           <span className={styles.episodesCount}>共 {linkList.length} 集</span>
         </div>
         <div className={styles.episodesToolbarRight}>

@@ -5,6 +5,15 @@ import (
 	"strings"
 )
 
+// dandanEpisodeTarget 可用于拉取单集弹幕的目标剧集标识。
+type dandanEpisodeTarget struct {
+	EpisodeID    int64
+	AnimeID      int64
+	AnimeTitle   string
+	EpisodeTitle string
+	Basis        string
+}
+
 // dandanMatch 选择结果。请求层只负责把它填进响应，不参与比较。
 type dandanMatch struct {
 	EpisodeID     int64
@@ -15,6 +24,7 @@ type dandanMatch struct {
 	Reason        string
 	Candidates    []string
 	CandidateList []DanmakuCandidate
+	Fallbacks     []dandanEpisodeTarget
 }
 
 // DanmakuCandidate 供观看者手动切换的候选作品条目。
@@ -170,13 +180,85 @@ func selectDandanplayEpisodeWithHint(rawTitle string, targetEpisode int, candida
 	}
 
 	hintCat := normalizeHintCategory(hint.Category)
-	var allScored []danmakuCandidateScore
+	allScored := scoreCandidates(query, candidates, hintCat, hint, rejectYearless, false)
+	s1Scored := scoreSeasonOneCandidates(query, candidates, hintCat, hint, rejectYearless)
+
+	if len(allScored) == 0 {
+		if len(s1Scored) > 0 {
+			s1Best := bestRanked(s1Scored)
+			ordered := buildOrderedCandidates(candidates, s1Scored, targetEpisode)
+			if len(s1Best) > 1 && !allSameWorkMirrors(s1Best) {
+				return dandanMatch{CandidateList: ordered}, "存在多个同名候选，未能确定作品"
+			}
+			if targets := collectScoredTargets(s1Scored, targetEpisode, 3); len(targets) > 0 {
+				return matchFromTargets(targets, ordered), ""
+			}
+			return dandanMatch{
+				AnimeID:       s1Best[0].Anime.AnimeID,
+				AnimeTitle:    s1Best[0].Anime.AnimeTitle,
+				Basis:         s1Best[0].Tier.String(),
+				CandidateList: ordered,
+			}, fmt.Sprintf("已匹配《%s》，未找到第%d集", s1Best[0].Anime.AnimeTitle, targetEpisode)
+		}
+		return dandanMatch{
+			CandidateList: buildOrderedCandidates(candidates, nil, targetEpisode),
+		}, "没有匹配到这部片"
+	}
+
+	// 名次是 (层级, 年份精确, 编号类型精确, 片库提示, 版别惩罚)。只留下并列最好的一组。
+	scored := bestRanked(allScored)
+	preferred := make([]danmakuCandidateScore, 0, len(scored)+len(allScored)+len(s1Scored))
+	preferred = append(preferred, scored...)
+	preferred = append(preferred, allScored...)
+	preferred = append(preferred, s1Scored...)
+	ordered := buildOrderedCandidates(candidates, preferred, targetEpisode)
+
+	// 判断是否存在跨作品歧义：多个候选且非同一作品的跨平台镜像时，拒选
+	if len(scored) > 1 && !allSameWorkMirrors(scored) {
+		return dandanMatch{CandidateList: ordered}, "存在多个同名候选，未能确定作品"
+	}
+
+	// 仅在已确认作品（及其同类已匹配候选）内严格查找目标集号，并收集备用镜像供空弹幕/失败时降级重试
+	targets := collectScoredTargets(allScored, targetEpisode, 3)
+
+	// 若主候选未包含目标集（如无季号源只更到 129 集，而 170 集在唯一的「第一季」源中）或需补充备用源，
+	// 且确认全库不存在第 2 季及以上续作时，允许用唯一第一季候选兜底。
+	if len(s1Scored) > 0 {
+		s1Best := bestRanked(s1Scored)
+		if len(s1Best) == 1 || allSameWorkMirrors(s1Best) {
+			s1Targets := collectScoredTargets(s1Scored, targetEpisode, 3)
+			targets = mergeUniqueTargets(targets, s1Targets, 3)
+		}
+	}
+
+	if len(targets) > 0 {
+		return matchFromTargets(targets, ordered), ""
+	}
+
+	return dandanMatch{
+		AnimeID:       scored[0].Anime.AnimeID,
+		AnimeTitle:    scored[0].Anime.AnimeTitle,
+		Basis:         scored[0].Tier.String(),
+		CandidateList: ordered,
+	}, fmt.Sprintf("已匹配《%s》，未找到第%d集", scored[0].Anime.AnimeTitle, targetEpisode)
+}
+
+func scoreCandidates(query danmakuTitleInfo, candidates []dandanAnime, hintCat string, hint sniffQueryHint, rejectYearless, seasonOneOnly bool) []danmakuCandidateScore {
+	var out []danmakuCandidateScore
 	for _, anime := range candidates {
 		candInfo := parseDanmakuTitle(anime.AnimeTitle)
 		if rejectYearless && candInfo.Year == 0 {
 			continue
 		}
-		tier, exactKind := evaluateCandidate(query, candInfo)
+		evalQuery := query
+		if seasonOneOnly {
+			if candInfo.SequelNum != 1 || (candInfo.SequelKind != sequelSeason && candInfo.SequelKind != sequelPart) {
+				continue
+			}
+			evalQuery.SequelNum = 1
+			evalQuery.SequelKind = candInfo.SequelKind
+		}
+		tier, exactKind := evaluateCandidate(evalQuery, candInfo)
 		if tier == tierNone {
 			continue
 		}
@@ -191,7 +273,7 @@ func selectDandanplayEpisodeWithHint(rawTitle string, targetEpisode int, candida
 		if query.Category == "" && hintCat != "" && normalizeHintCategory(candInfo.Category) == hintCat {
 			hintScore++
 		}
-		allScored = append(allScored, danmakuCandidateScore{
+		out = append(out, danmakuCandidateScore{
 			Anime:     anime,
 			Info:      candInfo,
 			Tier:      tier,
@@ -201,45 +283,57 @@ func selectDandanplayEpisodeWithHint(rawTitle string, targetEpisode int, candida
 			EdPenalty: edPenalty,
 		})
 	}
+	return out
+}
 
-	if len(allScored) == 0 {
-		return dandanMatch{
-			CandidateList: buildOrderedCandidates(candidates, nil, targetEpisode),
-		}, "没有匹配到这部片"
+func matchFromTargets(targets []dandanEpisodeTarget, ordered []DanmakuCandidate) dandanMatch {
+	primary := targets[0]
+	return dandanMatch{
+		EpisodeID:     primary.EpisodeID,
+		AnimeID:       primary.AnimeID,
+		AnimeTitle:    primary.AnimeTitle,
+		EpisodeTitle:  primary.EpisodeTitle,
+		Basis:         primary.Basis,
+		CandidateList: ordered,
+		Fallbacks:     targets[1:],
 	}
+}
 
-	// 名次是 (层级, 年份精确, 编号类型精确, 片库提示, 版别惩罚)。只留下并列最好的一组。
-	scored := bestRanked(allScored)
-	preferred := make([]danmakuCandidateScore, 0, len(scored)+len(allScored))
-	preferred = append(preferred, scored...)
-	preferred = append(preferred, allScored...)
-	ordered := buildOrderedCandidates(candidates, preferred, targetEpisode)
-
-	// 判断是否存在跨作品歧义：多个候选且非同一作品的跨平台镜像时，拒选
-	if len(scored) > 1 && !allSameWorkMirrors(scored) {
-		return dandanMatch{CandidateList: ordered}, "存在多个同名候选，未能确定作品"
+func scoreSeasonOneCandidates(query danmakuTitleInfo, candidates []dandanAnime, hintCat string, hint sniffQueryHint, rejectYearless bool) []danmakuCandidateScore {
+	if query.SequelNum != 0 || query.BaseNorm == "" {
+		return nil
 	}
-
-	// 仅在已确认作品（及其同作品多平台镜像）内严格查找目标集号
-	for _, s := range scored {
-		if ep, ok := findEpisodeInAnime(s.Anime, targetEpisode); ok {
-			return dandanMatch{
-				EpisodeID:     ep.EpisodeID,
-				AnimeID:       s.Anime.AnimeID,
-				AnimeTitle:    s.Anime.AnimeTitle,
-				EpisodeTitle:  ep.EpisodeTitle,
-				Basis:         s.Tier.String(),
-				CandidateList: ordered,
-			}, ""
+	for _, anime := range candidates {
+		info := parseDanmakuTitle(anime.AnimeTitle)
+		if info.BaseNorm == query.BaseNorm && info.SequelNum >= 2 {
+			return nil
 		}
 	}
+	return scoreCandidates(query, candidates, hintCat, hint, rejectYearless, true)
+}
 
-	return dandanMatch{
-		AnimeID:       scored[0].Anime.AnimeID,
-		AnimeTitle:    scored[0].Anime.AnimeTitle,
-		Basis:         scored[0].Tier.String(),
-		CandidateList: ordered,
-	}, fmt.Sprintf("已匹配《%s》，未找到第%d集", scored[0].Anime.AnimeTitle, targetEpisode)
+func mergeUniqueTargets(primary, extra []dandanEpisodeTarget, limit int) []dandanEpisodeTarget {
+	if len(extra) == 0 || len(primary) >= limit {
+		return primary
+	}
+	out := make([]dandanEpisodeTarget, 0, min(len(primary)+len(extra), limit))
+	seenEp := make(map[int64]struct{}, limit)
+	for _, list := range [][]dandanEpisodeTarget{primary, extra} {
+		for _, t := range list {
+			if len(out) >= limit {
+				return out
+			}
+			if t.EpisodeID <= 0 {
+				continue
+			}
+			if _, dup := seenEp[t.EpisodeID]; dup {
+				continue
+			}
+			seenEp[t.EpisodeID] = struct{}{}
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func selectDandanplayCandidateByChoice(rawTitle string, candidates []dandanAnime, targetEpisode int, animeID int64, animeTitle string) (dandanMatch, string) {
@@ -276,17 +370,9 @@ func selectDandanplayCandidateByChoice(rawTitle string, candidates []dandanAnime
 		return dandanMatch{CandidateList: ordered}, fmt.Sprintf("未在候选中找到《%s》", label)
 	}
 
-	for _, c := range matched {
-		if ep, ok := findEpisodeInAnime(c, targetEpisode); ok {
-			return dandanMatch{
-				EpisodeID:     ep.EpisodeID,
-				AnimeID:       c.AnimeID,
-				AnimeTitle:    c.AnimeTitle,
-				EpisodeTitle:  ep.EpisodeTitle,
-				Basis:         "manual",
-				CandidateList: ordered,
-			}, ""
-		}
+	targets := collectMatchedChoiceTargets(matched, targetEpisode, 3)
+	if len(targets) > 0 {
+		return matchFromTargets(targets, ordered), ""
 	}
 	return dandanMatch{
 		AnimeID:       matched[0].AnimeID,
@@ -294,58 +380,6 @@ func selectDandanplayCandidateByChoice(rawTitle string, candidates []dandanAnime
 		Basis:         "manual",
 		CandidateList: ordered,
 	}, fmt.Sprintf("已选《%s》，未找到第%d集", matched[0].AnimeTitle, targetEpisode)
-}
-
-func buildOrderedCandidates(raw []dandanAnime, preferred []danmakuCandidateScore, targetEpisode int) []DanmakuCandidate {
-	const maxCandidates = 20
-	out := make([]DanmakuCandidate, 0, min(len(raw), maxCandidates))
-	addedIdx := make(map[int]struct{}, len(raw))
-	rawIdxByKey := make(map[string][]int, len(raw))
-	for i, a := range raw {
-		k := fmt.Sprintf("%d\x00%s", a.AnimeID, strings.TrimSpace(a.AnimeTitle))
-		rawIdxByKey[k] = append(rawIdxByKey[k], i)
-	}
-
-	appendAnime := func(a dandanAnime) {
-		if len(out) >= maxCandidates || len(a.Episodes) == 0 || strings.TrimSpace(a.AnimeTitle) == "" {
-			return
-		}
-		ep, ok := findEpisodeInAnime(a, targetEpisode)
-		// 仅保留存在当前目标剧集且 episodeId 有效的可选择作品，避免前端展示选不到的无效条目
-		if !ok || ep.EpisodeID <= 0 {
-			return
-		}
-		out = append(out, DanmakuCandidate{
-			AnimeID:      a.AnimeID,
-			AnimeTitle:   strings.TrimSpace(a.AnimeTitle),
-			EpisodeCount: len(a.Episodes),
-			EpisodeID:    ep.EpisodeID,
-			EpisodeTitle: ep.EpisodeTitle,
-		})
-	}
-
-	for _, s := range preferred {
-		k := fmt.Sprintf("%d\x00%s", s.Anime.AnimeID, strings.TrimSpace(s.Anime.AnimeTitle))
-		for _, idx := range rawIdxByKey[k] {
-			if _, seen := addedIdx[idx]; seen {
-				continue
-			}
-			addedIdx[idx] = struct{}{}
-			appendAnime(raw[idx])
-			break
-		}
-	}
-	for i, a := range raw {
-		if len(out) >= maxCandidates {
-			break
-		}
-		if _, seen := addedIdx[i]; seen {
-			continue
-		}
-		addedIdx[i] = struct{}{}
-		appendAnime(a)
-	}
-	return out
 }
 
 func normalizeHintCategory(raw string) string {
@@ -366,65 +400,4 @@ func normalizeHintCategory(raw string) string {
 	default:
 		return ""
 	}
-}
-
-func bestRanked(scored []danmakuCandidateScore) []danmakuCandidateScore {
-	if len(scored) <= 1 {
-		return scored
-	}
-	best := scored[0]
-	for _, item := range scored[1:] {
-		if outranks(item, best) {
-			best = item
-		}
-	}
-	out := make([]danmakuCandidateScore, 0, len(scored))
-	for _, item := range scored {
-		if sameRank(item, best) {
-			out = append(out, item)
-		}
-	}
-	return out
-}
-
-func outranks(a, b danmakuCandidateScore) bool {
-	if a.Tier != b.Tier {
-		return a.Tier > b.Tier
-	}
-	if a.YearExact != b.YearExact {
-		return a.YearExact
-	}
-	if a.KindExact != b.KindExact {
-		return a.KindExact
-	}
-	if a.HintScore != b.HintScore {
-		return a.HintScore > b.HintScore
-	}
-	return a.EdPenalty < b.EdPenalty
-}
-
-func sameRank(a, b danmakuCandidateScore) bool {
-	return a.Tier == b.Tier && a.YearExact == b.YearExact && a.KindExact == b.KindExact && a.HintScore == b.HintScore && a.EdPenalty == b.EdPenalty
-}
-
-// allSameWorkMirrors 判断多个最高优先级候选是否为同一作品的多平台镜像（仅来源标记不同）。
-func allSameWorkMirrors(scored []danmakuCandidateScore) bool {
-	if len(scored) <= 1 {
-		return true
-	}
-	first := scored[0].Info
-	if first.SourceTag == "" {
-		return false
-	}
-	seenSources := map[string]struct{}{first.SourceTag: {}}
-	for _, s := range scored[1:] {
-		if s.Info.SourceTag == "" || s.Info.NoMetaNorm != first.NoMetaNorm || s.Info.Year != first.Year || s.Info.Category != first.Category {
-			return false
-		}
-		if _, dup := seenSources[s.Info.SourceTag]; dup {
-			return false
-		}
-		seenSources[s.Info.SourceTag] = struct{}{}
-	}
-	return true
 }

@@ -41,6 +41,8 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 	if len([]rune(animeTitle)) > 120 {
 		animeTitle = ""
 	}
+	refreshRaw := strings.TrimSpace(c.Query("refresh"))
+	refresh := refreshRaw == "1" || strings.EqualFold(refreshRaw, "true")
 
 	items := make([]model.DanmakuItem, 0)
 
@@ -88,7 +90,9 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 			hint = loadFilmDanmakuHint(mid)
 		}
 		res := fetchSniffedDanmakuWithOptions(basic.Danmaku, title, episode, danmakuSniffOptions{
+			Ctx:        c.Request.Context(),
 			UseCache:   true,
+			Refresh:    refresh,
 			Hint:       hint,
 			AnimeID:    animeID,
 			AnimeTitle: animeTitle,

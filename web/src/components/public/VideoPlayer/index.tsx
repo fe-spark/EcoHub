@@ -374,18 +374,18 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const handleSelectCandidate = (candidate: DanmakuCandidate) => {
     if (danmakuState.loading) return;
     saveDanmakuSelection(filmId, { animeId: candidate.animeId, animeTitle: candidate.animeTitle });
-    danmakuCtrlRef.current?.reload();
+    danmakuCtrlRef.current?.reload({ refresh: true });
   };
 
   const handleResetAutoMatch = () => {
     if (danmakuState.loading) return;
     clearDanmakuSelection(filmId);
-    danmakuCtrlRef.current?.reload();
+    danmakuCtrlRef.current?.reload({ refresh: true });
   };
 
   const handleRetryDanmaku = () => {
     if (danmakuState.loading) return;
-    danmakuCtrlRef.current?.reload();
+    danmakuCtrlRef.current?.reload({ refresh: true });
   };
 
   return (

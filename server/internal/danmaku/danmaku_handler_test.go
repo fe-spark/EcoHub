@@ -14,7 +14,9 @@ import (
 	"server/internal/model/dto"
 	"server/internal/repobase"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestDanmakuHandler_GetAndPost(t *testing.T) {
@@ -266,5 +268,72 @@ func TestDanmakuHandler_Latest2000LocalVisible(t *testing.T) {
 	}
 	if !foundNewest {
 		t.Fatalf("expected newest record msg-2004 to be returned")
+	}
+}
+
+func TestDanmakuHandler_RefreshBypassesEmptyCache(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupDanmakuProxyDB(t, nil)
+	if err := db.Mdb.AutoMigrate(&model.SiteConfigRecord{}, &model.DanmakuRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mr.Close)
+	origRdb := db.Rdb
+	db.Rdb = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() {
+		_ = db.Rdb.Close()
+		db.Rdb = origRdb
+	})
+
+	ready := false
+	srv := newFakeDanmuAPI(t,
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(fakeSearchHit))
+		},
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			if !ready {
+				_, _ = w.Write([]byte(`{"count":0,"comments":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"count":1,"comments":[{"p":"1,1,16777215,u","m":"刷新成功"}]}`))
+		},
+	)
+	if err := repobase.SaveSiteBasic(model.BasicConfig{Danmaku: sniffCfg(srv)}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.GET("/api/film/danmaku", DanmakuHd.GetDanmaku)
+
+	doReq := func(rawURL string) (string, int, bool) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, rawURL, nil)
+		r.ServeHTTP(w, req)
+		var resp struct {
+			Code int                 `json:"code"`
+			Data []model.DanmakuItem `json:"data"`
+			Meta danmakuMeta         `json:"meta"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode %s: %v", rawURL, err)
+		}
+		return resp.Meta.NetworkStatus, len(resp.Data), resp.Meta.NetworkCached
+	}
+
+	if st, cnt, cached := doReq("/api/film/danmaku?mid=1&episode=1&title=%E6%B5%8B%E8%AF%95%E5%8A%A8%E7%94%BB"); st != networkEmpty || cnt != 0 || cached {
+		t.Fatalf("first req got status=%s count=%d cached=%v", st, cnt, cached)
+	}
+	ready = true
+	if st, cnt, cached := doReq("/api/film/danmaku?mid=1&episode=1&title=%E6%B5%8B%E8%AF%95%E5%8A%A8%E7%94%BB"); st != networkEmpty || cnt != 0 || !cached {
+		t.Fatalf("cached req got status=%s count=%d cached=%v", st, cnt, cached)
+	}
+	if st, cnt, cached := doReq("/api/film/danmaku?mid=1&episode=1&title=%E6%B5%8B%E8%AF%95%E5%8A%A8%E7%94%BB&refresh=1"); st != networkOK || cnt != 1 || cached {
+		t.Fatalf("refresh req got status=%s count=%d cached=%v", st, cnt, cached)
 	}
 }

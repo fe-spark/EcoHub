@@ -46,10 +46,19 @@ func resolveDanmuBaseURL(cfg model.DanmakuConfig) string {
 
 // danmakuUpstreamError 带给人看的原因；原始错误只写日志，避免把接口地址或 token 回给前端
 type danmakuUpstreamError struct {
-	reason string
+	reason  string
+	timeout bool
 }
 
 func (e *danmakuUpstreamError) Error() string { return e.reason }
+
+func isDanmakuTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ue *danmakuUpstreamError
+	return errors.As(err, &ue) && ue.timeout
+}
 
 // errProxyConfig 读不到后台「网络代理」配置时不发请求，避免绕过代理设置直连
 var errProxyConfig = &danmakuUpstreamError{reason: "读取网络代理配置失败"}
@@ -65,7 +74,7 @@ func upstreamReason(err error) string {
 func requestFailure(err error) error {
 	var netErr interface{ Timeout() bool }
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return &danmakuUpstreamError{reason: "弹幕接口请求超时"}
+		return &danmakuUpstreamError{reason: "弹幕接口请求超时", timeout: true}
 	}
 	return &danmakuUpstreamError{reason: "无法连接弹幕接口"}
 }

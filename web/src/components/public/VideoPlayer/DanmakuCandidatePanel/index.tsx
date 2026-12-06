@@ -122,7 +122,7 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
       {unmatchedHint && (
         <div className={`${styles.statusHint} ${isError ? styles.statusHintError : ""}`}>
           <span>{unmatchedHint}</span>
-          {isError && candidates.length > 0 && !hasAttemptedCandidate && (
+          {(isError || hasAttemptedCandidate) && candidates.length > 0 && (
             <button type="button" className={styles.hintRetryBtn} disabled={loading} onClick={onRetry}>
               {loading ? "重试中…" : "重试"}
             </button>

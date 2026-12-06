@@ -48,7 +48,7 @@ export interface CreateDanmakuControllerOptions {
 }
 
 export interface DanmakuController {
-  reload: () => void;
+  reload: (options?: { refresh?: boolean }) => void;
   updateSettings: (patch: DanmakuSettings) => void;
   sendDanmaku: (input: { text: string; color: string; mode: DanmakuMode }) => Promise<boolean>;
   destroy: () => void;
@@ -147,7 +147,7 @@ export function createDanmakuController(opts: CreateDanmakuControllerOptions): D
   let lastResponseMeta: DanmakuMeta | null = null;
   let lastHadSelection = state.hasManualSelection;
 
-  const load = async () => {
+  const load = async (refresh = false) => {
     if (disposed || art.isDestroy) return;
     const seq = ++loadSeq;
     const meta = getFilmMeta();
@@ -197,6 +197,7 @@ export function createDanmakuController(opts: CreateDanmakuControllerOptions): D
         };
         if (selection?.animeId) params.animeId = selection.animeId;
         if (selection?.animeTitle) params.animeTitle = selection.animeTitle;
+        if (refresh) params.refresh = 1;
 
         const resp = await ApiGet<
           { text: string; time: number; color?: string; mode?: number; local?: boolean }[]
@@ -245,9 +246,9 @@ export function createDanmakuController(opts: CreateDanmakuControllerOptions): D
     engine.start();
   };
 
-  const reload = () => {
+  const reload = (options?: { refresh?: boolean }) => {
     if (disposed || art.isDestroy || isLoading) return;
-    void load();
+    void load(Boolean(options?.refresh));
   };
 
   const updateSettings = (patch: DanmakuSettings) => {
