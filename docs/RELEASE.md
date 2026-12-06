@@ -1,3 +1,22 @@
+正式版 **v3.2.14**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.14`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.14 更新内容
+
+- **频道导航**：重设计频道页头与横向子分类轨道。
+- **片库筛选**：整合筛片控制台并自动展开已选长行。
+- **推荐同步**：一级分类合并规则同步归并首页推荐分组。
+- **播放层级**：按分类规则回显大类路径并联动高亮顶栏。
+- **浏览修复**：清理实体转义并补齐破图与同链重播处理。
+
+---
+
 正式版 **v3.2.13**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.13`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

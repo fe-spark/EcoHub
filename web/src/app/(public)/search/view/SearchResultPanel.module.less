@@ -1,0 +1,208 @@
+.searchRes {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.keywordHighlight,
+.highlightMatched {
+  color: var(--primary-color);
+}
+
+/* 影院级详情横卡 */
+.resultList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.searchItem {
+  display: flex;
+  gap: 16px;
+  background: var(--public-surface-1);
+  border: 1px solid var(--public-border-2);
+  border-radius: 16px;
+  padding: 14px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, transform 0.2s ease, background 0.2s ease;
+
+  &:hover {
+    border-color: rgba(var(--primary-color-rgb), 0.45);
+    background: var(--public-surface-2);
+    transform: translateY(-2px);
+  }
+}
+
+.posterWrapper {
+  position: relative;
+  flex: 0 0 104px;
+  width: 104px;
+  aspect-ratio: 3 / 4.2;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--public-surface-3);
+
+  .poster {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+}
+
+.posterScore {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--primary-color);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.posterRemark {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(10, 11, 16, 0.78);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.intro {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.introTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.filmName {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--public-text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.categoryTag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(var(--primary-color-rgb), 0.14);
+  color: var(--primary-color);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.metaLine,
+.actorLine {
+  font-size: 12px;
+  color: var(--public-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actorLine {
+  color: var(--public-text-4);
+}
+
+.blurb {
+  margin: 0;
+  font-size: 12px;
+  color: var(--public-text-4);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.actionRow {
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.playBtn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.emptyContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 56px 16px;
+  gap: 10px;
+  text-align: center;
+}
+
+.emptyIconCircle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(var(--primary-color-rgb), 0.12);
+  color: var(--primary-color);
+  font-size: 22px;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--public-text-1);
+}
+
+.emptyDesc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--public-text-4);
+}
+
+.pagination {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 24px;
+}
+
+@media (max-width: 992px) {
+  .resultList {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .posterWrapper {
+    flex: 0 0 88px;
+    width: 88px;
+  }
+
+  .blurb {
+    display: none;
+  }
+}

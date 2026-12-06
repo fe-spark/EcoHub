@@ -25,6 +25,7 @@ func (s *HomeRecommendService) HomeSections(sourceID string) ([]model.HomeRecomm
 		log.Printf("[HomeRecommend] 初始化默认站点分类分组失败 source=%s: %v", sourceID, err)
 		cacheable = false
 	}
+	s.reconcileCategoryGroups(ctx, sourceID, false)
 
 	groups, err := ListEnabledHomeRecommendGroups(ctx, sourceID)
 	if err != nil {

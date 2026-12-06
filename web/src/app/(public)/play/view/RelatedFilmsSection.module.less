@@ -1,0 +1,48 @@
+.recommendation {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--public-border-2);
+}
+
+.sectionIcon {
+  font-size: 18px;
+  color: var(--primary-color);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--public-text-1);
+}
+
+.recommendationLoading {
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--public-text-3);
+  border: 1px solid var(--public-border-1);
+  border-radius: 18px;
+  background: var(--public-surface-1);
+}
+
+@media (max-width: 768px) {
+  .recommendation {
+    padding: 20px 0 8px;
+    gap: 12px;
+  }
+
+  .sectionTitle {
+    font-size: 17px;
+  }
+}

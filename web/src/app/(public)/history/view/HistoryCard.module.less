@@ -1,0 +1,256 @@
+.card {
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--public-surface-1);
+  border: 1px solid var(--public-border-2);
+  cursor: pointer;
+  transition: border-color 0.2s ease, transform 0.2s ease, background 0.2s ease;
+
+  &:hover {
+    border-color: rgba(var(--primary-color-rgb), 0.45);
+    background: var(--public-surface-2);
+    transform: translateY(-2px);
+
+    .deleteAction {
+      opacity: 1;
+    }
+
+    .coverPlayIcon {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    .cardTitle {
+      color: var(--primary-color);
+    }
+  }
+}
+
+.coverBox {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--public-surface-3);
+}
+
+.coverImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.coverShade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(10, 11, 16, 0.86) 0%,
+    rgba(10, 11, 16, 0.12) 55%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.deviceBadge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(10, 11, 16, 0.65);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deleteAction {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.deleteBtn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(10, 11, 16, 0.72);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  &:hover {
+    color: #ff4d4f;
+  }
+}
+
+.coverPlayIcon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  transform: translate(-50%, -50%) scale(0.9);
+  opacity: 0;
+  font-size: 38px;
+  color: var(--primary-color);
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.55));
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  pointer-events: none;
+}
+
+.coverMeta {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 9px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #ffffff;
+  pointer-events: none;
+}
+
+.episodeText {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.percentText {
+  flex-shrink: 0;
+  font-weight: 800;
+  color: var(--primary-color);
+}
+
+.progressTrack {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.22);
+  z-index: 2;
+}
+
+.progressFill {
+  height: 100%;
+  background: var(--primary-color);
+}
+
+.cardBody {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--public-text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.2s ease;
+}
+
+.cardSub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--public-text-4);
+}
+
+.sourceTag {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(var(--primary-color-rgb), 0.12);
+  color: var(--primary-color);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.timeText {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.mobileProgressRow {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .card {
+    display: flex;
+    align-items: center;
+    padding: 10px;
+    gap: 12px;
+    border-radius: 14px;
+  }
+
+  .coverBox {
+    flex: 0 0 124px;
+    width: 124px;
+    border-radius: 9px;
+  }
+
+  .coverMeta,
+  .coverPlayIcon {
+    display: none;
+  }
+
+  .deleteAction {
+    opacity: 1;
+    top: 4px;
+    right: 4px;
+  }
+
+  .deleteBtn {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+  }
+
+  .cardBody {
+    flex: 1;
+    padding: 0;
+    gap: 5px;
+  }
+
+  .mobileProgressRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--public-text-3);
+  }
+
+  .mobilePercent {
+    color: var(--primary-color);
+    font-weight: 700;
+  }
+}

@@ -23,6 +23,7 @@ import { useAppMessage } from "@/lib/useAppMessage";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { clearHistoryMap, readHistoryMap } from "@/lib/historyStorage";
 import { usePublicContentLoading } from "@/components/public/PublicContentLoading";
+import { usePublicCategories } from "@/components/public/PublicCategoryContext";
 import SiteLogo from "@/components/public/SiteLogo";
 import { PROJECT_GITHUB_URL, DEFAULT_SITE_NAME } from "@/lib/project";
 import { useThemeMode } from "@/components/theme/GlobalThemeProvider";
@@ -117,9 +118,14 @@ export default function Header({ navList }: { navList: NavItem[] }) {
 
   const [showHistory, setShowHistory] = useState(false);
   const historyRef = useRef<HTMLDivElement>(null);
+  const { activeCategoryOverridePid } = usePublicCategories();
   const quickNavs = navList.slice(0, QUICK_NAV_LIMIT);
   const [visibleQuickCount, setVisibleQuickCount] = useState(quickNavs.length);
-  const activePid = pathname.startsWith("/category") ? urlPid : null;
+  const activePid = pathname.startsWith("/category")
+    ? urlPid
+    : pathname.startsWith("/play")
+      ? activeCategoryOverridePid
+      : null;
   const isHomeActive = pathname === "/";
   const isSearchActive = pathname === "/search";
   const isCategoryActive = (id: string | number) => activeCategoryId === String(id);

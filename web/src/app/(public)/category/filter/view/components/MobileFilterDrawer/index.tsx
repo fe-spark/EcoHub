@@ -5,11 +5,9 @@ import { Drawer } from "antd";
 import {
   CloseOutlined,
   ControlOutlined,
-  DeleteOutlined,
   RedoOutlined,
   CheckOutlined,
 } from "@ant-design/icons";
-import { ActiveChipItem } from "../DesktopFilterPanel";
 import {
   hasVisibleCategoryTags,
   isDefaultSortValue,
@@ -27,12 +25,10 @@ interface MobileFilterDrawerProps {
   titles: Record<string, string>;
   tagsMap: Record<string, TagItem[]>;
   activeParams: Record<string, string>;
-  activeChips: ActiveChipItem[];
+  activeCount: number;
   isPending: boolean;
   onApplyFilters: (nextParams: Record<string, string>) => void;
   onQuickSelect?: (key: string, value: string) => void;
-  onRemoveChip: (key: string) => void;
-  onReset: () => void;
   normalizeTagValue: (v: unknown) => string;
 }
 
@@ -41,12 +37,10 @@ export default function MobileFilterDrawer({
   titles,
   tagsMap,
   activeParams,
-  activeChips,
+  activeCount,
   isPending,
   onApplyFilters,
   onQuickSelect,
-  onRemoveChip,
-  onReset,
   normalizeTagValue,
 }: MobileFilterDrawerProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -57,16 +51,16 @@ export default function MobileFilterDrawer({
     setDrawerOpen(true);
   };
 
-  const activeCount = activeChips.length;
-
-  // 有子分类时主栏快滑分类；无 Category 时回退到排序
+  // 优先展示子分类；无二级分类时依次回退到剧情/地区/年份/语言，避免与工具栏排序重复
   const hasCategory = hasVisibleCategoryTags(tagsMap["Category"]);
-  const primaryKey = hasCategory ? "Category" : "Sort";
-  const primaryTags = tagsMap[primaryKey] || [];
-  const currentPrimaryVal = resolveActiveTagValue(
-    primaryKey,
-    normalizeTagValue(activeParams[primaryKey]),
-  );
+  const primaryKey =
+    ["Category", "Plot", "Area", "Year", "Language"].find((key) =>
+      key === "Category" ? hasCategory : (tagsMap[key]?.length ?? 0) > 1,
+    ) || "";
+  const primaryTags = primaryKey ? tagsMap[primaryKey] || [] : [];
+  const currentPrimaryVal = primaryKey
+    ? resolveActiveTagValue(primaryKey, normalizeTagValue(activeParams[primaryKey]))
+    : "";
 
   const handleDraftTagClick = (key: string, val: string) => {
     const nextVal = normalizeTagValue(val);
@@ -83,8 +77,9 @@ export default function MobileFilterDrawer({
 
   const handleResetDraft = () => {
     const next: Record<string, string> = {};
-    if (activeParams.Pid) {
-      next.Pid = activeParams.Pid;
+    const pidVal = activeParams.pid || activeParams.Pid;
+    if (pidVal) {
+      next.pid = pidVal;
     }
     setDraftParams(next);
   };
@@ -96,73 +91,41 @@ export default function MobileFilterDrawer({
 
   return (
     <div className={styles.mobileContainer}>
-      {/* 第 1 行：主操作栏（分类快滑，无子分类时回退到排序） */}
-      <div className={styles.mainBar}>
-        <div className={styles.quickScroll}>
-          {primaryTags.map((tag, index) => {
-            const val = normalizeTagValue(tag.Value);
-            const isActive = currentPrimaryVal === val;
+      {/* 第 1 行：主操作栏（仅存在非排序筛选维度时展示） */}
+      {primaryTags.length > 0 && (
+        <div className={styles.mainBar}>
+          <div className={styles.quickScroll}>
+            {primaryTags.map((tag, index) => {
+              const val = normalizeTagValue(tag.Value);
+              const isActive = currentPrimaryVal === val;
 
-            return (
-              <button
-                key={`quick-${primaryKey}-${tag.Value}-${index}`}
-                type="button"
-                className={`${styles.quickTag} ${isActive ? styles.active : ""}`}
-                disabled={isPending}
-                onClick={() => onQuickSelect && onQuickSelect(primaryKey, tag.Value)}
-                aria-pressed={isActive}
-              >
-                {tag.Name}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* 唤起抽屉按钮 */}
-        <button
-          type="button"
-          className={`${styles.drawerTriggerBtn} ${
-            activeCount > 0 ? styles.hasActive : ""
-          }`}
-          onClick={handleOpenDrawer}
-          aria-label={`打开筛选面板，当前已选 ${activeCount} 项`}
-        >
-          <ControlOutlined />
-          <span>筛选</span>
-          {activeCount > 0 && <span className={styles.badge}>{activeCount}</span>}
-        </button>
-      </div>
-
-      {/* 第 2 行：已选条件状态栏（仅在有已选条件时展开，整行展示，右侧固定清空按钮） */}
-      {activeCount > 0 && (
-        <div className={styles.activeBar}>
-          <div className={styles.chipsScroll}>
-            {activeChips.map((chip) => (
-              <button
-                key={`chip-mob-${chip.key}`}
-                type="button"
-                className={styles.activeChip}
-                onClick={() => onRemoveChip(chip.key)}
-                disabled={isPending}
-                title={`取消 ${chip.label}: ${chip.name}`}
-              >
-                <span className={styles.chipText}>
-                  {chip.label}: {chip.name}
-                </span>
-                <CloseOutlined className={styles.chipClose} />
-              </button>
-            ))}
+              return (
+                <button
+                  key={`quick-${primaryKey}-${tag.Value}-${index}`}
+                  type="button"
+                  className={`${styles.quickTag} ${isActive ? styles.active : ""}`}
+                  disabled={isPending}
+                  onClick={() => onQuickSelect && onQuickSelect(primaryKey, tag.Value)}
+                  aria-pressed={isActive}
+                >
+                  {tag.Name}
+                </button>
+              );
+            })}
           </div>
 
+          {/* 唤起抽屉按钮 */}
           <button
             type="button"
-            className={styles.clearBtn}
-            onClick={onReset}
-            disabled={isPending}
-            aria-label="清空所有筛选"
+            className={`${styles.drawerTriggerBtn} ${
+              activeCount > 0 ? styles.hasActive : ""
+            }`}
+            onClick={handleOpenDrawer}
+            aria-label={`打开筛选面板，当前已选 ${activeCount} 项`}
           >
-            <DeleteOutlined />
-            <span>清空</span>
+            <ControlOutlined />
+            <span>筛选</span>
+            {activeCount > 0 && <span className={styles.badge}>{activeCount}</span>}
           </button>
         </div>
       )}

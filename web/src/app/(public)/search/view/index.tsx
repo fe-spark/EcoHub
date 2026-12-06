@@ -9,6 +9,7 @@ import {
   CloseCircleFilled,
   CloseOutlined,
   FireOutlined,
+  RightOutlined,
   SearchOutlined,
   UnorderedListOutlined,
 } from "@ant-design/icons";
@@ -35,13 +36,9 @@ const SEARCH_VIEW_MODE_KEY = "ecohub_search_view_mode";
 const FOCUS_SEARCH_EVENT = "ecohub:focus-search";
 
 function focusVisibleSearchInput(el: HTMLInputElement | null) {
-  if (!el) {
-    return false;
-  }
+  if (!el) return false;
   const rect = el.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) {
-    return false;
-  }
+  if (rect.width <= 0 || rect.height <= 0) return false;
   el.focus();
   return document.activeElement === el;
 }
@@ -54,9 +51,7 @@ function getInitialHistory(): string[] {
     const stored = localStorage.getItem(SEARCH_HISTORY_KEY);
     if (stored) {
       const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed)) {
-        return parsed.slice(0, 8);
-      }
+      if (Array.isArray(parsed)) return parsed.slice(0, 8);
     }
   } catch {}
   return [];
@@ -89,25 +84,20 @@ function subscribeViewMode(callback: () => void) {
 
 function getViewModeSnapshot(): "grid" | "detail" {
   if (typeof window === "undefined") return "grid";
-  const stored = localStorage.getItem(SEARCH_VIEW_MODE_KEY);
-  return stored === "detail" ? "detail" : "grid";
+  return localStorage.getItem(SEARCH_VIEW_MODE_KEY) === "detail" ? "detail" : "grid";
 }
 
 const SORT_OPTIONS = [
-  { key: "", label: "综合相关度" },
-  { key: "hits", label: "最多播放" },
-  { key: "latest", label: "最近更新" },
-  { key: "score", label: "最高评分" },
-  { key: "year", label: "上映年份" },
+  { key: "", label: "综合" },
+  { key: "hits", label: "热播" },
+  { key: "latest", label: "最新" },
+  { key: "score", label: "高分" },
+  { key: "year", label: "年份" },
 ];
 
 function buildSearchPath(keyword: string, sort: string) {
-  const params = new URLSearchParams({
-    search: keyword,
-  });
-  if (sort) {
-    params.set("sort", sort);
-  }
+  const params = new URLSearchParams({ search: keyword });
+  if (sort) params.set("sort", sort);
   return `/search?${params.toString()}`;
 }
 
@@ -143,7 +133,11 @@ export default function SearchPageView({
     }
   }, [rawHistory]);
 
-  const viewMode = useSyncExternalStore<"grid" | "detail">(subscribeViewMode, getViewModeSnapshot, () => "grid");
+  const viewMode = useSyncExternalStore<"grid" | "detail">(
+    subscribeViewMode,
+    getViewModeSnapshot,
+    () => "grid",
+  );
   const {
     activeSort,
     list,
@@ -157,27 +151,19 @@ export default function SearchPageView({
   useEffect(() => {
     const onFocusSearch = () => {
       const el = inputRef.current;
-      if (!focusVisibleSearchInput(el) || !el) {
-        return;
-      }
-      if (el.value) {
-        el.select();
-      }
+      if (!focusVisibleSearchInput(el) || !el) return;
+      if (el.value) el.select();
     };
     window.addEventListener(FOCUS_SEARCH_EVENT, onFocusSearch);
     return () => window.removeEventListener(FOCUS_SEARCH_EVENT, onFocusSearch);
   }, []);
 
   useEffect(() => {
-    if (isNavigating || keyword.trim()) {
-      return;
-    }
+    if (isNavigating || keyword.trim()) return;
     let frame = 0;
     let tries = 0;
     const tryFocus = () => {
-      if (focusVisibleSearchInput(inputRef.current)) {
-        return;
-      }
+      if (focusVisibleSearchInput(inputRef.current)) return;
       if (tries < 8) {
         tries += 1;
         frame = window.requestAnimationFrame(tryFocus);
@@ -187,37 +173,24 @@ export default function SearchPageView({
     return () => window.cancelAnimationFrame(frame);
   }, [isNavigating, keyword]);
 
-  useEffect(() => {
-    const trimmed = keyword.trim();
-    if (!trimmed) return;
-    const currentList = getInitialHistory();
-    const nextHistory = [
-      trimmed,
-      ...currentList.filter((item) => item !== trimmed),
-    ].slice(0, 8);
-    try {
-      localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(nextHistory));
-      window.dispatchEvent(new Event("ecohub:search-history"));
-    } catch {}
-  }, [keyword]);
-
   const saveHistory = (kw: string) => {
     const trimmed = kw.trim();
     if (!trimmed) return;
-    const currentList = getInitialHistory();
-    const nextHistory = [
-      trimmed,
-      ...currentList.filter((item) => item !== trimmed),
-    ].slice(0, 8);
+    const nextHistory = [trimmed, ...getInitialHistory().filter((item) => item !== trimmed)].slice(0, 8);
     try {
       localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(nextHistory));
       window.dispatchEvent(new Event("ecohub:search-history"));
     } catch {}
   };
 
+  useEffect(() => {
+    if (keyword.trim()) {
+      saveHistory(keyword);
+    }
+  }, [keyword]);
+
   const removeHistoryItem = (target: string) => {
-    const currentList = getInitialHistory();
-    const nextHistory = currentList.filter((item) => item !== target);
+    const nextHistory = getInitialHistory().filter((item) => item !== target);
     try {
       localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(nextHistory));
       window.dispatchEvent(new Event("ecohub:search-history"));
@@ -234,12 +207,12 @@ export default function SearchPageView({
   const executeSearch = (targetKeyword: string) => {
     const trimmed = targetKeyword.trim();
     if (!trimmed) {
-      message.warning("请输入搜索关键词");
+      message.warning("请输入关键词");
       return;
     }
     setSearchKeyword(trimmed);
     saveHistory(trimmed);
-    navigate(buildSearchPath(trimmed, activeSort || sort), "搜索加载中...");
+    navigate(buildSearchPath(trimmed, activeSort || sort), "搜索中...");
   };
 
   const handlePageChange = (nextPage: number) => {
@@ -267,130 +240,169 @@ export default function SearchPageView({
     } catch {}
   };
 
+  const trimmedKeyword = keyword.trim();
+  const isDiscoveryMode = !trimmedKeyword;
   const totalCount = page?.total ?? list.length ?? 0;
   const hasResults = Array.isArray(list) && list.length > 0;
-  const displayHotList =
-    Array.isArray(hotKeywords) && hotKeywords.length > 0
-      ? hotKeywords
-      : HOT_KEYWORDS;
+  const displayHotList = Array.isArray(hotKeywords) && hotKeywords.length > 0 ? hotKeywords : HOT_KEYWORDS;
 
-  return (
-    <div className={styles.container}>
-      <div className={styles.searchBar}>
-        <div className={styles.searchInputBox}>
-          <SearchOutlined className={styles.inputIcon} />
-          <input
-            ref={inputRef}
-            type="text"
-            placeholder="搜索电影、剧集、动漫、综艺、主演、导演..."
-            value={searchKeyword}
-            onChange={(e) => setSearchKeyword(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && executeSearch(searchKeyword)}
-            aria-label="搜索影视内容"
-            autoComplete="off"
-          />
-          {searchKeyword && (
-            <button
-              type="button"
-              className={styles.clearBtn}
-              onClick={() => setSearchKeyword("")}
-              aria-label="清空输入"
-            >
-              <CloseCircleFilled />
-            </button>
-          )}
-        </div>
-        <Button
-          type="primary"
-          className={styles.searchSubmitBtn}
-          onClick={() => executeSearch(searchKeyword)}
-        >
-          搜索
-        </Button>
+  const searchInputBar = (
+    <div className={styles.searchBar}>
+      <div className={styles.searchInputBox}>
+        <SearchOutlined className={styles.inputIcon} />
+        <input
+          ref={inputRef}
+          type="text"
+          placeholder="片名 / 主演 / 导演"
+          value={searchKeyword}
+          onChange={(e) => setSearchKeyword(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && executeSearch(searchKeyword)}
+          aria-label="搜索影视"
+          autoComplete="off"
+        />
+        {searchKeyword && (
+          <button
+            type="button"
+            className={styles.clearBtn}
+            onClick={() => setSearchKeyword("")}
+            aria-label="清空"
+          >
+            <CloseCircleFilled />
+          </button>
+        )}
       </div>
+      <Button
+        type="primary"
+        className={styles.searchSubmitBtn}
+        onClick={() => executeSearch(searchKeyword)}
+      >
+        搜索
+      </Button>
+    </div>
+  );
 
-      {/* 输入框下方的快捷推荐与历史栏 */}
-      {(history.length > 0 || displayHotList.length > 0) && (
-        <section className={styles.quickBar} aria-label="快捷搜索建议">
-          {history.length > 0 && (
-            <div className={styles.quickRow}>
-              <span className={styles.quickRowLabel}>
-                <ClockCircleOutlined /> 搜索历史:
+  // 未输入关键词：探索发现态
+  if (isDiscoveryMode) {
+    return (
+      <div className={styles.discoveryStage}>
+        <div className={styles.discoveryHero}>
+          <span className={styles.discoveryIcon}>
+            <SearchOutlined />
+          </span>
+          <h1 className={styles.discoveryTitle}>影视搜索</h1>
+        </div>
+
+        {searchInputBar}
+
+        {history.length > 0 && (
+          <section className={styles.historySection} aria-label="搜索历史">
+            <div className={styles.blockHeader}>
+              <span className={styles.blockLabel}>
+                <ClockCircleOutlined />
+                <span>最近搜索</span>
               </span>
-              <div className={styles.chipRow}>
-                {history.map((item) => (
-                  <span key={item} className={styles.historyChip}>
-                    <button
-                      type="button"
-                      className={styles.chipText}
-                      onClick={() => executeSearch(item)}
-                    >
-                      {item}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.chipDeleteBtn}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeHistoryItem(item);
-                      }}
-                      title="删除记录"
-                      aria-label={`删除 ${item} 搜索记录`}
-                    >
-                      <CloseOutlined />
-                    </button>
-                  </span>
-                ))}
-                <button
-                  type="button"
-                  className={styles.clearHistoryLink}
-                  onClick={clearHistory}
-                  title="清空所有历史"
-                >
-                  <ClearOutlined /> 清空
-                </button>
-              </div>
+              <button
+                type="button"
+                className={styles.clearHistoryLink}
+                onClick={clearHistory}
+                title="清空"
+              >
+                <ClearOutlined />
+                <span>清空</span>
+              </button>
             </div>
-          )}
-
-          {displayHotList.length > 0 && (
-            <div className={styles.quickRow}>
-              <span className={styles.quickRowLabel}>
-                <FireOutlined className={styles.fireIcon} /> 热门推荐:
-              </span>
-              <div className={styles.chipRow}>
-                {displayHotList.map((item, idx) => (
+            <div className={styles.chipRow}>
+              {history.map((item) => (
+                <span key={item} className={styles.historyChip}>
                   <button
                     type="button"
-                    key={item}
-                    className={`${styles.chip} ${styles.hotChip}`}
+                    className={styles.chipText}
                     onClick={() => executeSearch(item)}
                   >
-                    <span className={styles.rankNum}>{idx + 1}</span>
                     {item}
                   </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      <div className={styles.sourceBlock}>
-        <header className={styles.resultHeader}>
-          <div className={styles.resultSummary}>
-            {keyword ? (
-              <>
-                <h1 className={styles.resultTitle}>
-                  &ldquo;<span className={styles.keywordHighlight}>{keyword}</span>&rdquo; 的搜索结果
-                </h1>
-                <span className={styles.totalBadge}>
-                  {listLoading ? "正在搜索..." : `共 ${totalCount} 部作品`}
+                  <button
+                    type="button"
+                    className={styles.chipDeleteBtn}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeHistoryItem(item);
+                    }}
+                    aria-label={`删除 ${item}`}
+                  >
+                    <CloseOutlined />
+                  </button>
                 </span>
-              </>
-            ) : (
-              <h1 className={styles.resultTitle}>影视搜索</h1>
-            )}
+              ))}
+            </div>
+          </section>
+        )}
+
+        {displayHotList.length > 0 && (
+          <section className={styles.hotBoard} aria-label="热搜风云榜">
+            <div className={styles.blockHeader}>
+              <span className={styles.blockLabel}>
+                <FireOutlined className={styles.fireIcon} />
+                <span>热搜榜</span>
+              </span>
+            </div>
+            <div className={styles.hotGrid}>
+              {displayHotList.map((item, idx) => (
+                <button
+                  type="button"
+                  key={item}
+                  className={styles.hotCard}
+                  onClick={() => executeSearch(item)}
+                >
+                  <span className={styles.hotLeft}>
+                    <span className={`${styles.rankNum} ${idx < 3 ? styles[`rankTop${idx + 1}`] : ""}`}>
+                      {idx + 1}
+                    </span>
+                    <span className={styles.hotName}>{item}</span>
+                  </span>
+                  <RightOutlined className={styles.hotArrow} />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    );
+  }
+
+  // 有关键词：结果展示态（直接聚焦搜索结果）
+  return (
+    <div className={styles.container}>
+      {searchInputBar}
+
+      <header className={styles.resultHeader}>
+        <div className={styles.resultSummary}>
+          <h1 className={styles.resultTitle}>
+            <span className={styles.keywordHighlight}>{keyword}</span>
+          </h1>
+          <span className={styles.totalBadge}>
+            {listLoading ? "搜索中..." : `${totalCount} 部`}
+          </span>
+        </div>
+
+        <div className={styles.headerControls}>
+          <div className={styles.sortBar} aria-label="排序">
+            {SORT_OPTIONS.map((opt) => {
+              const isActive =
+                (opt.key === "" && (!activeSort || activeSort === "relevance")) ||
+                opt.key === activeSort;
+              return (
+                <button
+                  type="button"
+                  key={opt.key}
+                  className={`${styles.sortChip} ${isActive ? styles.active : ""}`}
+                  aria-pressed={isActive}
+                  onClick={() => changeSort(opt.key)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
 
           {hasResults && (
@@ -399,47 +411,24 @@ export default function SearchPageView({
                 type="button"
                 className={`${styles.modeBtn} ${viewMode === "grid" ? styles.active : ""}`}
                 onClick={() => toggleViewMode("grid")}
-                title="海报网格视图"
-                aria-label="海报网格视图"
+                title="网格"
+                aria-label="网格视图"
               >
                 <AppstoreOutlined />
-                <span>海报</span>
               </button>
               <button
                 type="button"
                 className={`${styles.modeBtn} ${viewMode === "detail" ? styles.active : ""}`}
                 onClick={() => toggleViewMode("detail")}
-                title="图文详情视图"
-                aria-label="图文详情视图"
+                title="详情"
+                aria-label="详情视图"
               >
                 <UnorderedListOutlined />
-                <span>详情</span>
               </button>
             </div>
           )}
-        </header>
-
-      </div>
-
-      {/* 排序筛选栏 */}
-      {keyword && (
-        <div className={styles.sortBar} aria-label="排序方式">
-          {SORT_OPTIONS.map((opt) => {
-            const isActive = (opt.key === "" && (!activeSort || activeSort === "relevance")) || opt.key === activeSort;
-            return (
-              <button
-                type="button"
-                key={opt.key}
-                className={`${styles.sortChip} ${isActive ? styles.active : ""}`}
-                aria-pressed={isActive}
-                onClick={() => changeSort(opt.key)}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
         </div>
-      )}
+      </header>
 
       <SearchResultPanel
         keyword={keyword}

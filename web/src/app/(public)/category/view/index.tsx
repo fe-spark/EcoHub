@@ -1,25 +1,33 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Empty } from "antd";
+import {
+  FireOutlined,
+  LeftOutlined,
+  RightOutlined,
+  SlidersOutlined,
+  SyncOutlined,
+  ThunderboltOutlined,
+} from "@ant-design/icons";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import FilmList from "@/components/public/FilmList";
 import EmptyCollectGuide from "@/components/public/EmptyCollectGuide";
-import {
-  AppstoreOutlined,
-  ClockCircleOutlined,
-  CompassOutlined,
-  FireOutlined,
-  RightOutlined,
-  SyncOutlined,
-} from "@ant-design/icons";
 import styles from "./index.module.less";
+
+interface CategoryChild {
+  id: number | string;
+  pid?: number | string;
+  name: string;
+  show?: boolean;
+}
 
 interface CategoryData {
   title?: {
     id?: number | string;
     name?: string;
     pid?: number;
+    children?: CategoryChild[];
   };
   indexReady?: boolean;
   content?: {
@@ -27,6 +35,114 @@ interface CategoryData {
     top?: any[];
     recent?: any[];
   };
+}
+
+/**
+ * 二级类别单行轨道：支持横向滚动、两端溢出渐隐提示及左右箭头点击滚动。
+ */
+function SubCategoryRail({
+  subCategories,
+  onSelect,
+}: {
+  subCategories: CategoryChild[];
+  onSelect: (childId: number | string) => void;
+}) {
+  const navRef = useRef<HTMLElement | null>(null);
+  const [scrollState, setScrollState] = useState({ canLeft: false, canRight: false });
+
+  useEffect(() => {
+    const navEl = navRef.current;
+    if (!navEl) {
+      return;
+    }
+
+    const syncOverflow = () => {
+      const canLeft = navEl.scrollLeft > 2;
+      const canRight = navEl.scrollWidth - navEl.clientWidth - navEl.scrollLeft > 2;
+      setScrollState((prev) =>
+        prev.canLeft === canLeft && prev.canRight === canRight ? prev : { canLeft, canRight },
+      );
+    };
+
+    syncOverflow();
+    navEl.addEventListener("scroll", syncOverflow, { passive: true });
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", syncOverflow);
+      return () => {
+        navEl.removeEventListener("scroll", syncOverflow);
+        window.removeEventListener("resize", syncOverflow);
+      };
+    }
+
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(navEl);
+    return () => {
+      navEl.removeEventListener("scroll", syncOverflow);
+      observer.disconnect();
+    };
+  }, [subCategories]);
+
+  const scrollByStep = (direction: -1 | 1) => {
+    const navEl = navRef.current;
+    if (!navEl) {
+      return;
+    }
+    const step = Math.max(180, Math.round(navEl.clientWidth * 0.65));
+    navEl.scrollBy({ left: direction * step, behavior: "smooth" });
+  };
+
+  const maskClass =
+    scrollState.canLeft && scrollState.canRight
+      ? styles.subNavMaskBoth
+      : scrollState.canRight
+        ? styles.subNavMaskRight
+        : scrollState.canLeft
+          ? styles.subNavMaskLeft
+          : "";
+
+  return (
+    <div className={styles.subNavWrap}>
+      {scrollState.canLeft && (
+        <button
+          type="button"
+          className={styles.scrollArrowBtn}
+          aria-label="向左滚动子分类"
+          onClick={() => scrollByStep(-1)}
+        >
+          <LeftOutlined />
+        </button>
+      )}
+
+      <nav
+        ref={navRef}
+        className={`${styles.subNav} ${maskClass}`}
+        aria-label="子分类快捷入口"
+      >
+        {subCategories.map((child) => (
+          <button
+            key={child.id}
+            type="button"
+            className={styles.subNavBtn}
+            onClick={() => onSelect(child.id)}
+          >
+            {child.name}
+          </button>
+        ))}
+      </nav>
+
+      {scrollState.canRight && (
+        <button
+          type="button"
+          className={styles.scrollArrowBtn}
+          aria-label="向右查看更多子分类"
+          onClick={() => scrollByStep(1)}
+        >
+          <RightOutlined />
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default function CategoryPageView({
@@ -39,131 +155,123 @@ export default function CategoryPageView({
   const { title, content, indexReady } = data || {};
   const { navigate } = useContentNavigate();
   const categoryName = title?.name || "分类";
-  const hasMovies =
-    (Array.isArray(content?.news) && content.news.length > 0) ||
-    (Array.isArray(content?.top) && content.top.length > 0) ||
-    (Array.isArray(content?.recent) && content.recent.length > 0);
   const isIndexNotReady = indexReady === false;
 
-  const handleNavigate = (url: string, label: string = "页面加载中") => {
-    navigate(url, label);
-  };
+  const newsList = Array.isArray(content?.news) ? content.news : [];
+  const topList = Array.isArray(content?.top) ? content.top : [];
+  const recentList = Array.isArray(content?.recent) ? content.recent : [];
+  const hasMovies = newsList.length > 0 || topList.length > 0 || recentList.length > 0;
+
+  const subCategories = (Array.isArray(title?.children) ? title.children : []).filter(
+    (child) => child && child.show !== false && Number(child.id) > 0,
+  );
 
   const renderSection = (
     titleStr: string,
-    subtitleStr: string,
     icon: React.ReactNode,
-    list: any[] | undefined,
+    list: any[],
     sort: string,
+    options?: { mobileScroll?: boolean; showRankBadge?: boolean; actionLabel?: string },
   ) => {
-    const safeList = Array.isArray(list) ? list : [];
-    if (safeList.length === 0) {
+    if (list.length === 0) {
       return null;
     }
     return (
       <section className={styles.section} aria-label={titleStr}>
         <div className={styles.sectionHeader}>
-          <div className={styles.titleArea}>
-            <div className={styles.titleMain}>
-              <span className={styles.iconBadge}>{icon}</span>
-              <h2 className={styles.titleText}>{titleStr}</h2>
-            </div>
-            <span className={styles.subtitleText}>{subtitleStr}</span>
+          <div className={styles.titleMain}>
+            <span className={styles.sectionIcon}>{icon}</span>
+            <h2 className={styles.titleText}>{titleStr}</h2>
           </div>
           <button
             type="button"
-            className={styles.moreBtn}
+            className={styles.moreLink}
             onClick={() =>
-              handleNavigate(
-                `/category/filter?pid=${encodeURIComponent(pid)}&sort=${sort}`,
-                "片库检索中...",
+              navigate(
+                `/category/filter?pid=${encodeURIComponent(pid)}&Sort=${encodeURIComponent(sort)}`,
+                "片库加载中...",
               )
             }
           >
-            <span>查看全部</span>
+            <span>{options?.actionLabel || "更多"}</span>
             <RightOutlined className={styles.arrowIcon} />
           </button>
         </div>
-        <FilmList list={safeList} col={6} />
+        <FilmList
+          list={list}
+          col={6}
+          mobileScroll={options?.mobileScroll}
+          showRankBadge={options?.showRankBadge}
+        />
       </section>
     );
   };
 
   return (
     <div className={styles.container}>
-      {/* 专区 Hero 头部 */}
-      <header className={styles.heroHeader}>
-        <div className={styles.heroGlow} aria-hidden />
-        <div className={styles.heroContent}>
-          <div className={styles.heroMeta}>
-            <span className={styles.eyebrow}>
-              <CompassOutlined className={styles.eyebrowIcon} />
-              <span>专区精选</span>
-            </span>
-            <h1 className={styles.heroTitle}>{categoryName}专区</h1>
-          </div>
+      {/* 频道页头：桌面端标题、单行子分类胶囊与全部片库按钮保持同一水平行 */}
+      <header className={styles.channelBar}>
+        <h1 className={styles.channelTitle}>{categoryName}</h1>
 
-          <div className={styles.tabSwitcher}>
-            <button
-              type="button"
-              className={`${styles.tabBtn} ${styles.active}`}
-              onClick={() =>
-                handleNavigate(`/category?pid=${encodeURIComponent(pid)}`, "分类专区加载中...")
-              }
-            >
-              <AppstoreOutlined />
-              <span>精选推荐</span>
-            </button>
-            <button
-              type="button"
-              className={styles.tabBtn}
-              onClick={() =>
-                handleNavigate(`/category/filter?pid=${encodeURIComponent(pid)}`, "片库加载中...")
-              }
-            >
-              <CompassOutlined />
-              <span>全量片库</span>
-            </button>
-          </div>
+        {hasMovies && subCategories.length > 0 && (
+          <SubCategoryRail
+            key={pid}
+            subCategories={subCategories}
+            onSelect={(childId) =>
+              navigate(
+                `/category/filter?pid=${encodeURIComponent(pid)}&Category=${encodeURIComponent(String(childId))}`,
+                "片库筛选中...",
+              )
+            }
+          />
+        )}
+
+        <div className={styles.channelActions}>
+          <button
+            type="button"
+            className={styles.libraryBtn}
+            onClick={() =>
+              navigate(`/category/filter?pid=${encodeURIComponent(pid)}`, "片库加载中...")
+            }
+          >
+            <SlidersOutlined />
+            <span>全部片库</span>
+            <RightOutlined className={styles.modeArrow} />
+          </button>
         </div>
       </header>
 
-      {/* 3 大精选专题板块或空态引导 */}
+      {/* 内容板块 */}
       <div className={styles.content}>
         {hasMovies ? (
           <>
-            {renderSection(
-              "最新上映",
-              "院线精选与全网新上线内容",
-              <ClockCircleOutlined />,
-              content?.news,
-              "year",
-            )}
-            {renderSection(
-              "热度排行",
-              "全网高评分与观众热门推荐榜",
-              <FireOutlined />,
-              content?.top,
-              "hits",
-            )}
+            {renderSection("最新上映", <ThunderboltOutlined />, newsList.slice(0, 12), "year", {
+              mobileScroll: true,
+              actionLabel: "更多",
+            })}
+            {renderSection("热度排行", <FireOutlined />, topList.slice(0, 12), "hits", {
+              mobileScroll: true,
+              showRankBadge: true,
+              actionLabel: "完整榜单",
+            })}
             {renderSection(
               "最近更新",
-              "最新收录与更新进度追踪",
               <SyncOutlined />,
-              content?.recent,
+              recentList.slice(0, 18),
               "update_stamp",
+              { actionLabel: "全部" },
             )}
           </>
         ) : isIndexNotReady ? (
           <EmptyCollectGuide
             compact
-            badgeText={`${categoryName} · 片库待采集`}
-            title="片库尚未同步 · 从开启采集开始"
-            description={`当前「${categoryName}」分类已就绪，但片库检索索引尚未构建。前往采集中心同步片源后，即可浏览最新上映与热门榜单。`}
+            badgeText={`${categoryName} · 待采集`}
+            title="片库尚未同步"
+            description={`前往采集中心同步「${categoryName}」片源后即可浏览。`}
           />
         ) : (
           <div className={styles.emptyState}>
-            <Empty description={`当前「${categoryName}」分类下暂无影片`} />
+            <Empty description={`「${categoryName}」暂无影片`} />
           </div>
         )}
       </div>

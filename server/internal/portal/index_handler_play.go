@@ -2,6 +2,7 @@ package portal
 
 import (
 	"net/url"
+	"server/internal/film/catalog"
 	"server/internal/mediaproxy"
 	"server/internal/repobase"
 	"server/internal/sourcecatalog"
@@ -136,9 +137,20 @@ func (h *IndexHandler) FilmPlayInfo(c *gin.Context) {
 		}
 	}
 
+	breadcrumb := catalog.ResolvePublicBreadcrumb(
+		primarySourceID,
+		detail.SourceId,
+		detail.RawPid,
+		detail.RawCid,
+		detail.Pid,
+		detail.Cid,
+		detail.CName,
+	)
+
 	logSlowIndexStep("FilmPlayInfo.total", totalStartedAt, "id", id)
 	dto.Success(gin.H{
 		"detail":          mediaproxy.WrapMovieDetailVo(detail),
+		"breadcrumb":      breadcrumb,
 		"current":         currentPlay,
 		"currentPlayFrom": playFrom,
 		"currentEpisode":  episode,

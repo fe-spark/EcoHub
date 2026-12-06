@@ -1,145 +1,260 @@
 .container {
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  animation: page-entry 0.36s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toolbarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--public-border-1);
+}
+
+.titleGroup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.titleIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: rgba(var(--primary-color-rgb), 0.14);
+  color: var(--primary-color);
+  font-size: 16px;
 }
 
 .title {
-  font-size: 28px;
-  font-weight: bold;
+  margin: 0;
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 900;
   color: var(--public-text-1);
-  margin-bottom: 30px;
-  border-bottom: 2px solid var(--public-border-3);
-  padding-bottom: 12px;
+  letter-spacing: -0.02em;
 }
 
-.historyList {
+.controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filterBox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--public-surface-2);
+  border: 1px solid var(--public-border-2);
+
+  &:focus-within {
+    border-color: var(--primary-color);
+  }
+
+  .filterIcon {
+    font-size: 13px;
+    color: var(--public-text-4);
+  }
+
+  input {
+    width: 120px;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--public-text-1);
+    font-size: 13px;
+
+    &::placeholder {
+      color: var(--public-text-5);
+    }
+  }
+}
+
+.deviceSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--public-surface-2);
+  border: 1px solid var(--public-border-2);
+}
+
+.deviceBtn {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--public-text-3);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.18s ease;
+
+  &:hover:not(.active) {
+    color: var(--public-text-1);
+  }
+
+  &.active {
+    background: var(--primary-color);
+    color: var(--public-on-accent);
+  }
+}
+
+.clearAllBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 77, 79, 0.32);
+  background: rgba(255, 77, 79, 0.08);
+  color: #ff4d4f;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease;
+
+  &:hover {
+    background: rgba(255, 77, 79, 0.16);
+  }
+}
+
+.timeline {
   display: flex;
   flex-direction: column;
+  gap: 28px;
+}
+
+.groupSection {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.groupDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary-color);
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--public-text-1);
+}
+
+.groupCount {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--public-text-4);
+}
+
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
 
-.historyItem {
+.emptyBox {
   display: flex;
-  background: var(--public-surface-3);
-  border: 1px solid var(--public-border-3);
-  border-radius: 12px;
-  padding: 12px;
-  gap: 20px;
-  position: relative;
-  transition: all 0.2s;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 72px 24px;
+  border-radius: 20px;
+  background: var(--public-surface-1);
+  border: 1px solid var(--public-border-1);
+}
 
-  &:hover {
-    background: var(--public-surface-hover);
-    border-color: var(--public-border-2);
+.emptyIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(var(--primary-color-rgb), 0.12);
+  color: var(--primary-color);
+  font-size: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--public-text-2);
+}
+
+.emptyActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: none;
+  background: var(--primary-color);
+  color: var(--public-on-accent);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@keyframes page-entry {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
-
-  .poster {
-    width: 100px;
-    height: 140px;
-    flex: none;
-    border-radius: 8px;
-    object-fit: cover;
-    cursor: pointer;
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
+}
 
-  .info {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 8px;
-
-    h3 {
-      font-size: 18px;
-      margin: 0;
-      color: var(--public-text-1);
-      cursor: pointer;
-
-      &:hover {
-        color: #fa8c16;
-      }
-    }
-
-    .meta {
-      font-size: 13px;
-      color: var(--public-text-4);
-      display: flex;
-      gap: 16px;
-      align-items: center;
-
-      .deviceIcon {
-        font-size: 16px;
-        color: var(--public-text-6);
-      }
-    }
-
-    .progress {
-      font-size: 13px;
-      color: #fa8c16;
-    }
-
-    .episode {
-      font-size: 13px;
-      color: var(--public-text-5);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-
-      .sourceTag {
-        background: var(--primary-1);
-        color: #fa8c16;
-        border: 1px solid #ffd591;
-        padding: 0 6px;
-        border-radius: 4px;
-        font-size: 11px;
-        line-height: 18px;
-        font-weight: 500;
-      }
-    }
-  }
-
-  .deleteBtn {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    color: var(--public-text-6);
-    font-size: 18px;
-    cursor: pointer;
-    transition: color 0.2s;
-
-    &:hover {
-      color: #ff4d4f;
-    }
+@media (max-width: 1100px) {
+  .cardGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 768px) {
-  .title {
-    font-size: 20px;
+  .filterBox input {
+    width: 88px;
   }
 
-  .historyItem {
-    gap: 12px;
-    padding: 8px;
+  .clearText {
+    display: none;
+  }
 
-    .poster {
-      width: 80px;
-      height: 110px;
-    }
-
-    .info {
-      h3 {
-        font-size: 15px;
-      }
-
-      .meta {
-        font-size: 11px;
-        gap: 8px;
-      }
-
-      .progress,
-      .episode {
-        font-size: 11px;
-      }
-    }
+  .cardGrid {
+    grid-template-columns: 1fr;
+    gap: 10px;
   }
 }

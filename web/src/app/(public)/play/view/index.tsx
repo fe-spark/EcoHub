@@ -8,15 +8,12 @@ import { useAppMessage } from "@/lib/useAppMessage";
 import { readHistoryMap, writeHistoryMap } from "@/lib/historyStorage";
 import { buildPlayPath } from "@/lib/playNavigation";
 import { trackPageView } from "@/lib/track-page-view";
-import { readPreferEnabled, writePreferEnabled } from "@/lib/playPreferSettings";
-import {
-  pickBestProbeResult,
-  probePlaySources,
-  type SourceProbeResult,
-} from "@/lib/playSourceProbe";
+import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import RelatedFilmsSection from "./RelatedFilmsSection";
 import PlayHeaderCard from "./PlayHeaderCard";
 import PlaySidebar from "./PlaySidebar";
+import PlayTopStageBar from "./PlayTopStageBar";
+import { useSourcePrefer } from "./useSourcePrefer";
 import {
   formatLocalUpdateTime,
   formatActorNames,
@@ -41,6 +38,7 @@ export default function PlayPageView({
   emptyMessage,
 }: PlayPageViewProps) {
   const router = useRouter();
+  const { navigate } = useContentNavigate();
   const { message } = useAppMessage();
   const initialPlaybackState = buildInitialPlaybackState(data, initialTime);
 
@@ -55,54 +53,26 @@ export default function PlayPageView({
     initialPlaybackState.playInitialTime,
   );
   const [autoplay, setAutoplay] = useState(true);
+  const [theaterMode, setTheaterMode] = useState(false);
   const [playerError, setPlayerError] = useState(false);
-  // 当前视频的真实宽高比（"宽 / 高"）。换集时保留上一集的值，直到新视频的元数据到达，
-  // 避免先跳回 16:9 再跳到新比例。
   const [videoAspect, setVideoAspect] = useState<string | null>(null);
-  const handleVideoSize = useCallback((width: number, height: number) => {
-    setVideoAspect(`${width} / ${height}`);
-  }, []);
   const [isSourceMenuOpen, setIsSourceMenuOpen] = useState(false);
   const [openingRelatedId, setOpeningRelatedId] = useState("");
-  const [preferEnabled, setPreferEnabled] = useState(false);
-  const [preferBootstrapped, setPreferBootstrapped] = useState(false);
-  const [isProbing, setIsProbing] = useState(false);
-  const [probeReady, setProbeReady] = useState(false);
-  const [probeBySourceId, setProbeBySourceId] = useState<Record<string, SourceProbeResult>>(
-    {},
-  );
-  const [probingSourceIds, setProbingSourceIds] = useState<string[]>([]);
-  const [preferredSourceId, setPreferredSourceId] = useState("");
 
   const activeEpRef = useRef<HTMLDivElement>(null);
   const activeTabRef = useRef<HTMLDivElement>(null);
   const sourceTabsRef = useRef<HTMLDivElement>(null);
   const episodeListRef = useRef<HTMLDivElement>(null);
   const sourceMenuRef = useRef<HTMLDivElement>(null);
-  const manualSourceLockRef = useRef(false);
-  const preferRunIdRef = useRef(0);
-  const preferAbortRef = useRef<AbortController | null>(null);
-  const playingSourceIdRef = useRef(playingSourceId);
-  const currentIndexRef = useRef(initialPlaybackState.current?.index ?? 0);
-  const playInitialTimeRef = useRef(initialPlaybackState.playInitialTime);
+  const reportedPlaybackKeys = useRef<Set<string>>(new Set());
 
   const currentFilm = data?.detail;
   const viewingSource = currentFilm?.list?.find((item: any) => item.id === viewingSourceId);
   const playingSource = currentFilm?.list?.find((item: any) => item.id === playingSourceId);
 
-  const reportedPlaybackKeys = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    playingSourceIdRef.current = playingSourceId;
-  }, [playingSourceId]);
-
-  useEffect(() => {
-    currentIndexRef.current = typeof current?.index === "number" ? current.index : 0;
-  }, [current?.index]);
-
-  useEffect(() => {
-    playInitialTimeRef.current = playInitialTime;
-  }, [playInitialTime]);
+  const handleVideoSize = useCallback((width: number, height: number) => {
+    setVideoAspect(`${width} / ${height}`);
+  }, []);
 
   const applyPlaybackSelection = useCallback(
     (nextSourceId: string, episodeIndex: number, currentPlay: any, nextInitialTime = 0) => {
@@ -115,175 +85,26 @@ export default function PlayPageView({
     [],
   );
 
-  const collectProbeTargets = useCallback(
-    (episodeIndex: number) => {
-      const sources = Array.isArray(currentFilm?.list) ? currentFilm.list : [];
-      return sources
-        .map((source: any) => {
-          const link = source?.linkList?.[episodeIndex]?.link;
-          if (!link) return null;
-          return {
-            sourceId: String(source.id),
-            url: String(link),
-            sourceName: String(source.name || source.id),
-            episodeItem: source.linkList[episodeIndex],
-          };
-        })
-        .filter(Boolean) as Array<{
-        sourceId: string;
-        url: string;
-        sourceName: string;
-        episodeItem: any;
-      }>;
-    },
-    [currentFilm],
-  );
-
-  const runSourcePrefer = useCallback(
-    async (options?: { force?: boolean; episodeIndex?: number }) => {
-      const force = Boolean(options?.force);
-      const episodeIndex =
-        typeof options?.episodeIndex === "number"
-          ? options.episodeIndex
-          : currentIndexRef.current;
-
-      if (!force && manualSourceLockRef.current) {
-        setProbeReady(true);
-        setIsProbing(false);
-        return;
-      }
-
-      const targets = collectProbeTargets(episodeIndex);
-      if (targets.length <= 1) {
-        setProbeBySourceId({});
-        setPreferredSourceId(targets[0]?.sourceId || "");
-        setProbeReady(true);
-        setIsProbing(false);
-        return;
-      }
-
-      preferAbortRef.current?.abort();
-      const controller = new AbortController();
-      preferAbortRef.current = controller;
-      const runId = preferRunIdRef.current + 1;
-      preferRunIdRef.current = runId;
-
-      setIsProbing(true);
-      setProbeBySourceId({});
-      setProbingSourceIds([]);
-
-      try {
-        const results = await probePlaySources(
-          targets.map((item) => ({ sourceId: item.sourceId, url: item.url })),
-          {
-            signal: controller.signal,
-            onStart: (sourceId) => {
-              if (runId !== preferRunIdRef.current) return;
-              setProbingSourceIds((prev) => (prev.includes(sourceId) ? prev : [...prev, sourceId]));
-            },
-            onResult: (result) => {
-              if (runId !== preferRunIdRef.current) return;
-              setProbingSourceIds((prev) => prev.filter((id) => id !== result.sourceId));
-              setProbeBySourceId((prev) => ({ ...prev, [result.sourceId]: result }));
-            },
-          },
-        );
-        if (runId !== preferRunIdRef.current) return;
-
-        const nextMap: Record<string, SourceProbeResult> = {};
-        results.forEach((item) => {
-          nextMap[item.sourceId] = item;
-        });
-        setProbeBySourceId(nextMap);
-
-        const best = pickBestProbeResult(results);
-        setPreferredSourceId(best?.sourceId || "");
-
-        if (best && best.sourceId !== playingSourceIdRef.current) {
-          const matched = targets.find((item) => item.sourceId === best.sourceId);
-          if (matched) {
-            applyPlaybackSelection(
-              matched.sourceId,
-              episodeIndex,
-              matched.episodeItem,
-              playInitialTimeRef.current,
-            );
-            router.replace(buildPlayPath(String(filmId), matched.sourceId, episodeIndex), {
-              scroll: false,
-            });
-            message.success(`已优选播放源：${matched.sourceName}`);
-          }
-        }
-      } catch (error) {
-        if ((error as DOMException)?.name === "AbortError") {
-          return;
-        }
-        console.warn("Source prefer failed:", error);
-      } finally {
-        if (runId === preferRunIdRef.current) {
-          setIsProbing(false);
-          setProbeReady(true);
-          setProbingSourceIds([]);
-        }
-      }
-    },
-    [applyPlaybackSelection, collectProbeTargets, filmId, message, router],
-  );
-
-  useEffect(() => {
-    const enabled = readPreferEnabled();
-    setPreferEnabled(enabled);
-    setPreferBootstrapped(true);
-    manualSourceLockRef.current = false;
-
-    if (!enabled) {
-      setProbeReady(true);
-      setIsProbing(false);
-      setPreferredSourceId("");
-      setProbeBySourceId({});
-      setProbingSourceIds([]);
-      return;
-    }
-
-    void runSourcePrefer({ force: true });
-
-    return () => {
-      preferAbortRef.current?.abort();
-    };
-    // 仅在切换影片时自动测速；开关/重测走显式 handler
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filmId]);
-
-  const handleTogglePrefer = useCallback(() => {
-    const next = !preferEnabled;
-    writePreferEnabled(next);
-    setPreferEnabled(next);
-    if (!next) {
-      preferAbortRef.current?.abort();
-      setIsProbing(false);
-      setProbeReady(true);
-      setPreferredSourceId("");
-      setProbeBySourceId({});
-      setProbingSourceIds([]);
-      return;
-    }
-    manualSourceLockRef.current = false;
-    void runSourcePrefer({ force: true });
-  }, [preferEnabled, runSourcePrefer]);
-
-  const handleRetestPrefer = useCallback(() => {
-    if (!preferEnabled || isProbing) return;
-    manualSourceLockRef.current = false;
-    void runSourcePrefer({ force: true });
-  }, [preferEnabled, isProbing, runSourcePrefer]);
-
-  const handleSkipPrefer = useCallback(() => {
-    manualSourceLockRef.current = true;
-    preferAbortRef.current?.abort();
-    setIsProbing(false);
-    setProbeReady(true);
-    setProbingSourceIds([]);
-  }, []);
+  const {
+    preferEnabled,
+    preferBootstrapped,
+    isProbing,
+    probeBySourceId,
+    probingSourceIds,
+    preferredSourceId,
+    holdPlayerForPrefer,
+    togglePrefer,
+    retestPrefer,
+    skipPrefer,
+    lockManualSource,
+  } = useSourcePrefer({
+    filmId,
+    currentFilm,
+    playingSourceId,
+    currentEpisodeIndex: current?.index ?? 0,
+    playInitialTime,
+    onApplyPlayback: applyPlaybackSelection,
+  });
 
   const handlePlayStart = useCallback(() => {
     setPlayerError(false);
@@ -309,12 +130,10 @@ export default function PlayPageView({
     (err?: any) => {
       console.warn("Playback error encountered on source:", playingSourceId, err);
       setPlayerError(true);
-      message.error("该视频源加载失败，请尝试切换其他播放源或重新加载。");
+      message.error("源加载失败，请切换线路重试");
     },
     [playingSourceId, message],
   );
-
-  const holdPlayerForPrefer = preferEnabled && (!probeReady || isProbing);
 
   const currentEpisodeKey =
     current && playingSourceId ? makeEpisodeKey(playingSourceId, current.index) : "";
@@ -375,7 +194,7 @@ export default function PlayPageView({
 
   const handlePlayNext = () => {
     if (!hasNext) {
-      message.info("已经是最后一集了");
+      message.info("已是最后一集");
       return;
     }
 
@@ -456,7 +275,7 @@ export default function PlayPageView({
           <div className={styles.emptyEyebrow}>Play Unavailable</div>
           <h1 className={styles.emptyTitle}>当前内容无法播放</h1>
           <p className={styles.emptyDescription}>
-            {emptyMessage || "未获取到影片播放数据，请返回上一页后重新尝试。"}
+            {emptyMessage || "未获取到影片播放数据，请返回重试。"}
           </p>
           <div className={styles.emptyActions}>
             <button
@@ -464,14 +283,14 @@ export default function PlayPageView({
               className={styles.emptyPrimaryAction}
               onClick={() => router.back()}
             >
-              返回上一页
+              返回
             </button>
             <button
               type="button"
               className={styles.emptySecondaryAction}
               onClick={() => router.push("/")}
             >
-              回到首页
+              首页
             </button>
           </div>
         </div>
@@ -480,20 +299,28 @@ export default function PlayPageView({
   }
 
   const localUpdateTime = formatLocalUpdateTime(currentFilm.localUpdateTime);
-  const filmScore = resolveFilmScore(currentFilm.descriptor);
-  const actorText = formatActorNames(currentFilm.descriptor.actor);
-  const remarks = String(currentFilm.descriptor.remarks || "").trim();
+  const descriptor = currentFilm.descriptor;
+  const filmScore = resolveFilmScore(descriptor);
+  const actorText = formatActorNames(descriptor?.actor);
+  const directorText = descriptor?.director
+    ? formatActorNames(descriptor.director)
+    : "";
+  const remarks = String(descriptor?.remarks || "").trim();
+  const cName = String(descriptor?.cName || "").trim();
+  const filmPid = Number(currentFilm.pid) || 0;
+  const filmCid = Number(currentFilm.cid) || 0;
+  const filmRawPid = Number(currentFilm.rawPid) || 0;
+  const filmRawCid = Number(currentFilm.rawCid) || 0;
 
   return (
     <div className={styles.container}>
       {openingRelatedId && (
         <div className={styles.pageOpeningMask}>
           <LoadingOutlined />
-          <span>正在重新加载影片...</span>
+          <span>加载中...</span>
         </div>
       )}
       <div className={styles.bgWrapper}>
-        {/* 播放页背景图来自动态视频资源，当前不走 next/image 优化链路 */}
         {currentFilm.picture ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img src={currentFilm.picture} className={styles.bgPoster} alt="background" />
@@ -501,20 +328,24 @@ export default function PlayPageView({
         <div className={styles.mask} />
       </div>
 
-      <div className={styles.mainContent}>
-        <div className={styles.leftColumn}>
-          <PlayHeaderCard
-            name={currentFilm.name}
-            remarks={remarks}
-            filmScore={filmScore}
-            localUpdateTime={localUpdateTime}
-            updateReason={currentFilm.updateReason}
-            cName={currentFilm.descriptor.cName}
-            year={currentFilm.descriptor.year}
-            area={currentFilm.descriptor.area}
-            actorText={actorText}
-          />
+      {/* 顶部舞台栏：首页 > 一级大类 > 二级分类 > 片名/集数 + 剧场宽屏开关 */}
+      <PlayTopStageBar
+        breadcrumb={data?.breadcrumb}
+        filmPid={filmPid}
+        filmCid={filmCid}
+        filmRawPid={filmRawPid}
+        filmRawCid={filmRawCid}
+        cName={cName}
+        filmName={currentFilm.name}
+        episodeName={current?.episode}
+        theaterMode={theaterMode}
+        onToggleTheater={() => setTheaterMode((prev) => !prev)}
+        onNavigate={navigate}
+      />
 
+      {/* 首屏核心剧场区：左播放器 + 右选集 */}
+      <div className={`${styles.mainContent} ${theaterMode ? styles.theaterLayout : ""}`}>
+        <div className={styles.leftColumn}>
           <div
             className={`${styles.playerWrapper} ${playerError ? styles.isPlayerError : ""}`}
             style={videoAspect ? ({ "--video-aspect": videoAspect } as React.CSSProperties) : undefined}
@@ -527,11 +358,11 @@ export default function PlayPageView({
                     <span />
                     <span />
                   </div>
-                  <div className={styles.preferTitle}>正在测速</div>
+                  <div className={styles.preferTitle}>线路测速中</div>
                   <div className={styles.preferHint}>自动选择最快线路</div>
                   {preferBootstrapped ? (
-                    <button type="button" className={styles.preferSkip} onClick={handleSkipPrefer}>
-                      跳过，直接播放
+                    <button type="button" className={styles.preferSkip} onClick={skipPrefer}>
+                      跳过
                     </button>
                   ) : null}
                 </div>
@@ -569,6 +400,7 @@ export default function PlayPageView({
           visibleActiveEpisodeKey={visibleActiveEpisodeKey}
           currentEpisodeKey={currentEpisodeKey}
           autoplay={autoplay}
+          theaterMode={theaterMode}
           preferEnabled={preferEnabled}
           isProbing={isProbing}
           probingSourceIds={probingSourceIds}
@@ -588,30 +420,35 @@ export default function PlayPageView({
             setIsSourceMenuOpen(false);
           }}
           onSelectEpisode={(sourceId, index, item) => {
-            manualSourceLockRef.current = true;
-            preferAbortRef.current?.abort();
-            setIsProbing(false);
-            setProbeReady(true);
+            lockManualSource();
             applyPlaybackSelection(sourceId, index, item);
             router.replace(buildPlayPath(String(filmId), sourceId, index), {
               scroll: false,
             });
           }}
           onToggleAutoplay={() => setAutoplay(!autoplay)}
-          onTogglePrefer={handleTogglePrefer}
-          onRetestPrefer={handleRetestPrefer}
+          onTogglePrefer={togglePrefer}
+          onRetestPrefer={retestPrefer}
           onPlayNext={handlePlayNext}
         />
       </div>
 
-      <div className={styles.infoArea}>
-        <div className={styles.introHeading}>剧情简介</div>
-        <div className={styles.intro}>
-          {currentFilm.descriptor.content
-            ? currentFilm.descriptor.content.replace(/<[^>]+>/g, "").trim()
-            : "暂无简介"}
-        </div>
-      </div>
+      {/* 播放器下方：杂志级影视档案卡（含竖版海报 + 元数据 + 简介） */}
+      <PlayHeaderCard
+        key={filmId}
+        name={currentFilm.name}
+        picture={currentFilm.picture}
+        remarks={remarks}
+        filmScore={filmScore}
+        localUpdateTime={localUpdateTime}
+        updateReason={currentFilm.updateReason}
+        cName={data?.breadcrumb?.subName || data?.breadcrumb?.rootName || cName}
+        year={descriptor?.year}
+        area={descriptor?.area}
+        directorText={directorText}
+        actorText={actorText}
+        content={descriptor?.content}
+      />
 
       <RelatedFilmsSection
         filmId={filmId}

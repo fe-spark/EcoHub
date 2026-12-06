@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { LoadingOutlined } from "@ant-design/icons";
+import { AppstoreOutlined, LoadingOutlined } from "@ant-design/icons";
 import FilmList from "@/components/public/FilmList";
 import { ApiGet } from "@/lib/client-api";
-import styles from "./index.module.less";
+import styles from "./RelatedFilmsSection.module.less";
 
 interface RelatedFilmsSectionProps {
   filmId: string;
@@ -42,20 +42,24 @@ export default function RelatedFilmsSection({
   }, [filmId]);
 
   return (
-    <div className={styles.recommendation}>
-      <h2 className={styles.sectionTitle}>相关推荐</h2>
+    <section className={styles.recommendation} aria-label="相关推荐">
+      <div className={styles.sectionHeader}>
+        <AppstoreOutlined className={styles.sectionIcon} />
+        <h2 className={styles.sectionTitle}>相关推荐</h2>
+      </div>
       {relatedFilms === null ? (
         <div className={styles.recommendationLoading}>
           <LoadingOutlined />
-          <span>相关推荐加载中...</span>
+          <span>加载中</span>
         </div>
       ) : (
         <FilmList
-          list={relatedFilms}
-          className={styles.classifyGrid}
+          list={relatedFilms.slice(0, 12)}
+          col={6}
+          mobileScroll
           onOpenPlayPage={onOpenPlayPage}
         />
       )}
-    </div>
+    </section>
   );
 }

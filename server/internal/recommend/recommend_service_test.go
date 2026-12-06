@@ -393,3 +393,82 @@ func TestHomeRecommendService_CategoryControlAndVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeRecommend_ReconcilesMergedCategoryRootGroups(t *testing.T) {
+	gdb := setupRecommendTestDB(t)
+	ctx := context.Background()
+
+	// 追加待合并的一级分类并种入可播影片
+	_ = gdb.Create(&[]model.Category{
+		{Id: 5, Pid: 0, Name: "福利视频", StableKey: "src1:5", Show: true, Sort: 2},
+		{Id: 18, Pid: 0, Name: "网红主播", StableKey: "src1:18", Show: true, Sort: 3},
+	}).Error
+	_ = gdb.Create(&[]model.SourceCategory{
+		{SourceId: "src1", SourceTypeId: 5, RawName: "福利视频", Sort: 2},
+		{SourceId: "src1", SourceTypeId: 18, RawName: "网红主播", Sort: 3},
+	}).Error
+	_ = gdb.Create(&[]model.CategoryMapping{
+		{SourceId: "src1", SourceTypeId: 5, CategoryId: 5},
+		{SourceId: "src1", SourceTypeId: 18, CategoryId: 18},
+	}).Error
+	_ = gdb.Create(&model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 2001, FirstSourceId: "src1"},
+		FilmIndexCategory: model.FilmIndexCategory{
+			Pid: 5, Cid: 5, CName: "福利视频",
+			RootCategoryKey: taxonomy.BuildSourceCategoryKey("src1", 5),
+			CategoryKey:     taxonomy.BuildSourceCategoryKey("src1", 5),
+		},
+		FilmIndexContent: model.FilmIndexContent{Name: "测试影片", Year: 2026, Hits: 100, UpdateStamp: 100},
+	}).Error
+	_ = gdb.Create(&model.FilmSourcePlaylist{
+		Mid: 2001, SourceId: "src1", LineKind: model.LineKindPlay, GroupIndex: 0, GroupName: "默认",
+	}).Error
+
+	// 规则生效前，首页推荐已存在独立的「福利视频」「网红主播」分组
+	_ = gdb.Model(&model.FilmSource{}).Where("id = ?", "src1").Update("home_recommend_inited", true).Error
+	_ = gdb.Create(&[]model.HomeRecommendGroup{
+		{Id: "g-5", SourceId: "src1", Title: "福利视频", Sort: 2, Enabled: false, CategoryId: 5, SyncLimit: 12},
+		{Id: "g-18", SourceId: "src1", Title: "网红主播", Sort: 3, Enabled: true, CategoryId: 18, SyncLimit: 12},
+	}).Error
+
+	// 新增一级分类合并规则 -> 18+
+	if err := gdb.Create(&model.MappingRule{
+		SourceId: "src1", Group: "CategoryRoot", Raw: "福利视频|网红主播", Target: "18+", MatchType: "regex",
+	}).Error; err != nil {
+		t.Fatalf("create rule: %v", err)
+	}
+	taxonomy.ReloadMappingRules()
+	catalog.InvalidatePublicSourceCache()
+
+	adminRes, err := HomeRecommendSvc.ListAdmin(ctx, "src1")
+	if err != nil {
+		t.Fatalf("ListAdmin failed: %v", err)
+	}
+	if len(adminRes.Groups) != 1 {
+		t.Fatalf("expected 2 merged member groups consolidated into 1 group, got %d: %+v", len(adminRes.Groups), adminRes.Groups)
+	}
+	merged := adminRes.Groups[0]
+	if merged.Title != "18+" || merged.CategoryName != "18+" || merged.CategoryHidden || !merged.Enabled || merged.CategoryId < catalog.SyntheticRootTypeOffset {
+		t.Fatalf("unexpected merged admin group: %+v", merged)
+	}
+
+	sections, cacheable := HomeRecommendSvc.HomeSections("src1")
+	if !cacheable {
+		t.Fatalf("expected cacheable HomeSections")
+	}
+	if len(sections) != 1 || sections[0].Title != "18+" || len(sections[0].Items) != 1 || sections[0].Items[0].Id != 2001 {
+		t.Fatalf("unexpected HomeSections after root merge rule: %+v", sections)
+	}
+
+	// 删除规则后，失效的合成组按方案 A 被清理
+	_ = gdb.Unscoped().Where("`group` = ?", "CategoryRoot").Delete(&model.MappingRule{}).Error
+	taxonomy.ReloadMappingRules()
+	catalog.InvalidatePublicSourceCache()
+	afterDelete, err := HomeRecommendSvc.ListAdmin(ctx, "src1")
+	if err != nil {
+		t.Fatalf("ListAdmin after delete failed: %v", err)
+	}
+	if len(afterDelete.Groups) != 0 {
+		t.Fatalf("expected defunct synthetic group cleaned up after rule removal, got %+v", afterDelete.Groups)
+	}
+}

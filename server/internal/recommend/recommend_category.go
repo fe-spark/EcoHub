@@ -3,11 +3,23 @@ package recommend
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
+	"time"
 
 	"server/internal/banner"
 	"server/internal/film/catalog"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/model"
+	"server/internal/taxonomy"
+
+	"golang.org/x/sync/singleflight"
+	"gorm.io/gorm"
+)
+
+var (
+	recommendReconcileVersionCache sync.Map
+	recommendReconcileSF           singleflight.Group
 )
 
 // RecommendCategoryOption 可绑定的站点可见一级分类选项。
@@ -220,6 +232,7 @@ func (s *HomeRecommendService) ImportCategoryGroups(ctx context.Context, sourceI
 	if err != nil {
 		return ImportCategoryGroupsResult{}, err
 	}
+	s.reconcileCategoryGroups(ctx, src.Id, true)
 	roots, _ := visibleRootCategories(src.Id)
 	if len(roots) == 0 {
 		return ImportCategoryGroupsResult{}, errors.New("当前采集站暂无已显示的一级分类")
@@ -260,4 +273,141 @@ func (s *HomeRecommendService) ImportCategoryGroups(ctx context.Context, sourceI
 		CreatedCount: len(created),
 		Groups:       groups,
 	}, nil
+}
+
+// reconcileCategoryGroups 当分类规则把多个一级分类合并或改名后，同步归并首页推荐分组中的旧成员分组并清理失效合成组。
+func (s *HomeRecommendService) reconcileCategoryGroups(ctx context.Context, sourceID string, force bool) {
+	sourceID = strings.TrimSpace(sourceID)
+	if sourceID == "" {
+		return
+	}
+	verKey := taxonomy.GetRuleVersion() + ":" + taxonomy.GetCategoryVersion()
+	if !force {
+		if prev, ok := recommendReconcileVersionCache.Load(sourceID); ok && prev == verKey {
+			return
+		}
+	}
+
+	sfKey := sourceID + ":" + verKey
+	if force {
+		sfKey += ":force"
+	}
+	_, _, _ = recommendReconcileSF.Do(sfKey, func() (any, error) {
+		if !force {
+			if prev, ok := recommendReconcileVersionCache.Load(sourceID); ok && prev == verKey {
+				return nil, nil
+			}
+		}
+		s.runReconcileCategoryGroupsTx(ctx, sourceID)
+		return nil, nil
+	})
+}
+
+func (s *HomeRecommendService) runReconcileCategoryGroupsTx(ctx context.Context, sourceID string) {
+	catalog.EnsureSyntheticRootGroupsForSource(sourceID)
+	gdb, err := recommendDB()
+	if err != nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	changed := false
+	err = gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockRecommendSourceTx(tx, sourceID); err != nil {
+			return err
+		}
+		var groups []model.HomeRecommendGroup
+		if err := tx.Where("source_id = ? AND category_id > 0", sourceID).
+			Order("sort ASC, id ASC").
+			Find(&groups).Error; err != nil {
+			return err
+		}
+		if len(groups) == 0 {
+			return nil
+		}
+
+		buckets := make(map[int64][]model.HomeRecommendGroup)
+		targetNames := make(map[int64]string)
+		var targetOrder []int64
+		var dropIDs []string
+
+		for _, g := range groups {
+			rootID, rootName, _, ok := catalog.ResolveRootGroupForRecommend(sourceID, g.CategoryId)
+			if !ok {
+				// 方案 A：规则取消后失效的合成虚拟分类（>= SyntheticRootTypeOffset）直接清理
+				if g.CategoryId >= catalog.SyntheticRootTypeOffset {
+					dropIDs = append(dropIDs, g.Id)
+				}
+				continue
+			}
+			if _, seen := buckets[rootID]; !seen {
+				targetOrder = append(targetOrder, rootID)
+				targetNames[rootID] = rootName
+			}
+			buckets[rootID] = append(buckets[rootID], g)
+		}
+
+		now := time.Now()
+		for _, targetID := range targetOrder {
+			rows := buckets[targetID]
+			targetName := targetNames[targetID]
+			if len(rows) == 1 && rows[0].CategoryId == targetID {
+				continue
+			}
+
+			// 优先保留已指向目标 CategoryId 的分组；否则由排序最靠前的旧成员分组承接合并组
+			survivor := rows[0]
+			anyEnabled := false
+			for _, row := range rows {
+				if row.Enabled {
+					anyEnabled = true
+				}
+				if row.CategoryId == targetID && survivor.CategoryId != targetID {
+					survivor = row
+				}
+			}
+			for _, row := range rows {
+				if row.Id != survivor.Id {
+					dropIDs = append(dropIDs, row.Id)
+				}
+			}
+
+			updates := map[string]any{
+				"updated_at": now,
+			}
+			if survivor.CategoryId != targetID {
+				updates["category_id"] = targetID
+				if targetName != "" {
+					updates["title"] = targetName
+				}
+			} else if targetName != "" && strings.TrimSpace(survivor.Title) == "" {
+				updates["title"] = targetName
+			}
+			if anyEnabled && !survivor.Enabled {
+				updates["enabled"] = true
+			}
+			if len(updates) > 1 {
+				if err := tx.Model(&model.HomeRecommendGroup{}).Where("id = ?", survivor.Id).Updates(updates).Error; err != nil {
+					return err
+				}
+				changed = true
+			}
+		}
+
+		if len(dropIDs) > 0 {
+			if err := tx.Where("id IN ?", dropIDs).Delete(&model.HomeRecommendGroup{}).Error; err != nil {
+				return err
+			}
+			changed = true
+		}
+		return nil
+	})
+	if err == nil {
+		recommendReconcileVersionCache.Store(sourceID, taxonomy.GetRuleVersion()+":"+taxonomy.GetCategoryVersion())
+		if changed {
+			invalidateHomeCacheForSource(sourceID)
+		}
+	}
 }

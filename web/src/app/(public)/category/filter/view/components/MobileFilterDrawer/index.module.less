@@ -1,6 +1,5 @@
 .mobileContainer {
   display: none;
-  margin-bottom: 14px;
 }
 
 @media (max-width: 768px) {
@@ -108,110 +107,6 @@
 }
 
 // 第 2 行：已选条件展示栏（独立整行，右侧常驻清空）
-.activeBar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  background: rgba(var(--primary-color-rgb), 0.04);
-  border: 1px dashed rgba(var(--primary-color-rgb), 0.25);
-  border-radius: 10px;
-  animation: fadeIn 0.2s ease;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.chipsScroll {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  padding: 1px 0;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
-}
-
-.activeChip {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: rgba(var(--primary-color-rgb), 0.12);
-  border: 1px solid rgba(var(--primary-color-rgb), 0.3);
-  color: var(--primary-color);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  outline: none;
-  transition: all 0.2s ease;
-  user-select: none;
-  white-space: nowrap;
-
-  &:hover {
-    background: rgba(var(--primary-color-rgb), 0.22);
-    border-color: var(--primary-color);
-  }
-
-  &:active {
-    transform: scale(0.96);
-  }
-}
-
-.chipText {
-  line-height: 1;
-}
-
-.chipClose {
-  font-size: 9px;
-  opacity: 0.8;
-  transition: transform 0.2s ease;
-
-  &:hover {
-    transform: scale(1.2);
-  }
-}
-
-.clearBtn {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: transparent;
-  border: none;
-  color: var(--public-text-4);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  outline: none;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
-
-  &:hover {
-    color: #ff4d4f;
-  }
-}
-
 .drawerContainer {
   display: flex;
   flex-direction: column;

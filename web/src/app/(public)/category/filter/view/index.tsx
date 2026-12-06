@@ -3,22 +3,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   AppstoreOutlined,
-  CompassOutlined,
   FilterOutlined,
+  RedoOutlined,
+  SlidersOutlined,
+  SortAscendingOutlined,
 } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { Pagination } from "antd";
-import FilmList from "@/components/public/FilmList";
+import FilmList, { FilmListSkeleton } from "@/components/public/FilmList";
 import EmptyCollectGuide from "@/components/public/EmptyCollectGuide";
-import AppLoading from "@/components/public/Loading";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import {
   forceFinishNavigationLoading,
   startNavigationLoading,
 } from "@/components/public/TopLoadingBar";
-import DesktopFilterPanel, { ActiveChipItem } from "./components/DesktopFilterPanel";
+import DesktopFilterPanel from "./components/DesktopFilterPanel";
 import MobileFilterDrawer from "./components/MobileFilterDrawer";
-import { isDefaultSortValue, normalizeTagValue } from "./filter-params";
+import {
+  hasVisibleCategoryTags,
+  isDefaultSortValue,
+  normalizeTagValue,
+  resolveActiveTagValue,
+} from "./filter-params";
 import styles from "./index.module.less";
 
 function getSafeTags(tags: any[] | undefined) {
@@ -45,6 +51,8 @@ export default function CategoryFilterPageView({
   const { navigate } = useContentNavigate();
   const [isRoutePending, startTransition] = useTransition();
   const [navigatingUrl, setNavigatingUrl] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(true);
+
   const { title, list, search, params, page } = data || {};
   const safeList = Array.isArray(list) ? list : [];
   const safeSearch = {
@@ -57,9 +65,11 @@ export default function CategoryFilterPageView({
   const isIndexNotReady = data?.indexReady === false;
   const pid = safeParams.pid || safeParams.Pid || currentParams.pid || currentParams.Pid || "0";
   const categoryName = title?.name || "分类";
-  const categoryKey = [pid, safeParams.category || safeParams.Category || currentParams.category || currentParams.Category || ""].join(":");
+  const categoryKey = [
+    pid,
+    safeParams.category || safeParams.Category || currentParams.category || currentParams.Category || "",
+  ].join(":");
 
-  /** 语义化 query 比较：忽略键序与空值，避免 page 过滤假值后全等失败卡 loading */
   const normalizeQueryKey = useCallback((input: string | Record<string, string>) => {
     let entries: [string, string][];
     if (typeof input === "string") {
@@ -143,7 +153,7 @@ export default function CategoryFilterPageView({
       nextParams.set(key, normalizedValue);
     }
     nextParams.set("current", "1");
-    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "筛选影片中...");
+    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "筛选中...");
   };
 
   const handlePageChange = (pageNo: number) => {
@@ -153,33 +163,21 @@ export default function CategoryFilterPageView({
 
     const nextParams = new URLSearchParams(currentParams);
     nextParams.set("current", pageNo.toString());
-    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "加载列表中...");
+    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "加载中...");
   };
 
-  // 统计已激活的筛选条件列表
-  const activeChips = useMemo<ActiveChipItem[]>(() => {
-    const items: ActiveChipItem[] = [];
-    for (const key of safeSearch.sortList) {
+  const activeFilterKeys = useMemo(() => {
+    return safeSearch.sortList.filter((key: string) => {
       const rawVal = normalizeTagValue(currentParams[key]);
-      if (!rawVal || rawVal === "") continue;
-      if (isDefaultSortValue(key, rawVal)) continue;
+      return Boolean(rawVal) && !isDefaultSortValue(key, rawVal);
+    });
+  }, [safeSearch.sortList, currentParams]);
 
-      const tags = tagsMap[key] || [];
-      const matchTag = tags.find((t) => normalizeTagValue(t.Value) === rawVal);
-      const name = matchTag?.Name || rawVal;
-      const label = safeSearch.titles[key] || key;
-
-      items.push({ key, label, name, value: rawVal });
-    }
-    return items;
-  }, [safeSearch.sortList, safeSearch.titles, tagsMap, currentParams]);
-
-  const handleRemoveChip = (key: string) => {
-    handleTagClick(key, "");
-  };
+  const activeFilterCount = activeFilterKeys.length;
+  const hasActiveNonSortFilters = activeFilterKeys.some((key: string) => key !== "Sort");
 
   const handleResetFilters = () => {
-    if (isPending || activeChips.length === 0) {
+    if (isPending || activeFilterCount === 0) {
       return;
     }
     const nextParams = new URLSearchParams();
@@ -188,7 +186,7 @@ export default function CategoryFilterPageView({
       nextParams.set("pid", pidVal);
     }
     nextParams.set("current", "1");
-    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "重置筛选中...");
+    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "重置筛选...");
   };
 
   const handleApplyFilters = (nextObj: Record<string, string>) => {
@@ -206,102 +204,162 @@ export default function CategoryFilterPageView({
       }
     }
     nextParams.set("current", "1");
-    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "筛选影片中...");
+    pushFilterUrl(`/category/filter?${nextParams.toString()}`, "筛选中...");
   };
+
+  const sortTags = tagsMap["Sort"] || [];
+  const activeSortVal = resolveActiveTagValue("Sort", normalizeTagValue(currentParams["Sort"]));
+  const visibleFilterKeys = safeSearch.sortList.filter((key: string) => {
+    if (key === "Sort") return false;
+    const tags = tagsMap[key] || [];
+    if (tags.length === 0) return false;
+    if (key === "Category" && !hasVisibleCategoryTags(tags)) return false;
+    return true;
+  });
+  const hasDesktopFilterRows = visibleFilterKeys.length > 0;
 
   return (
     <div className={`${styles.container} ${isPending ? styles.isPending : ""}`}>
-      {/* 头部专区氛围卡片 */}
-      <header className={styles.heroHeader}>
-        <div className={styles.heroGlow} aria-hidden />
-        <div className={styles.heroContent}>
-          <div className={styles.heroMeta}>
-            <span className={styles.eyebrow}>
-              <FilterOutlined className={styles.eyebrowIcon} />
-              <span>片库检索 · 共 {safePage.total ?? 0} 部</span>
+      {/* 统一顶部片库控制台：整合标题、总数、切换器、多维筛选与排序栏，避免头轻脚重 */}
+      <section className={styles.libraryConsole} aria-label="片库检索控制台">
+        <div className={styles.consoleGlow} aria-hidden />
+
+        <header className={styles.consoleHead}>
+          <div className={styles.headLeft}>
+            <span className={styles.headIcon}>
+              <FilterOutlined />
             </span>
-            <h1 className={styles.heroTitle}>{categoryName}片库</h1>
+            <h1 className={styles.stageTitle}>{categoryName}片库</h1>
+            <span className={styles.totalBadge}>
+              {Number(safePage.total ?? 0).toLocaleString()} 部
+            </span>
           </div>
 
-          <div className={styles.headerActions}>
-            <div className={styles.tabSwitcher}>
+          <div className={styles.tabSwitcher}>
+            <button
+              type="button"
+              className={styles.tabBtn}
+              onClick={() =>
+                navigate(`/category?pid=${encodeURIComponent(pid)}`, "频道加载中...")
+              }
+            >
+              <AppstoreOutlined />
+              <span>精选</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.tabBtn} ${styles.active}`}
+              onClick={() =>
+                navigate(`/category/filter?pid=${encodeURIComponent(pid)}`, "片库加载中...")
+              }
+            >
+              <SlidersOutlined />
+              <span>全部片库</span>
+            </button>
+          </div>
+        </header>
+
+        {/* PC 端多维筛选矩阵（可折叠，内嵌于控制台） */}
+        {hasDesktopFilterRows && filtersOpen && (
+          <div className={styles.consoleFilters}>
+            <DesktopFilterPanel
+              sortList={safeSearch.sortList}
+              titles={safeSearch.titles}
+              tagsMap={tagsMap}
+              activeParams={currentParams}
+              isPending={isPending}
+              excludeKeys={sortTags.length > 0 ? ["Sort"] : []}
+              onTagClick={handleTagClick}
+              normalizeTagValue={normalizeTagValue}
+            />
+          </div>
+        )}
+
+        {/* 移动端：1行快滑 + 抽屉筛选 */}
+        {hasDesktopFilterRows && (
+          <div className={styles.consoleMobileFilters}>
+            <MobileFilterDrawer
+              sortList={safeSearch.sortList}
+              titles={safeSearch.titles}
+              tagsMap={tagsMap}
+              activeParams={currentParams}
+              activeCount={activeFilterCount}
+              isPending={isPending}
+              onApplyFilters={handleApplyFilters}
+              onQuickSelect={handleTagClick}
+              normalizeTagValue={normalizeTagValue}
+            />
+          </div>
+        )}
+
+        {/* 控制台底栏：排序与折叠/重置 */}
+        <div className={styles.consoleFooter}>
+          <div className={styles.footerLeft}>
+            {sortTags.length > 0 && (
+              <div className={styles.sortGroup} aria-label="排序">
+                <SortAscendingOutlined className={styles.sortLeadIcon} />
+                {sortTags.map((tag: any, idx: number) => {
+                  const val = normalizeTagValue(tag.Value);
+                  const active = activeSortVal === val;
+                  return (
+                    <button
+                      key={`sort-${val}-${idx}`}
+                      type="button"
+                      className={`${styles.sortBtn} ${active ? styles.sortActive : ""}`}
+                      disabled={isPending}
+                      onClick={() => handleTagClick("Sort", tag.Value)}
+                    >
+                      {tag.Name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className={styles.footerRight}>
+            {hasActiveNonSortFilters && (
               <button
                 type="button"
-                className={styles.tabBtn}
-                onClick={() =>
-                  navigate(`/category?pid=${encodeURIComponent(pid)}`, "分类专区加载中...")
-                }
+                className={styles.resetPill}
+                disabled={isPending}
+                onClick={handleResetFilters}
               >
-                <AppstoreOutlined />
-                <span>精选推荐</span>
+                <RedoOutlined />
+                <span>重置</span>
               </button>
+            )}
+            {hasDesktopFilterRows && (
               <button
                 type="button"
-                className={`${styles.tabBtn} ${styles.active}`}
-                onClick={() =>
-                  navigate(`/category/filter?pid=${encodeURIComponent(pid)}`, "片库加载中...")
-                }
+                className={`${styles.collapseBtn} ${filtersOpen ? styles.collapseOpen : ""}`}
+                onClick={() => setFiltersOpen((prev) => !prev)}
               >
-                <CompassOutlined />
-                <span>全量片库</span>
+                <SlidersOutlined />
+                <span>{filtersOpen ? "收起筛选" : "展开筛选"}</span>
               </button>
-            </div>
+            )}
           </div>
         </div>
-      </header>
+      </section>
 
-      {/* PC 桌面端全量平铺筛选面板 (移动端隐藏) */}
-      {safeSearch.sortList.length > 0 && (
-        <DesktopFilterPanel
-          sortList={safeSearch.sortList}
-          titles={safeSearch.titles}
-          tagsMap={tagsMap}
-          activeParams={currentParams}
-          activeChips={activeChips}
-          isPending={isPending}
-          onTagClick={handleTagClick}
-          onRemoveChip={handleRemoveChip}
-          onReset={handleResetFilters}
-          normalizeTagValue={normalizeTagValue}
-        />
-      )}
-
-      {/* 移动端常驻已选条件状态条 + 底部抽屉筛选 (PC 端隐藏) */}
-      {safeSearch.sortList.length > 0 && (
-        <MobileFilterDrawer
-          sortList={safeSearch.sortList}
-          titles={safeSearch.titles}
-          tagsMap={tagsMap}
-          activeParams={currentParams}
-          activeChips={activeChips}
-          isPending={isPending}
-          onApplyFilters={handleApplyFilters}
-          onQuickSelect={handleTagClick}
-          onRemoveChip={handleRemoveChip}
-          onReset={handleResetFilters}
-          normalizeTagValue={normalizeTagValue}
-        />
-      )}
-
-      {/* 列表与局部加载 */}
+      {/* 列表与无闪烁骨架屏 */}
       <div className={styles.content}>
         {isPending ? (
-          <div className={styles.listLoading} role="status" aria-live="polite">
-            <AppLoading text="列表加载中..." size="default" showHints={false} />
-          </div>
+          <FilmListSkeleton count={Math.min(safePage.pageSize || 24, 24)} col={6} />
         ) : isIndexNotReady && safeList.length === 0 ? (
           <EmptyCollectGuide
             compact
-            badgeText={`${categoryName} · 片库待采集`}
-            title="片库尚未同步 · 从开启采集开始"
-            description={`当前「${categoryName}」分类已就绪，但片库检索索引尚未构建。前往采集中心同步片源后，即可按条件筛选影片。`}
+            badgeText={`${categoryName} · 待采集`}
+            title="片库尚未同步"
+            description={`前往采集中心同步「${categoryName}」片源后即可筛选。`}
           />
         ) : (
           <FilmList key={categoryKey} list={safeList} col={6} />
         )}
       </div>
 
-      {/* 分页控制 */}
+      {/* 分页 */}
       {!isPending && safeList.length > 0 && (
         <div className={styles.paginationWrapper}>
           <Pagination

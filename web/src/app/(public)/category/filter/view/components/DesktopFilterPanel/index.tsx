@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { DownOutlined, UpOutlined, CloseOutlined, DeleteOutlined } from "@ant-design/icons";
+import { DownOutlined, UpOutlined } from "@ant-design/icons";
 import { hasVisibleCategoryTags, resolveActiveTagValue } from "../../filter-params";
 import styles from "./index.module.less";
 
@@ -10,23 +10,14 @@ interface TagItem {
   Value: string;
 }
 
-export interface ActiveChipItem {
-  key: string;
-  label: string;
-  name: string;
-  value: string;
-}
-
 interface DesktopFilterPanelProps {
   sortList: string[];
   titles: Record<string, string>;
   tagsMap: Record<string, TagItem[]>;
   activeParams: Record<string, string>;
-  activeChips: ActiveChipItem[];
   isPending: boolean;
+  excludeKeys?: string[];
   onTagClick: (key: string, value: string) => void;
-  onRemoveChip: (key: string) => void;
-  onReset: () => void;
   normalizeTagValue: (v: unknown) => string;
 }
 
@@ -37,18 +28,16 @@ export default function DesktopFilterPanel({
   titles,
   tagsMap,
   activeParams,
-  activeChips,
   isPending,
+  excludeKeys = [],
   onTagClick,
-  onRemoveChip,
-  onReset,
   normalizeTagValue,
 }: DesktopFilterPanelProps) {
   return (
     <div className={styles.desktopPanel} aria-label="PC端多维筛选面板">
-      {/* 多维筛选行 */}
       <div className={styles.filterRows}>
         {sortList.map((key) => {
+          if (excludeKeys.includes(key)) return null;
           const label = titles[key] || key;
           const tags = tagsMap[key] || [];
           if (tags.length === 0) return null;
@@ -72,42 +61,6 @@ export default function DesktopFilterPanel({
           );
         })}
       </div>
-
-      {/* 已选条件面包屑条 */}
-      {activeChips.length > 0 && (
-        <div className={styles.activeBar}>
-          <div className={styles.activeLabel}>
-            <span>已选:</span>
-          </div>
-
-          <div className={styles.chipsWrap}>
-            {activeChips.map((chip) => (
-              <button
-                key={`chip-${chip.key}`}
-                type="button"
-                className={styles.activeChip}
-                onClick={() => onRemoveChip(chip.key)}
-                disabled={isPending}
-                title={`取消 ${chip.label}: ${chip.name}`}
-              >
-                <span className={styles.chipCategory}>{chip.label}:</span>
-                <span className={styles.chipValue}>{chip.name}</span>
-                <CloseOutlined className={styles.chipClose} />
-              </button>
-            ))}
-
-            <button
-              type="button"
-              className={styles.clearBtn}
-              onClick={onReset}
-              disabled={isPending}
-            >
-              <DeleteOutlined />
-              <span>清空全部</span>
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -129,8 +82,20 @@ function DesktopRow({
   onTagClick: (key: string, value: string) => void;
   normalizeTagValue: (v: unknown) => string;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const isCollapsible = tags.length > COLLAPSE_THRESHOLD;
+  const hasHiddenActive =
+    isCollapsible &&
+    tags.slice(COLLAPSE_THRESHOLD).some((tag) => normalizeTagValue(tag.Value) === activeValue);
+  const [expanded, setExpanded] = useState(hasHiddenActive);
+  const [prevHasHiddenActive, setPrevHasHiddenActive] = useState(hasHiddenActive);
+
+  if (hasHiddenActive !== prevHasHiddenActive) {
+    setPrevHasHiddenActive(hasHiddenActive);
+    if (hasHiddenActive) {
+      setExpanded(true);
+    }
+  }
+
   const visibleTags = isCollapsible && !expanded ? tags.slice(0, COLLAPSE_THRESHOLD) : tags;
 
   return (
@@ -161,8 +126,7 @@ function DesktopRow({
           <button
             type="button"
             className={styles.expandBtn}
-            onClick={() => setExpanded((p) => !p)}
-            aria-label={expanded ? "收起部分选项" : "展开更多选项"}
+            onClick={() => setExpanded(!expanded)}
           >
             <span>{expanded ? "收起" : "更多"}</span>
             {expanded ? <UpOutlined /> : <DownOutlined />}

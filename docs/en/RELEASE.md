@@ -1,3 +1,22 @@
+Release **v3.2.14**, image `ghcr.io/fe-spark/ecohub:v3.2.14` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.14 changes
+
+- **Channel header**: redesign channel titles with a scrollable subcategory rail.
+- **Library filter**: unify the filter console and auto-expand rows with active items.
+- **Recommend sync**: merge home recommend groups automatically when root category rules apply.
+- **Play breadcrumbs**: resolve rule-mapped categories for breadcrumbs and header highlight.
+- **Browsing fixes**: strip HTML entities, add fallbacks, and support stream replay.
+
+---
+
 Release **v3.2.13**, image `ghcr.io/fe-spark/ecohub:v3.2.13` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English

@@ -78,6 +78,7 @@ func (s *HomeRecommendService) ListAdmin(ctx context.Context, sourceID string) (
 	if err := s.ensureDefaultCategoryGroups(ctx, src.Id); err != nil {
 		return HomeRecommendListResult{}, err
 	}
+	s.reconcileCategoryGroups(ctx, src.Id, true)
 	groups, err := ListHomeRecommendGroups(ctx, src.Id)
 	if err != nil {
 		return HomeRecommendListResult{}, err

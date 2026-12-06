@@ -12,6 +12,7 @@ import {
   PublicContentLoadingPanel,
   usePublicContentLoading,
 } from "@/components/public/PublicContentLoading";
+import { PublicCategoryProvider } from "@/components/public/PublicCategoryContext";
 import styles from "./index.module.less";
 
 interface NavItem {
@@ -58,14 +59,16 @@ export default function PublicLayoutView({
     // useSearchParams 在 Provider 内：包一层 Suspense 避免 CSR bailout 警告
     <Suspense fallback={null}>
       <PublicContentLoadingProvider>
-        <div className={styles.layoutWrapper}>
-          <RouteTracker />
-          <ScrollToTop />
-          <Header navList={navList} />
-          <PublicMain>{children}</PublicMain>
-          <Footer />
-          <NoticeModal notice={config?.notice} />
-        </div>
+        <PublicCategoryProvider navList={navList}>
+          <div className={styles.layoutWrapper}>
+            <RouteTracker />
+            <ScrollToTop />
+            <Header navList={navList} />
+            <PublicMain>{children}</PublicMain>
+            <Footer />
+            <NoticeModal notice={config?.notice} />
+          </div>
+        </PublicCategoryProvider>
       </PublicContentLoadingProvider>
     </Suspense>
   );

@@ -1,12 +1,110 @@
 .container {
   width: 100%;
   margin: 0 auto;
-  padding: 24px 0 0;
+  padding: 4px 0 0;
   position: relative;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 24px;
+}
+
+.topStageBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: -10px;
+}
+
+.breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--public-border-2);
+  background: var(--public-surface-2);
+  font-size: 13px;
+  color: var(--public-text-3);
+}
+
+.crumbLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--public-text-3);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.18s ease;
+
+  &:hover {
+    color: var(--primary-color);
+  }
+}
+
+.crumbSep {
+  font-size: 9px;
+  color: var(--public-text-5);
+  flex-shrink: 0;
+}
+
+.crumbText {
+  flex-shrink: 0;
+  color: var(--public-text-3);
+}
+
+.crumbCurrent {
+  min-width: 0;
+  font-weight: 700;
+  color: var(--public-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumbEpisode {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(var(--primary-color-rgb), 0.14);
+  color: var(--primary-color);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.theaterBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--public-border-2);
+  background: var(--public-surface-2);
+  color: var(--public-text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover,
+  &.theaterActive {
+    color: var(--primary-color);
+    border-color: rgba(var(--primary-color-rgb), 0.45);
+    background: rgba(var(--primary-color-rgb), 0.1);
+  }
 }
 
 .pageOpeningMask {
@@ -143,6 +241,10 @@
   grid-template-columns: minmax(0, 1fr) 400px;
   gap: 24px;
   align-items: stretch;
+
+  &.theaterLayout {
+    grid-template-columns: 1fr;
+  }
 }
 
 .leftColumn {
@@ -317,78 +419,6 @@
   }
 }
 
-.infoArea {
-  background: var(--public-surface-1);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border-radius: 20px;
-  padding: 24px 32px;
-  border: 1px solid var(--public-border-1);
-  width: 100%;
-  box-sizing: border-box;
-
-  .introHeading {
-    font-size: 18px;
-    font-weight: 800;
-    color: var(--public-text-1);
-    margin-bottom: 16px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-
-    &::before {
-      content: "";
-      width: 4px;
-      height: 16px;
-      background: #fa8c16;
-      border-radius: 2px;
-    }
-  }
-
-  .intro {
-    font-size: 15px;
-    line-height: 1.8;
-    color: var(--public-text-2);
-  }
-}
-
-.recommendation {
-  .sectionTitle {
-    font-size: 24px;
-    font-weight: 800;
-    margin-bottom: 24px;
-    color: var(--public-text-1);
-    border-bottom: 1px solid var(--public-border-2);
-    padding-bottom: 12px;
-  }
-
-  .recommendationLoading {
-    min-height: 120px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    color: var(--public-text-3);
-    border: 1px solid var(--public-border-1);
-    border-radius: 18px;
-    background: var(--public-surface-1);
-  }
-}
-
-.classifyGrid {
-  width: 100%;
-
-  /*
-   * 相关推荐固定 14 部。列数随宽度是 3 / 4 / 6 / 7，只有 ≥1440px 的 7 列能整除。
-   * 更窄时藏掉多出来的 2 部，最后一行才是满的（12 能被 3、4、6 整除）。
-   */
-  @media (max-width: 1439px) {
-    :global(.ant-col):nth-child(n + 13) {
-      display: none;
-    }
-  }
-}
-
 @media (max-width: 1200px) {
   .mainContent {
     grid-template-columns: minmax(0, 1fr) 340px;
@@ -397,30 +427,15 @@
 }
 
 @media (max-width: 1024px) {
-  .topInfoCard {
-    padding: 18px 20px;
-    gap: 10px;
-  }
-
-  .scoreNum {
-    font-size: 20px;
+  .theaterBtn {
+    display: none;
   }
 
   .mainContent {
     grid-template-columns: 1fr;
-    gap: 24px;
+    gap: 20px;
   }
 
-  /*
-   * 单列（≤1024px）时播放区高度 = 实际宽度 × 视频真实高宽比（--video-aspect 由播放器读到
-   * videoWidth / videoHeight 后写入；元数据到达前、或读不到时按 16:9），画面正好撑满宽度、没有上下黑边。
-   * - 竖屏 / 高视频：最高 75svh（不支持 svh 的浏览器退回 75vh），超出部分左右留黑边，
-   *   保证页面上还能看到下面的选集。
-   * - 超宽视频（如 2.35:1 在 378px 手机上只有 ~147px 高）：最低 180px。180px 是 320px 宽手机上
-   *   16:9 视频的自然高度，常见手机上的 16:9 不会被它撑出黑边；控制条约 50px，小播放器上弹幕
-   *   字号约 15–16px、每行约 20px，扣掉控制条还能放下 6 行弹幕，进度条和弹幕设置面板也能正常用。
-   * 桌面双列（>1024px）保持 16:9：右侧选集栏的高度跟左列对齐，跟着视频比例变会让选集栏忽高忽低。
-   */
   .playerWrapper {
     aspect-ratio: var(--video-aspect, 16 / 9);
     min-height: 180px;
@@ -434,58 +449,30 @@
       max-height: none;
     }
   }
-
-  .infoArea {
-    padding: 24px 30px;
-  }
 }
 
 @media (max-width: 768px) {
   .container {
     padding: 0;
-    gap: 20px;
+    gap: 0;
+  }
+
+  .topStageBar {
+    display: none;
   }
 
   .mainContent {
     gap: 0;
   }
 
-  .topInfoCard {
-    padding: 16px;
-    gap: 10px;
+  .playerWrapper {
     border-radius: 0;
-    border: none;
-    border-bottom: 1px solid var(--public-border-1);
-    background: transparent;
-    backdrop-filter: none;
-  }
+    margin-inline: calc(var(--public-safe-gutter, 16px) * -1);
+    width: calc(100% + var(--public-safe-gutter, 16px) * 2);
 
-  .titleRow {
-    gap: 8px 12px;
-  }
-
-  .scoreBadge {
-    min-width: 64px;
-    padding: 5px 10px;
-  }
-
-  .scoreNum {
-    font-size: 18px;
-  }
-
-  .actorRow {
-    font-size: 12px;
-  }
-
-  .infoArea {
-    border-radius: 0;
-    border: none;
-    padding: 24px 16px;
-    background: none;
-    backdrop-filter: none;
-  }
-
-  .recommendation {
-    padding: 0 16px;
+    &::after {
+      border-left: none;
+      border-right: none;
+    }
   }
 }

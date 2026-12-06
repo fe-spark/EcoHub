@@ -274,3 +274,163 @@ func PublicSourceChildNodes(sourceID string, parentTypeID int64) []*model.Catego
 	}
 	return group.treeNode(0).Children
 }
+
+// PublicBreadcrumb 经前台分类规则（CategoryRoot / CategorySub）解析后的规范面包屑路径。
+type PublicBreadcrumb struct {
+	RootID   int64  `json:"rootId"`
+	RootName string `json:"rootName"`
+	SubID    int64  `json:"subId"`
+	SubName  string `json:"subName"`
+}
+
+func firstPositiveID(candidates ...int64) int64 {
+	for _, id := range candidates {
+		if id > 0 {
+			return id
+		}
+	}
+	return 0
+}
+
+func resolveMappedSourceTypeID(fromSourceID, toSourceID string, fromTypeID int64) int64 {
+	if db.Mdb == nil || fromTypeID <= 0 {
+		return 0
+	}
+	fromSourceID = strings.TrimSpace(fromSourceID)
+	toSourceID = strings.TrimSpace(toSourceID)
+	if fromSourceID == "" || toSourceID == "" || fromSourceID == toSourceID {
+		return 0
+	}
+	var categoryIDs []int64
+	if err := db.Mdb.Model(&model.CategoryMapping{}).
+		Where("source_id = ? AND source_type_id = ? AND category_id > 0", fromSourceID, fromTypeID).
+		Pluck("category_id", &categoryIDs).Error; err != nil || len(categoryIDs) == 0 {
+		return 0
+	}
+	var targetTypeID int64
+	_ = db.Mdb.Model(&model.CategoryMapping{}).
+		Where("source_id = ? AND category_id IN ? AND source_type_id > 0", toSourceID, categoryIDs).
+		Order("source_type_id ASC").
+		Limit(1).
+		Pluck("source_type_id", &targetTypeID).Error
+	return targetTypeID
+}
+
+// ResolvePublicBreadcrumb 按当前生效主站的公开分类规则解析播放页面包屑的一级大类与二级分类。
+func ResolvePublicBreadcrumb(
+	primarySourceID, filmSourceID string,
+	rawPid, rawCid, pid, cid int64,
+	rawCName string,
+) PublicBreadcrumb {
+	targetSource := strings.TrimSpace(primarySourceID)
+	filmSource := strings.TrimSpace(filmSourceID)
+	if targetSource == "" {
+		targetSource = filmSource
+	}
+	cleanCName := strings.TrimSpace(rawCName)
+	if targetSource == "" {
+		return PublicBreadcrumb{SubName: cleanCName}
+	}
+
+	view, err := loadPublicSourceTypes(targetSource)
+	if err != nil {
+		return PublicBreadcrumb{SubName: cleanCName}
+	}
+
+	var rootCandidate, subCandidate int64
+	if filmSource == "" || filmSource == targetSource {
+		subCandidate = firstPositiveID(rawCid, cid)
+		rootCandidate = firstPositiveID(rawPid, pid)
+	} else {
+		subCandidate = resolveMappedSourceTypeID(filmSource, targetSource, firstPositiveID(rawCid, cid))
+		rootCandidate = resolveMappedSourceTypeID(filmSource, targetSource, firstPositiveID(rawPid, pid))
+	}
+
+	var out PublicBreadcrumb
+	if subCandidate > 0 {
+		if subGroup, ok := view.groupByMember(subCandidate); ok {
+			if subGroup.Parent > 0 {
+				if rootGroup, hasRoot := view.roots[subGroup.Parent]; hasRoot && rootGroup.Show {
+					out.RootID = rootGroup.ID
+					out.RootName = strings.TrimSpace(rootGroup.Name)
+					if !view.typeHidden(subCandidate) && subGroup.Show {
+						out.SubID = subGroup.ID
+						out.SubName = strings.TrimSpace(subGroup.Name)
+					}
+				}
+			} else if subGroup.Show {
+				out.RootID = subGroup.ID
+				out.RootName = strings.TrimSpace(subGroup.Name)
+			}
+		}
+	}
+
+	if out.RootID <= 0 && rootCandidate > 0 {
+		if rootGroup, hasRoot := view.rootByMember(rootCandidate); hasRoot && rootGroup.Show {
+			out.RootID = rootGroup.ID
+			out.RootName = strings.TrimSpace(rootGroup.Name)
+		}
+	}
+
+	if out.RootID <= 0 && cleanCName != "" {
+		normalizedSub := strings.TrimSpace(taxonomy.NormalizeSubCategoryName(targetSource, cleanCName))
+		normalizedRoot := strings.TrimSpace(taxonomy.NormalizeRootCategoryName(targetSource, cleanCName))
+		var matchedRoot publicTypeGroup
+		for i := range view.Groups {
+			rootGroup := view.Groups[i]
+			if !rootGroup.Show {
+				continue
+			}
+			for j := range rootGroup.Children {
+				child := rootGroup.Children[j]
+				if !child.Show {
+					continue
+				}
+				childName := strings.TrimSpace(child.Name)
+				if childName == normalizedSub || childName == cleanCName {
+					out.RootID = rootGroup.ID
+					out.RootName = strings.TrimSpace(rootGroup.Name)
+					out.SubID = child.ID
+					out.SubName = childName
+					break
+				}
+			}
+			if out.RootID > 0 {
+				break
+			}
+			rootName := strings.TrimSpace(rootGroup.Name)
+			if matchedRoot.ID <= 0 && (rootName == normalizedRoot || rootName == cleanCName) {
+				matchedRoot = rootGroup
+			}
+		}
+		if out.RootID <= 0 && matchedRoot.ID > 0 {
+			out.RootID = matchedRoot.ID
+			out.RootName = strings.TrimSpace(matchedRoot.Name)
+		}
+	}
+
+	if out.SubName != "" && out.SubName == out.RootName {
+		out.SubID = 0
+		out.SubName = ""
+	}
+	if out.RootID <= 0 && out.SubName == "" && cleanCName != "" {
+		out.SubName = cleanCName
+	}
+	return out
+}
+
+// ResolveRootGroupForRecommend 按当前采集站的一级分类规则（含隐藏组）解析任意成员 type_id 归属的根分组。
+func ResolveRootGroupForRecommend(sourceID string, typeID int64) (rootID int64, rootName string, show bool, ok bool) {
+	if typeID <= 0 {
+		return 0, "", false, false
+	}
+	view, err := loadPublicSourceTypes(strings.TrimSpace(sourceID))
+	if err != nil {
+		return 0, "", false, false
+	}
+	group, exists := view.rootByMember(typeID)
+	if !exists || group.Parent != 0 || group.ID <= 0 {
+		return 0, "", false, false
+	}
+	return group.ID, strings.TrimSpace(group.Name), group.Show, true
+}

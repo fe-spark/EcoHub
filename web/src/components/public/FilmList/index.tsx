@@ -3,11 +3,12 @@
 import React from "react";
 import { Button, Col, Empty, Row } from "antd";
 import { PlaySquareOutlined, StarFilled, VideoCameraOutlined } from "@ant-design/icons";
-import AppLoading from "@/components/public/Loading";
 import HighlightMatchedText from "@/components/public/HighlightMatchedText";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
+import { stripHtmlText } from "@/lib/html-text";
 import { isLocalFilmID, resolvePlayEntryPath } from "@/lib/playNavigation";
 import styles from "./index.module.less";
+import extraStyles from "./extras.module.less";
 
 interface FilmItem {
   id: string | number;
@@ -69,7 +70,8 @@ function extractFilmMetadata(item: FilmItem) {
   // 提取主演或简评看点
   const rawActor = normalizeMetaValue(item.actor);
   const actor = rawActor ? rawActor.split(/[,，/]/).slice(0, 2).join(" · ") : "";
-  const blurb = normalizeMetaValue(item.blurb);
+  const blurb = stripHtmlText(item.blurb);
+  const displayName = stripHtmlText(item.name?.split("[")[0]);
   const castOrBlurb = actor ? `主演: ${actor}` : (blurb ? blurb.slice(0, 24) : "");
 
   // 左上角综合分类/题材标签
@@ -92,6 +94,7 @@ function extractFilmMetadata(item: FilmItem) {
     remarks,
     scoreStr,
     castOrBlurb,
+    displayName,
     subText,
     metaText,
   };
@@ -102,8 +105,10 @@ interface FilmListProps {
   col?: number;
   withAside?: boolean;
   mobileScroll?: boolean;
+  showRankBadge?: boolean;
   className?: string;
   loading?: boolean;
+  skeletonCount?: number;
   highlightQuery?: string;
   onOpenPlayPage?: (id: string, href: string) => void;
 }
@@ -111,12 +116,14 @@ interface FilmListProps {
 // Internal Component for individual film card
 function FilmCard({
   item,
+  rank,
   colProps,
   colClassName,
   highlightQuery,
   handleOpenPlayPage,
 }: {
   item: FilmItem;
+  rank?: number;
   colProps: any;
   colClassName: string;
   highlightQuery?: string;
@@ -134,6 +141,7 @@ function FilmCard({
     area,
     remarks,
     scoreStr,
+    displayName,
     subText,
     metaText,
   } = React.useMemo(() => extractFilmMetadata(item), [item]);
@@ -183,7 +191,7 @@ function FilmCard({
           {(imgError || !item.picture) && (
             <div className={styles.placeholderFallback}>
               <VideoCameraOutlined className={styles.placeholderIcon} />
-              <span className={styles.placeholderTitle}>{item.name?.split("[")[0]}</span>
+              <span className={styles.placeholderTitle}>{displayName}</span>
             </div>
           )}
 
@@ -202,7 +210,24 @@ function FilmCard({
             ) : null}
           </div>
 
-          {/* 右下角：流媒体沉浸式更新状态（底部自然微渐变，去除突兀色块标签） */}
+          {/* 右下角：流媒体沉浸式更新状态 + 可选排行序号角标 */}
+          {typeof rank === "number" ? (
+            <div className={extraStyles.rankBadgeWrap} aria-hidden>
+              <span
+                className={`${extraStyles.rankNum} ${
+                  rank === 1
+                    ? extraStyles.rankGold
+                    : rank === 2
+                      ? extraStyles.rankSilver
+                      : rank === 3
+                        ? extraStyles.rankBronze
+                        : ""
+                }`}
+              >
+                {rank}
+              </span>
+            </div>
+          ) : null}
           {remarks ? (
             <div className={styles.posterBottom}>
               <span className={styles.bottomRemark} title={remarks}>
@@ -215,7 +240,7 @@ function FilmCard({
           <div className={styles.overlay}>
             <div className={styles.overlayContent}>
               <h3 className={styles.overlayTitle}>
-                <HighlightMatchedText text={item.name?.split("[")[0]} query={highlightQuery} />
+                <HighlightMatchedText text={displayName} query={highlightQuery} />
               </h3>
               <div className={styles.overlayMeta}>
                 {[formattedYear, plotTag, area].filter(Boolean).map((t, idx) => (
@@ -232,7 +257,7 @@ function FilmCard({
                 ) : null}
               </div>
               <p className={styles.overlayBlurb}>
-                {item.blurb || "暂无简介，点击查看更多精彩内容..."}
+                {stripHtmlText(item.blurb) || "暂无简介，点击查看更多精彩内容..."}
               </p>
               <Button
                 type="primary"
@@ -248,8 +273,8 @@ function FilmCard({
 
         {/* 下方元信息区：仅保留片名 + 看点/副标题 */}
         <div className={styles.infoLine}>
-          <span className={styles.name} title={item.name?.split("[")[0]}>
-            <HighlightMatchedText text={item.name?.split("[")[0]} query={highlightQuery} />
+          <span className={styles.name} title={displayName}>
+            <HighlightMatchedText text={displayName} query={highlightQuery} />
           </span>
 
           {subText && (
@@ -263,65 +288,83 @@ function FilmCard({
   );
 }
 
+function resolveGridLayout(col?: number, withAside = false) {
+  const targetCol = col || 7;
+  const span = 24 % targetCol === 0 ? 24 / targetCol : 4;
+  const classNameMap: Record<number, string> = {
+    5: styles["grid-col-5"],
+    6: withAside ? styles["grid-col-aside-6"] : styles["grid-col-6"],
+    7: styles["grid-col-7"],
+    8: styles["grid-col-8"],
+  };
+  return {
+    props: withAside
+      ? { xs: 12, sm: 8, md: 6, lg: 6, xl: span, xxl: span }
+      : { xs: 8, sm: 6, md: 6, lg: targetCol >= 6 ? 6 : span, xl: span, xxl: span },
+    className: classNameMap[targetCol] || "",
+  };
+}
+
+export function FilmListSkeleton({
+  count = 12,
+  col = 6,
+  withAside = false,
+  className,
+}: {
+  count?: number;
+  col?: number;
+  withAside?: boolean;
+  className?: string;
+}) {
+  const { props: colProps, className: colClassName } = React.useMemo(
+    () => resolveGridLayout(col, withAside),
+    [col, withAside],
+  );
+  return (
+    <div className={className || ""} aria-busy="true" aria-label="片库加载中">
+      <Row gutter={[12, 12]}>
+        {Array.from({ length: count }).map((_, idx) => (
+          <Col key={idx} {...colProps} className={colClassName}>
+            <div className={extraStyles.skeletonCard}>
+              <div className={extraStyles.skeletonPoster} />
+              <div className={extraStyles.skeletonTitle} />
+              <div className={extraStyles.skeletonSub} />
+            </div>
+          </Col>
+        ))}
+      </Row>
+    </div>
+  );
+}
+
 export default function FilmList({
   list,
   col,
   withAside = false,
   mobileScroll = false,
+  showRankBadge = false,
   className,
   loading = false,
+  skeletonCount = 12,
   highlightQuery,
   onOpenPlayPage,
 }: FilmListProps) {
   const { navigate } = useContentNavigate();
 
-  const { props: colProps, className: colClassName } = React.useMemo(() => {
-    // Default to 6 columns if not specified
-    const targetCol = col || 7;
+  const { props: colProps, className: colClassName } = React.useMemo(
+    () => resolveGridLayout(col, withAside),
+    [col, withAside],
+  );
 
-    // Standard AntD span calculation (for 24-grid system)
-    // 1 -> 24, 2 -> 12, 3 -> 8, 4 -> 6, 6 -> 4, 8 -> 3, 12 -> 2
-    const span = 24 % targetCol === 0 ? 24 / targetCol : 4;
-
-    // Use specific CSS overrides for non-perfect divisors or to lock layout at 1440px
-    const classNameMap: Record<number, string> = {
-      5: styles["grid-col-5"],
-      6: withAside ? styles["grid-col-aside-6"] : styles["grid-col-6"],
-      7: styles["grid-col-7"],
-      8: styles["grid-col-8"],
-    };
-
-    return {
-      props: withAside
-        ? {
-            xs: 12, // <576px: 2 columns
-            sm: 8,  // >=576px: 3 columns
-            md: 6,  // >=768px: 4 columns
-            lg: 6,  // >=992px: 4 columns (alongside sidebar)
-            xl: span,
-            xxl: span,
-          }
-        : {
-            xs: 8, // 3 columns on mobile
-            sm: 6, // 4 columns on small tablets
-            md: 6, // 4 columns on tablets
-            // At lg (992px), SideList appears on home, taking 200px.
-            // If col=6, jumping to 6 items here makes them too small (688px/6 = ~114px).
-            // Stay at 4 items (696px/4 = ~174px) until xl (1200px).
-            lg: targetCol >= 6 ? 6 : span,
-            xl: span,
-            xxl: span,
-          },
-      className: classNameMap[targetCol] || "",
-    };
-  }, [col, withAside]);
-
-  // Loading State - global loading
+  // Loading State - 等比例骨架网格
   if (loading) {
     return (
-      <div className={className || ""} style={{ minHeight: 280 }}>
-        <AppLoading text="正在加载影片列表..." padding="88px 0" size="default" />
-      </div>
+      <FilmListSkeleton
+        count={skeletonCount}
+        col={col || 6}
+        withAside={withAside}
+        className={className}
+      />
     );
   }
 
@@ -353,10 +396,11 @@ export default function FilmList({
   return (
     <div className={wrapperClass}>
       <Row gutter={[12, 12]} className={mobileScroll ? styles.mobileScrollRow : undefined}>
-        {list.map((item) => (
+        {list.map((item, idx) => (
           <FilmCard
-            key={`${item.sourceId || ""}:${item.id || 0}:${item.sourceMid || item.mid || ""}`}
+            key={`${item.sourceId || ""}:${item.id || 0}:${item.sourceMid || item.mid || idx}`}
             item={item}
+            rank={showRankBadge ? idx + 1 : undefined}
             colProps={colProps}
             colClassName={colClassName}
             highlightQuery={highlightQuery}

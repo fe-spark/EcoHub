@@ -18,6 +18,7 @@ interface PlaySidebarProps {
   visibleActiveEpisodeKey: string;
   currentEpisodeKey: string;
   autoplay: boolean;
+  theaterMode?: boolean;
   preferEnabled: boolean;
   isProbing: boolean;
   probingSourceIds: string[];
@@ -49,6 +50,7 @@ export default function PlaySidebar({
   visibleActiveEpisodeKey,
   currentEpisodeKey,
   autoplay,
+  theaterMode = false,
   preferEnabled,
   isProbing,
   probingSourceIds,
@@ -73,10 +75,10 @@ export default function PlaySidebar({
   }, [viewingSource]);
 
   return (
-    <div className={styles.sidebarWrapper}>
+    <div className={`${styles.sidebarWrapper} ${theaterMode ? styles.theaterSidebar : ""}`}>
       <div className={styles.sidebar}>
         <div className={styles.sideHeader} title={currentEpisodeName ? `${filmName} - ${currentEpisodeName}` : filmName}>
-          <div className={styles.title}>正在播放</div>
+          <div className={styles.title}>选集</div>
           {currentEpisodeName ? (
             <span className={styles.currentEpisodeBadge}>{currentEpisodeName}</span>
           ) : null}
@@ -118,7 +120,7 @@ export default function PlaySidebar({
             onClick={onToggleAutoplay}
           >
             <PlayCircleOutlined />
-            <span>{autoplay ? "自动播放 开" : "自动播放 关"}</span>
+            <span>{autoplay ? "连播 开" : "连播 关"}</span>
           </div>
           {hasNext && (
             <div className={styles.footerBtn} onClick={onPlayNext}>
