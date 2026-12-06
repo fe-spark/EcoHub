@@ -1,3 +1,20 @@
+Release **v3.2.13**, image `ghcr.io/fe-spark/ecohub:v3.2.13` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.13 changes
+
+- **Write-pool backpressure**: bound pending page writes in the collect write pool to prevent memory accumulation when HTTP fetching outpaces database writes.
+- **FIFO concurrency gate**: replace periodic `sync.Cond` polling with a FIFO waiter queue to avoid thundering-herd wakeups and page starvation.
+- **Container memory defaults**: add default `GOMEMLIMIT` and `NODE_OPTIONS` environment configurations to `docker-compose.yml`.
+
+---
+
 Release **v3.2.12**, image `ghcr.io/fe-spark/ecohub:v3.2.12` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
