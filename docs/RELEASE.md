@@ -1,13 +1,13 @@
-测试版 **v3.2.16-beta.3**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.16-beta.3`。带连字符的预发布标签不会把 `:latest` 指到此版本。正式版仍是下方的 v3.2.15。
+测试版 **v3.2.16-beta.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.16-beta.4`。带连字符的预发布标签不会把 `:latest` 指到此版本。正式版仍是下方的 v3.2.15。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
 
 ### 升级说明
 
-- 测试安装：在安装目录把 `ECOHUB_IMAGE` 设为 `ghcr.io/fe-spark/ecohub:v3.2.16-beta.3`，然后执行 `docker compose pull && docker compose up -d`。
+- 测试安装：在安装目录把 `ECOHUB_IMAGE` 设为 `ghcr.io/fe-spark/ecohub:v3.2.16-beta.4`，然后执行 `docker compose pull && docker compose up -d`。
 - v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
 
-### v3.2.16-beta.3 更新内容
+### v3.2.16-beta.4 更新内容
 
 - **跨站选片与导入**：管理端新建影片支持从其他已启用采集站搜索、单站线路/资料预览、目标站同片查重与带入建档，隔离原站记录与非目标站线路。
 - **自动追更与手动同步**：跨站导入档案支持跟随原站采集自动追更选定线路及备注，手工改线自动停用追更以保护自编内容，同时支持在编辑页手动同步上游线路。
@@ -15,6 +15,7 @@
 - **索引补追与检索精简**：MySQL 来源索引未就绪时暂存追更并于索引建好后自动补追，修复追更与写库主站异常判定，并合并非主站重复窗口检索与冗余包装。
 - **播放选集交互优化**：优化短集数标签自适应网格/列表判断，并约束剧场及移动端选集列表最大高度。
 - **弹幕嗅探取消修复**：仅对携带请求体的请求设置读截止时间，修复长耗时请求触发连接上下文取消导致后续弹幕加载显示“请求已取消”的问题，并禁止缓存弹幕响应。
+- **后台索引与回填防阻塞**：串行执行在线建索引与 FTS 存量回填，限制 DDL 元数据锁等待超时并调优回填速率。
 
 ---
 
