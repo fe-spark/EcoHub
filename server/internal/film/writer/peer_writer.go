@@ -90,6 +90,11 @@ func createNewFilmIndexWithOptionsTx(tx *gorm.DB, sourceID string, detail model.
 	if err := tx.Create(&fi).Error; err != nil {
 		return nil, err
 	}
+	if opts.ImportAutoSync != nil && !*opts.ImportAutoSync {
+		if err := tx.Model(&model.FilmIndex{}).Where("mid = ?", fi.Mid).Update("import_auto_sync", false).Error; err != nil {
+			return nil, err
+		}
+	}
 	if err := shared.UpsertFilmNameFTSTx(tx, []model.FilmNameFTS{{Mid: fi.Mid, Name: fi.Name}}); err != nil {
 		return nil, err
 	}
