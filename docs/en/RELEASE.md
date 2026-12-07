@@ -1,19 +1,19 @@
-Pre-release **v3.2.16-beta.1**, image `ghcr.io/fe-spark/ecohub:v3.2.16-beta.1`. Hyphenated pre-release tags never move `:latest`; the latest formal release remains v3.2.15 below.
+Pre-release **v3.2.16-beta.2**, image `ghcr.io/fe-spark/ecohub:v3.2.16-beta.2`. Hyphenated pre-release tags never move `:latest`; the latest formal release remains v3.2.15 below.
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
 
 ### Upgrade notes
 
-- Testing install: set `ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.16-beta.1` in your install directory, then run `docker compose pull && docker compose up -d`.
+- Testing install: set `ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.16-beta.2` in your install directory, then run `docker compose pull && docker compose up -d`.
 - v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
 
-### v3.2.16-beta.1 changes
+### v3.2.16-beta.2 changes
 
 - **Cross-source film import**: allow searching enabled peer sources from the admin film drawer, previewing source-specific lines and metadata, checking duplicates on the target primary source, and importing without mutating origin records.
 - **Auto-follow sync & manual sync**: optionally follow upstream collection updates for selected lines and remarks, auto-disable auto-sync when lines are manually edited, and support on-demand upstream sync in the editor.
 - **Streamed search & non-blocking migration**: add `film_name_fts` with background throttled backfill and cursor-stream search, using `ALGORITHM=INSTANT` and asynchronous index creation on startup.
+- **Deferred sync replay & search cleanup**: queue and replay skipped auto-sync origins once the MySQL origin index finishes building, propagate primary-state DB errors across collect/sync checks, and merge duplicate non-primary search paths and wrappers.
 - **Playback episode list UX**: refine short episode label detection for grid/list layout switching and constrain episode list max height in theater and mobile views.
-- **Import sync & picker fixes**: align `import_auto_sync` model default with migration, fix auto-sync primary source resolution, reject missing source mappings on manual sync, log skipped sync while MySQL index builds, and show API error feedback in film picker.
 
 ---
 
