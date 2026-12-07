@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	defaultFTSBackfillBatchSize = 3000
-	defaultFTSBatchPause        = 80 * time.Millisecond
+	defaultFTSBackfillBatchSize = 1000
+	defaultFTSBatchPause        = 200 * time.Millisecond
 	collectingFTSYieldPause     = 500 * time.Millisecond
+	ddlMaxAttempts              = 3
 )
 
 var (
@@ -30,14 +31,15 @@ var (
 	FTSBackfillBatchSize = defaultFTSBackfillBatchSize
 	// FTSBackfillBatchPause 批间让路休眠（测试可覆盖）。
 	FTSBackfillBatchPause = defaultFTSBatchPause
+	ddlRetryWait          = 5 * time.Second
 )
 
 // OnOriginIndexReady 在 idx_film_index_import_origin 就绪后触发，由 bootstrap.Wire() 注入，用于补追暂存的跨站导入更新。
 var OnOriginIndexReady func(ctx context.Context, gdb *gorm.DB, createdNow bool)
 
-// StartCrossSourceBackgroundTasks 在 HTTP 就绪并完成健康检查窗口建表后，异步执行：
+// StartCrossSourceBackgroundTasks 在 HTTP 就绪并完成健康检查窗口建表后，串行异步执行：
 // 1. 在线无锁 B-Tree 索引创建（idx_playlist_source_kind_mid、idx_film_index_import_origin）与旧索引清理；
-// 2. 低优先级断点续传回填 film_name_fts 伴生窄表。
+// 2. 索引阶段结束后再低优先级回填 film_name_fts，避免 DDL 与全量回填并发抢占 film_index 锁与磁盘 I/O。
 func StartCrossSourceBackgroundTasks(ctx context.Context, isCollecting func() bool) {
 	if db.Mdb == nil {
 		return
@@ -48,19 +50,58 @@ func StartCrossSourceBackgroundTasks(ctx context.Context, isCollecting func() bo
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[CrossSource] 后台索引任务异常恢复: %v", r)
+				log.Printf("[CrossSource] 后台索引与回填任务异常恢复: %v", r)
 			}
 		}()
 		EnsureCrossSourceAsyncIndexes(ctx, db.Mdb)
+		if _, err := BackfillFilmNameFTS(ctx, db.Mdb, isCollecting); err != nil && ctx.Err() == nil {
+			syslog.Warnf("[CrossSource] film_name_fts 存量回填失败: %v", err)
+		}
 	}()
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[CrossSource] film_name_fts 回填任务异常恢复: %v", r)
-			}
-		}()
-		_, _ = BackfillFilmNameFTS(ctx, db.Mdb, isCollecting)
-	}()
+}
+
+func waitWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx == nil || ctx.Err() == nil
+	}
+	if ctx == nil {
+		time.Sleep(d)
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func isRetryableMySQLDDLError(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		return mysqlErr.Number == 1205 || mysqlErr.Number == 1213
+	}
+	return false
+}
+
+func execDDLWithRetry(ctx context.Context, execFn func() error) error {
+	var err error
+	for attempt := 1; attempt <= ddlMaxAttempts; attempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err = execFn()
+		if err == nil || !isRetryableMySQLDDLError(err) || attempt == ddlMaxAttempts {
+			return err
+		}
+		syslog.Warnf("[CrossSource] 在线 DDL 获取元数据锁超时/冲突，%s 后重试 (%d/%d): %v", ddlRetryWait, attempt, ddlMaxAttempts, err)
+		if !waitWithContext(ctx, ddlRetryWait) {
+			return ctx.Err()
+		}
+	}
+	return err
 }
 
 func acquireMySQLAdvisoryLock(ctx context.Context, conn *sql.DB, lockName string) (*sql.Conn, func(), bool, error) {
@@ -132,18 +173,21 @@ func EnsureCrossSourceAsyncIndexes(ctx context.Context, gdb *gorm.DB) {
 			return
 		}
 		defer release()
-		if _, err := lockedConn.ExecContext(ctx, "SET SESSION net_read_timeout = 1800, net_write_timeout = 1800"); err != nil {
+		// 限制 MDL 等待上限为 10 秒，避免 Waiting for table metadata lock 拖垮业务读请求。
+		if _, err := lockedConn.ExecContext(ctx, "SET SESSION net_read_timeout = 1800, net_write_timeout = 1800, lock_wait_timeout = 10"); err != nil {
 			syslog.Warnf("[CrossSource] 设置异步建索引超时失败: %v", err)
 			return
 		}
 	}
 
 	execDDL := func(query string) error {
-		if lockedConn != nil {
-			_, err := lockedConn.ExecContext(ctx, query)
-			return err
-		}
-		return ddlDB.WithContext(ctx).Exec(query).Error
+		return execDDLWithRetry(ctx, func() error {
+			if lockedConn != nil {
+				_, err := lockedConn.ExecContext(ctx, query)
+				return err
+			}
+			return ddlDB.WithContext(ctx).Exec(query).Error
+		})
 	}
 
 	ensureInplaceIndex := func(tableName, indexName, cols string) (ready bool, createdNow bool) {
@@ -194,7 +238,13 @@ func EnsureCrossSourceAsyncIndexes(ctx context.Context, gdb *gorm.DB) {
 		}
 	}
 	if originReady, createdNow := ensureInplaceIndex(model.TableFilmIndex, model.FilmIndexImportOriginIndex, "import_source_id, import_source_mid, first_source_id"); originReady && OnOriginIndexReady != nil {
-		OnOriginIndexReady(ctx, ddlDB, createdNow)
+		replayDB := ddlDB
+		if gdb == db.Mdb {
+			var closeReplay func()
+			replayDB, closeReplay = db.OpenLongSession(ddlDB)
+			defer closeReplay()
+		}
+		OnOriginIndexReady(ctx, replayDB, createdNow)
 	}
 }
 
@@ -223,7 +273,11 @@ func BackfillFilmNameFTS(ctx context.Context, gdb *gorm.DB, isCollecting func() 
 
 	var state model.FilmNameFTSState
 	lastMid := int64(0)
-	if err := gdb.WithContext(ctx).Where("id = ?", 1).Take(&state).Error; err == nil {
+	if err := gdb.WithContext(ctx).Where("id = ?", 1).Take(&state).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, err
+		}
+	} else {
 		if state.Ready {
 			return 0, nil
 		}
@@ -250,12 +304,8 @@ func BackfillFilmNameFTS(ctx context.Context, gdb *gorm.DB, isCollecting func() 
 			return totalBackfilled, ctx.Err()
 		}
 		for isCollecting != nil && isCollecting() {
-			timer := time.NewTimer(collectingFTSYieldPause)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
+			if !waitWithContext(ctx, collectingFTSYieldPause) {
 				return totalBackfilled, ctx.Err()
-			case <-timer.C:
 			}
 		}
 
@@ -306,12 +356,8 @@ func BackfillFilmNameFTS(ctx context.Context, gdb *gorm.DB, isCollecting func() 
 			return totalBackfilled, nil
 		}
 
-		timer := time.NewTimer(pause)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !waitWithContext(ctx, pause) {
 			return totalBackfilled, ctx.Err()
-		case <-timer.C:
 		}
 	}
 }

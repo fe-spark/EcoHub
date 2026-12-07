@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"server/internal/model"
 
 	"github.com/glebarez/sqlite"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -117,5 +119,38 @@ func TestBackfillFilmNameFTS_BatchedResumeAndSkipDeleted(t *testing.T) {
 	gdb.Model(&model.FilmNameFTS{}).Where("mid = ?", 3).Count(&leftMid3)
 	if leftMid3 != 0 {
 		t.Fatalf("expected mid=3 deleted from film_name_fts after cascade delete")
+	}
+}
+
+func TestExecDDLWithRetry(t *testing.T) {
+	origWait := ddlRetryWait
+	ddlRetryWait = time.Millisecond
+	t.Cleanup(func() { ddlRetryWait = origWait })
+
+	var attempts atomic.Int32
+	err := execDDLWithRetry(context.Background(), func() error {
+		if attempts.Add(1) < 3 {
+			return &mysqldriver.MySQLError{Number: 1205, Message: "Lock wait timeout exceeded"}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("expected retry to succeed after lock wait timeout, got %v", err)
+	}
+	if attempts.Load() != 3 {
+		t.Fatalf("expected 3 attempts, got %d", attempts.Load())
+	}
+
+	var nonRetryAttempts atomic.Int32
+	dupErr := &mysqldriver.MySQLError{Number: 1061, Message: "Duplicate key name"}
+	err = execDDLWithRetry(context.Background(), func() error {
+		nonRetryAttempts.Add(1)
+		return dupErr
+	})
+	if !errors.Is(err, dupErr) {
+		t.Fatalf("expected non-retryable error returned immediately, got %v", err)
+	}
+	if nonRetryAttempts.Load() != 1 {
+		t.Fatalf("expected 1 attempt for non-retryable error, got %d", nonRetryAttempts.Load())
 	}
 }
