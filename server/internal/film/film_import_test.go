@@ -524,6 +524,43 @@ func TestSyncImportedFilm_AutoSyncEnabledWithOriginRefresh(t *testing.T) {
 	}
 }
 
+func TestSyncImportedFilm_MissingOriginMappingReturnsError(t *testing.T) {
+	seedCrossImportEnv(t)
+	srv := new(FilmService)
+	ctx := context.Background()
+
+	t.Cleanup(func() {
+		OnRefreshOriginSourceFilm = nil
+		snapshot.ClearActiveFilmReadModel()
+	})
+
+	res, err := srv.ImportFilm(ctx, FilmImportReq{
+		ExpectedPrimaryId:    "src1",
+		SourceId:             "src2",
+		SourceMid:            888,
+		SelectedGroupIndices: []int{0},
+		Cid:                  11,
+	})
+	if err != nil || res.Mid <= 0 {
+		t.Fatalf("import failed: res=%+v err=%v", res, err)
+	}
+
+	hookCalled := false
+	OnRefreshOriginSourceFilm = func(_ context.Context, _ string, _ int64) error {
+		hookCalled = true
+		return nil
+	}
+	if _, err := srv.SyncImportedFilm(ctx, FilmImportSyncReq{
+		ExpectedPrimaryId: "src1",
+		Mid:               res.Mid,
+	}); err == nil {
+		t.Fatalf("expected error when origin movie_source_mapping is missing")
+	}
+	if hookCalled {
+		t.Fatalf("OnRefreshOriginSourceFilm should not be called without mapping")
+	}
+}
+
 func TestImportFilm_FieldIntegrityAndSyncLineUpdates(t *testing.T) {
 	seedCrossImportEnv(t)
 	srv := new(FilmService)

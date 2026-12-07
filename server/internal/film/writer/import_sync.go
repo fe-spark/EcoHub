@@ -1,22 +1,51 @@
 package writer
 
 import (
+	"log"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"server/internal/film/shared"
 	"server/internal/film/snapshot"
 	"server/internal/model"
+	"server/internal/sourcecatalog"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
+var lastCrossSyncIndexSkipLogUnix atomic.Int64
+
 func primaryCollectSourceID(tx *gorm.DB, sources []model.FilmSource) string {
+	// 直接在当前事务 tx 读取主站状态，兼顾与 CurrentPrimarySource() 一致并避免事务内二次建连或写库锁等待。
+	if tx != nil {
+		var rec model.PrimaryState
+		if err := tx.Where("id = ?", 1).First(&rec).Error; err == nil {
+			id := strings.TrimSpace(rec.PrimarySourceId)
+			if id == "" || sourcecatalog.IsSourceDeleting(id) {
+				return ""
+			}
+			for _, s := range sources {
+				if strings.TrimSpace(s.Id) == id {
+					if !s.State {
+						return ""
+					}
+					return id
+				}
+			}
+			var fs model.FilmSource
+			if fsErr := tx.Select("id, state").Where("id = ?", id).First(&fs).Error; fsErr == nil && fs.State {
+				return id
+			}
+			return ""
+		}
+	}
 	for _, s := range sources {
-		if s.State {
-			return strings.TrimSpace(s.Id)
+		id := strings.TrimSpace(s.Id)
+		if s.State && id != "" && !sourcecatalog.IsSourceDeleting(id) {
+			return id
 		}
 	}
 	if tx == nil {
@@ -24,7 +53,10 @@ func primaryCollectSourceID(tx *gorm.DB, sources []model.FilmSource) string {
 	}
 	var primary model.FilmSource
 	if err := tx.Where("state = ?", true).Order("sort ASC, created_at ASC, id ASC").Limit(1).Find(&primary).Error; err == nil {
-		return strings.TrimSpace(primary.Id)
+		id := strings.TrimSpace(primary.Id)
+		if id != "" && !sourcecatalog.IsSourceDeleting(id) {
+			return id
+		}
 	}
 	return ""
 }
@@ -63,6 +95,11 @@ func syncCrossImportedFilmsTx(
 	filmFrom := model.TableFilmIndex
 	if tx.Dialector != nil && tx.Dialector.Name() == "mysql" {
 		if !snapshot.TableIndexReady(tx, model.TableFilmIndex, model.FilmIndexImportOriginIndex) {
+			nowUnix := time.Now().Unix()
+			prev := lastCrossSyncIndexSkipLogUnix.Load()
+			if nowUnix-prev >= 30 && lastCrossSyncIndexSkipLogUnix.CompareAndSwap(prev, nowUnix) {
+				log.Printf("[CrossSource] MySQL 索引 %s 尚未就绪，跳过来源追更 source=%s origins=%d", model.FilmIndexImportOriginIndex, originSource.Id, len(cleanOrigins))
+			}
 			return nil, nil, nil
 		}
 		filmFrom += " USE INDEX (`" + model.FilmIndexImportOriginIndex + "`)"

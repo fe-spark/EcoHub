@@ -5,6 +5,7 @@ import { Modal, Input, Select, Button, Tag, Typography, Flex, Space, Table } fro
 import { SearchOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import axios from "axios";
 import { ApiGet } from "@/lib/client-api";
+import { useAppMessage } from "@/lib/useAppMessage";
 import { usePrimarySource } from "@/lib/manage-primary";
 import { BannerSourceOption, FilmOption } from "@/app/manage/banners/view/types";
 import type { CrossSourcePaging } from "@/app/manage/components/cross-import-modal/types";
@@ -46,6 +47,7 @@ export default function FilmPicker({
   onCancel,
   onSelect,
 }: FilmPickerProps) {
+  const { message } = useAppMessage();
   const { primary } = usePrimarySource();
   const primaryId = primary?.id || "";
 
@@ -55,6 +57,7 @@ export default function FilmPicker({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [selectedFilm, setSelectedFilm] = useState<FilmOption | null>(null);
   const [keyword, setKeyword] = useState("");
   const [inputValue, setInputValue] = useState("");
@@ -124,6 +127,7 @@ export default function FilmPicker({
       if (!trimmed || !targetSrc) {
         setList([]);
         setHasSearched(false);
+        setSearchError("");
         resetPaging();
         setLoading(false);
         setLoadingMore(false);
@@ -139,6 +143,7 @@ export default function FilmPicker({
       } else {
         setLoading(true);
         setHasSearched(true);
+        setSearchError("");
         const body = tableWrapRef.current?.querySelector<HTMLElement>(".ant-table-body");
         if (body) {
           body.scrollTop = 0;
@@ -178,9 +183,18 @@ export default function FilmPicker({
           } else {
             setList(mapped);
           }
+          setSearchError("");
           setCurrentPage(curPage);
           setHasMore(Boolean(paging?.hasMore));
           setNextCursor(Number(paging?.nextCursor) || 0);
+        } else {
+          const errMsg = resp?.msg || "获取影片失败";
+          message.error(errMsg);
+          if (!append) {
+            setList([]);
+            resetPaging();
+            setSearchError(errMsg);
+          }
         }
       } catch (err) {
         if (axios.isCancel(err) || controller.signal.aborted || seq !== reqSeqRef.current) {
@@ -189,6 +203,7 @@ export default function FilmPicker({
         if (!append) {
           setList([]);
           resetPaging();
+          setSearchError("获取影片失败");
         }
       } finally {
         if (seq === reqSeqRef.current) {
@@ -197,7 +212,7 @@ export default function FilmPicker({
         }
       }
     },
-    [clearPendingRequests, resetPaging],
+    [clearPendingRequests, message, resetPaging],
   );
 
   useEffect(() => {
@@ -216,6 +231,7 @@ export default function FilmPicker({
     setKeywordHint("");
     setList([]);
     setHasSearched(false);
+    setSearchError("");
     resetPaging();
     return () => {
       clearPendingRequests();
@@ -249,6 +265,7 @@ export default function FilmPicker({
     setActiveSourceId(nextSrc);
     setSelectedFilm(null);
     setList([]);
+    setSearchError("");
     resetPaging();
     setLoading(false);
     setLoadingMore(false);
@@ -274,6 +291,7 @@ export default function FilmPicker({
     setKeyword(kw);
     setSelectedFilm(null);
     setList([]);
+    setSearchError("");
     resetPaging();
     void fetchList(activeSourceId, 1, kw, 0, false);
   };
@@ -400,7 +418,7 @@ export default function FilmPicker({
           dataSource={list}
           loading={loading}
           scroll={{ y: 380 }}
-          locale={{ emptyText: hasSearched ? "未找到相关影片" : "输入片名点击搜索" }}
+          locale={{ emptyText: searchError || (hasSearched ? "未找到相关影片" : "输入片名点击搜索") }}
           rowSelection={{
             type: "radio",
             selectedRowKeys: activeId ? [activeId] : [],

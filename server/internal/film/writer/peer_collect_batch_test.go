@@ -534,3 +534,34 @@ func TestSyncCrossImportedFilmsTx_SkipsMySQLWhenOriginIndexNotReady(t *testing.T
 		t.Fatalf("expected clean skip when MySQL import origin index not ready, got synced=%v notify=%v err=%v", synced, notify, syncErr)
 	}
 }
+
+func TestPrimaryCollectSourceID_FollowsPrimaryStateOverSort(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(testutil.MemDSN(t)), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := gdb.AutoMigrate(&model.FilmSource{}, &model.PrimaryState{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	sources := []model.FilmSource{
+		{Id: "src1", Name: "站1", Uri: "http://src1.test", State: true, Sort: 0},
+		{Id: "src2", Name: "站2", Uri: "http://src2.test", State: true, Sort: 1},
+	}
+	for _, s := range sources {
+		if err := gdb.Create(&s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := gdb.Create(&model.PrimaryState{Id: 1, PrimarySourceId: "src2"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := primaryCollectSourceID(gdb, sources); got != "src2" {
+		t.Fatalf("expected stored primary src2 over sort-first src1, got %q", got)
+	}
+	sources[1].State = false
+	if got := primaryCollectSourceID(gdb, sources); got != "" {
+		t.Fatalf("expected empty primary when stored primary is disabled, got %q", got)
+	}
+}

@@ -82,13 +82,18 @@ func (s *FilmService) SyncImportedFilm(ctx context.Context, req FilmImportSyncRe
 	if refreshOrigin && OnRefreshOriginSourceFilm != nil {
 		preSyncSig = loadPlaySignature(db.Mdb.WithContext(ctx), req.Mid, primary.Id)
 		var mapping model.MovieSourceMapping
-		if mapErr := db.Mdb.WithContext(ctx).
+		mapErr := db.Mdb.WithContext(ctx).
 			Select("source_mid").
 			Where("global_mid = ? AND source_id = ? AND source_mid > 0", filmRow.ImportSourceMid, src.Id).
-			First(&mapping).Error; mapErr == nil && mapping.SourceMid > 0 {
-			if refreshErr := OnRefreshOriginSourceFilm(ctx, src.Id, mapping.SourceMid); refreshErr != nil {
-				return FilmImportSyncResp{}, refreshErr
-			}
+			First(&mapping).Error
+		if errors.Is(mapErr, gorm.ErrRecordNotFound) || (mapErr == nil && mapping.SourceMid <= 0) {
+			return FilmImportSyncResp{}, errors.New("未找到来源站影片映射")
+		}
+		if mapErr != nil {
+			return FilmImportSyncResp{}, mapErr
+		}
+		if refreshErr := OnRefreshOriginSourceFilm(ctx, src.Id, mapping.SourceMid); refreshErr != nil {
+			return FilmImportSyncResp{}, refreshErr
 		}
 	}
 
