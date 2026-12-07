@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"context"
 	"hash/fnv"
 	"sort"
 	"strconv"
@@ -205,13 +206,9 @@ func lockPeerCollectPage(source *model.FilmSource, details []model.MovieDetail) 
 	}
 }
 
-func saveSinglePeerDetailSynced(source *model.FilmSource, detail model.MovieDetail) (int64, bool, bool, error) {
-	return saveSinglePeerDetailWithOptionsSynced(source, detail, SaveDetailOptions{})
-}
-
 func saveSinglePeerDetailWithOptionsSynced(source *model.FilmSource, detail model.MovieDetail, opts SaveDetailOptions) (int64, bool, bool, error) {
 	unlock := lockPeerCollect(source, detail)
 	defer unlock()
-	mid, isNew, playChanged, _, err := saveSinglePeerDetailWithOptionsTx(source, detail, opts)
+	mid, isNew, playChanged, _, err := saveSinglePeerDetailTxCtxWithOptions(context.Background(), source, detail, opts)
 	return mid, isNew, playChanged, err
 }

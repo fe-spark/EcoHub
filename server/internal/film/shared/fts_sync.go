@@ -12,8 +12,9 @@ import (
 )
 
 var (
-	ftsTableReadyPools sync.Map
-	ftsStateReadyPools sync.Map
+	ftsTableReadyPools          sync.Map
+	ftsStateReadyPools          sync.Map
+	primaryStateTableReadyPools sync.Map
 )
 
 func hasCachedTable(tx *gorm.DB, cache *sync.Map, tableName string) bool {
@@ -45,6 +46,11 @@ func HasFilmNameFTSTable(tx *gorm.DB) bool {
 
 func hasFilmNameFTSStateTable(tx *gorm.DB) bool {
 	return hasCachedTable(tx, &ftsStateReadyPools, model.TableFilmNameFTSState)
+}
+
+// HasPrimaryStateTable 检查当前库是否已建 primary_state 表（兼容局部测试库）。
+func HasPrimaryStateTable(tx *gorm.DB) bool {
+	return hasCachedTable(tx, &primaryStateTableReadyPools, model.TablePrimaryState)
 }
 
 // UpsertFilmNameFTSTx 在事务/连接中按主键增量同步 film_name_fts（未建表时安全跳过，兼容局部测试库）。

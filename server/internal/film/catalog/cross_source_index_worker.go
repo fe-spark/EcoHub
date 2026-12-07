@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -33,7 +32,8 @@ var (
 	FTSBackfillBatchPause = defaultFTSBatchPause
 )
 
-var crossSourceTasksStarted atomic.Bool
+// OnOriginIndexReady 在 idx_film_index_import_origin 就绪后触发，由 bootstrap.Wire() 注入，用于补追暂存的跨站导入更新。
+var OnOriginIndexReady func(ctx context.Context, gdb *gorm.DB, createdNow bool)
 
 // StartCrossSourceBackgroundTasks 在 HTTP 就绪并完成健康检查窗口建表后，异步执行：
 // 1. 在线无锁 B-Tree 索引创建（idx_playlist_source_kind_mid、idx_film_index_import_origin）与旧索引清理；
@@ -61,7 +61,6 @@ func StartCrossSourceBackgroundTasks(ctx context.Context, isCollecting func() bo
 		}()
 		_, _ = BackfillFilmNameFTS(ctx, db.Mdb, isCollecting)
 	}()
-	crossSourceTasksStarted.Store(true)
 }
 
 func acquireMySQLAdvisoryLock(ctx context.Context, conn *sql.DB, lockName string) (*sql.Conn, func(), bool, error) {
@@ -147,10 +146,10 @@ func EnsureCrossSourceAsyncIndexes(ctx context.Context, gdb *gorm.DB) {
 		return ddlDB.WithContext(ctx).Exec(query).Error
 	}
 
-	ensureInplaceIndex := func(tableName, indexName, cols string) bool {
+	ensureInplaceIndex := func(tableName, indexName, cols string) (ready bool, createdNow bool) {
 		exists, err := mysqlIndexExists(ddlDB, tableName, indexName)
 		if err != nil || exists {
-			return exists
+			return exists, false
 		}
 		log.Printf("[CrossSource] 后台在线建索引 %s.%s (%s)...", tableName, indexName, cols)
 		ddl := fmt.Sprintf("ALTER TABLE %s ADD INDEX %s (%s), ALGORITHM=INPLACE, LOCK=NONE", tableName, indexName, cols)
@@ -158,14 +157,14 @@ func EnsureCrossSourceAsyncIndexes(ctx context.Context, gdb *gorm.DB) {
 		var mysqlErr *mysql.MySQLError
 		if err == nil || (errors.As(err, &mysqlErr) && mysqlErr.Number == 1061) {
 			log.Printf("[CrossSource] 在线索引已就绪 %s.%s", tableName, indexName)
-			return true
+			return true, err == nil
 		}
 		syslog.Warnf("[CrossSource] 在线建索引失败 %s.%s: %v", tableName, indexName, err)
-		return false
+		return false, false
 	}
 
 	// 1. 新覆盖索引就绪后，再在线清理旧双列索引 idx_playlist_source_mid
-	if ensureInplaceIndex(model.TableFilmSourcePlaylist, model.PlaylistSourceKindMidIndex, "source_id, line_kind, mid") {
+	if playlistReady, _ := ensureInplaceIndex(model.TableFilmSourcePlaylist, model.PlaylistSourceKindMidIndex, "source_id, line_kind, mid"); playlistReady {
 		if legacyExists, err := mysqlIndexExists(ddlDB, model.TableFilmSourcePlaylist, model.PlaylistSourceMidLegacyIndex); err == nil && legacyExists {
 			dropSQL := fmt.Sprintf(
 				"ALTER TABLE %s DROP INDEX %s, ALGORITHM=INPLACE, LOCK=NONE",
@@ -194,7 +193,9 @@ func EnsureCrossSourceAsyncIndexes(ctx context.Context, gdb *gorm.DB) {
 			syslog.Warnf("[CrossSource] 重建前清理旧序索引 %s 失败: %v", model.FilmIndexImportOriginIndex, err)
 		}
 	}
-	ensureInplaceIndex(model.TableFilmIndex, model.FilmIndexImportOriginIndex, "import_source_id, import_source_mid, first_source_id")
+	if originReady, createdNow := ensureInplaceIndex(model.TableFilmIndex, model.FilmIndexImportOriginIndex, "import_source_id, import_source_mid, first_source_id"); originReady && OnOriginIndexReady != nil {
+		OnOriginIndexReady(ctx, ddlDB, createdNow)
+	}
 }
 
 // BackfillFilmNameFTS 按 mid 游标分批回填 film_name_fts（忽略软删除，支持断点续传与采集让路）。

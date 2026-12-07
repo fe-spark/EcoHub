@@ -1,5 +1,5 @@
 export interface CrossSourcePaging {
-  mode?: "ranked" | "stream";
+  mode?: "stream";
   current: number;
   pageSize: number;
   total?: number;

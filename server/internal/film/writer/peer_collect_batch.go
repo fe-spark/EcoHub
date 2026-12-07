@@ -67,7 +67,11 @@ func writePeerPageTx(tx *gorm.DB, source *model.FilmSource, details []model.Movi
 	if err != nil {
 		return nil, nil, nil, 0, err
 	}
-	if len(mapped) == 0 && !isPrimaryCollectSource(tx, source, sources) {
+	primary, err := isPrimaryCollectSource(tx, source, sources)
+	if err != nil {
+		return nil, nil, nil, 0, err
+	}
+	if len(mapped) == 0 && !primary {
 		return writePeerPageCreateTx(tx, source, details, sources)
 	}
 	if err = bindMappedFilmsTx(tx, items, mapped); err != nil {
@@ -235,28 +239,18 @@ func claimCreateItemsTx(tx *gorm.DB, sourceID string, items []peerPageItem, stor
 	return nil
 }
 
-func isPrimaryCollectSource(tx *gorm.DB, source *model.FilmSource, sources []model.FilmSource) bool {
+func isPrimaryCollectSource(tx *gorm.DB, source *model.FilmSource, sources []model.FilmSource) (bool, error) {
 	if source == nil {
-		return true
+		return true, nil
 	}
-	for _, s := range sources {
-		if s.State {
-			return s.Id == source.Id
-		}
+	primaryID, err := primaryCollectSourceID(tx, sources)
+	if err != nil {
+		return false, err
 	}
-	return isPrimaryCollectSourceTx(tx, source)
-}
-
-func isPrimaryCollectSourceTx(tx *gorm.DB, source *model.FilmSource) bool {
-	if source == nil || tx == nil {
-		return true
+	if primaryID != "" {
+		return primaryID == source.Id, nil
 	}
-	var primary model.FilmSource
-	err := tx.Where("state = ?", true).Order("sort ASC, created_at ASC, id ASC").Limit(1).Find(&primary).Error
-	if err != nil || primary.Id == "" {
-		return true
-	}
-	return primary.Id == source.Id
+	return len(sources) == 0, nil
 }
 
 func insertNewPagePlaylistsTx(tx *gorm.DB, sourceID string, items []peerPageItem) error {

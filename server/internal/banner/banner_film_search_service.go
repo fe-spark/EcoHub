@@ -28,12 +28,6 @@ func (s *BannerService) Categories(sourceID string) ([]*model.CategoryTree, erro
 	return tree.Children, nil
 }
 
-// SearchFilms 按采集站直查可供轮播选取的影片列表（缺省取当前主站）。
-func (s *BannerService) SearchFilms(ctx context.Context, sourceID, keyword string, page *dto.Page) ([]BannerFilmOption, string, error) {
-	list, _, resolved, err := s.SearchFilmsWithCursor(ctx, sourceID, keyword, 0, page)
-	return list, resolved, err
-}
-
 // SearchFilmsWithCursor 支持流式游标分页的采集站影片检索（缺省取当前主站）。
 func (s *BannerService) SearchFilmsWithCursor(ctx context.Context, sourceID, keyword string, cursor int64, page *dto.Page) ([]BannerFilmOption, BannerFilmPaging, string, error) {
 	src, _, _, err := resolveBannerSource(sourceID, false)

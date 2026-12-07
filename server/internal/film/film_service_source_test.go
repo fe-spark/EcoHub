@@ -441,7 +441,7 @@ func TestFilmService_SaveFilmDetail_RejectsNonPrimaryMid(t *testing.T) {
 	_ = sourcecatalog.RefreshCollectSourceCatalog()
 
 	srv := new(FilmService)
-	err := srv.SaveFilmDetail(model.FilmDetailVo{
+	_, err := srv.SaveFilmDetailWithResult(model.FilmDetailVo{
 		Id:   402,
 		Name: "试图跨站篡改",
 		Pid:  1,
@@ -512,7 +512,7 @@ func TestFilmService_AggregatedPrimaryFilmAllowedAndManualLineClear(t *testing.T
 	}
 
 	// 禁止直接选择合成一级分类 ID
-	if err := srv.SaveFilmDetail(model.FilmDetailVo{Name: "测试片", Cid: catalog.SyntheticRootTypeOffset + 1, PlayLink: "https://example.com/a.m3u8"}); err == nil {
+	if _, err := srv.SaveFilmDetailWithResult(model.FilmDetailVo{Name: "测试片", Cid: catalog.SyntheticRootTypeOffset + 1, PlayLink: "https://example.com/a.m3u8"}); err == nil {
 		t.Fatalf("expected error when saving film with synthetic category id")
 	}
 
@@ -520,7 +520,7 @@ func TestFilmService_AggregatedPrimaryFilmAllowedAndManualLineClear(t *testing.T
 	if err := gdb.Create(&model.MovieSourceMapping{SourceId: "src1", SourceMid: 9001, GlobalMid: 501}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.SaveFilmDetail(model.FilmDetailVo{
+	if _, err := srv.SaveFilmDetailWithResult(model.FilmDetailVo{
 		Id:                501,
 		SourceId:          "src1",
 		Name:              "聚合影片已更新",
@@ -556,7 +556,7 @@ func TestFilmService_AggregatedPrimaryFilmAllowedAndManualLineClear(t *testing.T
 	if !isManual || manualDetail.RawCid != 1 || manualDetail.RawPid != 1 {
 		t.Fatalf("expected manual film RawCid=1 RawPid=1 manual=true, got rawCid=%d rawPid=%d manual=%v", manualDetail.RawCid, manualDetail.RawPid, isManual)
 	}
-	if err := srv.SaveFilmDetail(model.FilmDetailVo{
+	if _, err := srv.SaveFilmDetailWithResult(model.FilmDetailVo{
 		Id:                502,
 		SourceId:          "src1",
 		Name:              "自建影片已更新",
@@ -572,7 +572,7 @@ func TestFilmService_AggregatedPrimaryFilmAllowedAndManualLineClear(t *testing.T
 	if lineCount != 1 {
 		t.Fatalf("expected existing manual film playlist kept after rejected clear, got %d", lineCount)
 	}
-	if err := srv.SaveFilmDetail(model.FilmDetailVo{
+	if _, err := srv.SaveFilmDetailWithResult(model.FilmDetailVo{
 		Id:                502,
 		SourceId:          "src1",
 		Name:              "自建影片已更新",

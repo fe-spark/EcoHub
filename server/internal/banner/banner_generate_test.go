@@ -299,7 +299,7 @@ func TestBannerSearchFilmsAndCategories_BySource(t *testing.T) {
 	}
 
 	page := &dto.Page{Current: 1, PageSize: 10}
-	films2, resolved, err := BannerSvc.SearchFilms(context.Background(), "src2", "", page)
+	films2, _, resolved, err := BannerSvc.SearchFilmsWithCursor(context.Background(), "src2", "", 0, page)
 	if err != nil || resolved != "src2" || len(films2) != 1 || films2[0].Mid != 2 {
 		t.Fatalf("src2 search films mismatch: err=%v resolved=%s list=%+v", err, resolved, films2)
 	}

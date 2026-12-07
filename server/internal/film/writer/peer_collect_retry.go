@@ -13,6 +13,28 @@ import (
 	"gorm.io/gorm"
 )
 
+type collectRecordIDContextKey struct{}
+
+// WithCollectRecordID 将当前采集批次记录 ID 注入写库上下文，供事务内顺带写入主站影片的 last_record_id。
+func WithCollectRecordID(ctx context.Context, recordID uint) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if recordID == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, collectRecordIDContextKey{}, recordID)
+}
+
+// CollectRecordIDFromContext 从写库上下文读取当前采集批次记录 ID；非主站或非采集写入时返回 0。
+func CollectRecordIDFromContext(ctx context.Context) uint {
+	if ctx == nil {
+		return 0
+	}
+	id, _ := ctx.Value(collectRecordIDContextKey{}).(uint)
+	return id
+}
+
 type peerPageTiming struct {
 	path     string
 	mapCost  time.Duration

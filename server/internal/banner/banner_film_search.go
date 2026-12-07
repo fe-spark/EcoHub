@@ -37,12 +37,6 @@ func escapeBannerLikeNeedle(s string) string {
 	return "%" + s + "%"
 }
 
-// SearchBannerFilmOptions 按指定采集站直查可供轮播选取的影片列表（需在该站有播放线路）。
-func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword string, page *dto.Page) ([]BannerFilmOption, error) {
-	list, _, err := SearchBannerFilmOptionsWithCursor(ctx, sourceID, keyword, 0, page)
-	return list, err
-}
-
 // SearchBannerFilmOptionsWithCursor 按指定采集站以游标流式检索影片（全站点统一返回 stream 模式）。
 func SearchBannerFilmOptionsWithCursor(
 	ctx context.Context,

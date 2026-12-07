@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"errors"
 	"log"
 	"sort"
 	"strings"
@@ -18,47 +19,54 @@ import (
 
 var lastCrossSyncIndexSkipLogUnix atomic.Int64
 
-func primaryCollectSourceID(tx *gorm.DB, sources []model.FilmSource) string {
-	// 直接在当前事务 tx 读取主站状态，兼顾与 CurrentPrimarySource() 一致并避免事务内二次建连或写库锁等待。
-	if tx != nil {
-		var rec model.PrimaryState
-		if err := tx.Where("id = ?", 1).First(&rec).Error; err == nil {
-			id := strings.TrimSpace(rec.PrimarySourceId)
-			if id == "" || sourcecatalog.IsSourceDeleting(id) {
-				return ""
-			}
-			for _, s := range sources {
-				if strings.TrimSpace(s.Id) == id {
-					if !s.State {
-						return ""
-					}
-					return id
-				}
-			}
-			var fs model.FilmSource
-			if fsErr := tx.Select("id, state").Where("id = ?", id).First(&fs).Error; fsErr == nil && fs.State {
-				return id
-			}
-			return ""
-		}
-	}
+func firstEnabledCollectSourceID(sources []model.FilmSource) string {
 	for _, s := range sources {
 		id := strings.TrimSpace(s.Id)
 		if s.State && id != "" && !sourcecatalog.IsSourceDeleting(id) {
 			return id
 		}
 	}
-	if tx == nil {
-		return ""
-	}
-	var primary model.FilmSource
-	if err := tx.Where("state = ?", true).Order("sort ASC, created_at ASC, id ASC").Limit(1).Find(&primary).Error; err == nil {
-		id := strings.TrimSpace(primary.Id)
-		if id != "" && !sourcecatalog.IsSourceDeleting(id) {
-			return id
+	return ""
+}
+
+func primaryCollectSourceID(tx *gorm.DB, sources []model.FilmSource) (string, error) {
+	// 直接在当前事务 tx 读取主站状态，兼顾与 CurrentPrimarySource() 一致并避免事务内二次建连或写库锁等待。
+	if tx != nil && shared.HasPrimaryStateTable(tx) {
+		var rec model.PrimaryState
+		err := tx.Where("id = ?", 1).First(&rec).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
+		}
+		if err == nil {
+			id := strings.TrimSpace(rec.PrimarySourceId)
+			if id != "" {
+				if sourcecatalog.IsSourceDeleting(id) {
+					return "", nil
+				}
+				for _, s := range sources {
+					if strings.TrimSpace(s.Id) == id {
+						if !s.State {
+							return "", nil
+						}
+						return id, nil
+					}
+				}
+				var fs model.FilmSource
+				fsErr := tx.Select("id, state").Where("id = ?", id).First(&fs).Error
+				if fsErr != nil {
+					if errors.Is(fsErr, gorm.ErrRecordNotFound) {
+						return "", nil
+					}
+					return "", fsErr
+				}
+				if fs.State {
+					return id, nil
+				}
+				return "", nil
+			}
 		}
 	}
-	return ""
+	return firstEnabledCollectSourceID(sources), nil
 }
 
 func buildSyncedPlaylists(mid int64, ownerSourceID string, lines []shared.CleanedPlayLine) []model.FilmSourcePlaylist {
@@ -83,7 +91,10 @@ func syncCrossImportedFilmsTx(
 	if tx == nil || originSource == nil || strings.TrimSpace(originSource.Id) == "" || len(originMids) == 0 {
 		return nil, nil, nil
 	}
-	primaryID := primaryCollectSourceID(tx, sources)
+	primaryID, err := primaryCollectSourceID(tx, sources)
+	if err != nil {
+		return nil, nil, err
+	}
 	if primaryID == "" || primaryID == originSource.Id {
 		return nil, nil, nil
 	}
@@ -98,8 +109,9 @@ func syncCrossImportedFilmsTx(
 			nowUnix := time.Now().Unix()
 			prev := lastCrossSyncIndexSkipLogUnix.Load()
 			if nowUnix-prev >= 30 && lastCrossSyncIndexSkipLogUnix.CompareAndSwap(prev, nowUnix) {
-				log.Printf("[CrossSource] MySQL 索引 %s 尚未就绪，跳过来源追更 source=%s origins=%d", model.FilmIndexImportOriginIndex, originSource.Id, len(cleanOrigins))
+				log.Printf("[CrossSource] MySQL 索引 %s 尚未就绪，暂存来源追更待索引完成后补追 source=%s origins=%d", model.FilmIndexImportOriginIndex, originSource.Id, len(cleanOrigins))
 			}
+			notePendingCrossSyncInContext(tx, originSource.Id, cleanOrigins)
 			return nil, nil, nil
 		}
 		filmFrom += " USE INDEX (`" + model.FilmIndexImportOriginIndex + "`)"

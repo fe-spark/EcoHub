@@ -191,12 +191,6 @@ func (s *FilmService) loadStoredMovieDetail(row model.FilmIndex) (model.MovieDet
 	return detail, nil
 }
 
-// SaveFilmDetail 自定义上传保存影片信息
-func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
-	_, err := s.SaveFilmDetailWithResult(fd)
-	return err
-}
-
 // SaveFilmDetailWithResult 自定义上传保存影片信息并返回写入的 mid。
 func (s *FilmService) SaveFilmDetailWithResult(fd model.FilmDetailVo) (int64, error) {
 	if fd.Cid >= catalog.SyntheticRootTypeOffset {

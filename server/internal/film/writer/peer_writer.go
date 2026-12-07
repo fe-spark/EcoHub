@@ -23,32 +23,6 @@ import (
 // ownedFilmSyncSelect 增量同步比对所需的最小字段集，避免 SELECT * 额外拉取无关列与自定义封面大字段。
 const ownedFilmSyncSelect = "mid, first_source_id, db_id, cid, pid, root_category_key, category_key, original_category, c_name, series_key, name, sub_title, class_tag, area, language, year, initial, score, hits, state, actor, director, writer, blurb, content, release_date, picture, picture_slide, is_custom_picture, locked_fields"
 
-type collectRecordIDContextKey struct{}
-
-// WithCollectRecordID 将当前采集批次记录 ID 注入写库上下文，供事务内顺带写入主站影片的 last_record_id。
-func WithCollectRecordID(ctx context.Context, recordID uint) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if recordID == 0 {
-		return ctx
-	}
-	return context.WithValue(ctx, collectRecordIDContextKey{}, recordID)
-}
-
-// CollectRecordIDFromContext 从写库上下文读取当前采集批次记录 ID；非主站或非采集写入时返回 0。
-func CollectRecordIDFromContext(ctx context.Context) uint {
-	if ctx == nil {
-		return 0
-	}
-	id, _ := ctx.Value(collectRecordIDContextKey{}).(uint)
-	return id
-}
-
-func createNewFilmIndexTx(tx *gorm.DB, sourceID string, detail model.MovieDetail) (*model.FilmIndex, error) {
-	return createNewFilmIndexWithOptionsTx(tx, sourceID, detail, SaveDetailOptions{})
-}
-
 func createNewFilmIndexWithOptionsTx(tx *gorm.DB, sourceID string, detail model.MovieDetail, opts SaveDetailOptions) (*model.FilmIndex, error) {
 	categoryVersion := taxonomy.GetCategoryVersion()
 	ruleVersion := taxonomy.GetRuleVersion()
@@ -297,10 +271,6 @@ func saveSinglePeerDetailTx(source *model.FilmSource, detail model.MovieDetail) 
 	return saveSinglePeerDetailTxCtxWithOptions(context.Background(), source, detail, SaveDetailOptions{})
 }
 
-func saveSinglePeerDetailWithOptionsTx(source *model.FilmSource, detail model.MovieDetail, opts SaveDetailOptions) (mid int64, isNew bool, playLinesChanged bool, stored bool, err error) {
-	return saveSinglePeerDetailTxCtxWithOptions(context.Background(), source, detail, opts)
-}
-
 func saveSinglePeerDetailTxCtx(ctx context.Context, source *model.FilmSource, detail model.MovieDetail) (mid int64, isNew bool, playLinesChanged bool, stored bool, err error) {
 	return saveSinglePeerDetailTxCtxWithOptions(ctx, source, detail, SaveDetailOptions{})
 }
@@ -316,7 +286,10 @@ func saveSinglePeerDetailWithSyncTxCtx(ctx context.Context, source *model.FilmSo
 	}
 	var linesChanged bool
 	var metaChanged bool
-	err = runPeerCollectTxWithRetry(ctx, func(tx *gorm.DB) error {
+	syncCtx, syncCollector := withPendingCrossSyncCollector(ctx)
+	err = runPeerCollectTxWithRetry(syncCtx, func(tx *gorm.DB) error {
+		tx = tx.WithContext(syncCtx)
+		syncCollector.reset()
 		mid, isNew, playLinesChanged, linesChanged, metaChanged = 0, false, false, false, false
 		syncedMids, syncedNotify = nil, nil
 		var existingMapping model.MovieSourceMapping
@@ -425,6 +398,12 @@ func saveSinglePeerDetailWithSyncTxCtx(ctx context.Context, source *model.FilmSo
 
 		return nil
 	})
+	if err == nil && db.Mdb != nil {
+		if repSynced, repNotify, repErr := flushCommittedCrossSyncIfNeeded(syncCtx, db.Mdb, syncCollector); repErr == nil {
+			syncedMids = uniqueMIDs(append(syncedMids, repSynced...))
+			syncedNotify = uniqueMIDs(append(syncedNotify, repNotify...))
+		}
+	}
 	stored = isNew || linesChanged || metaChanged
 	return mid, isNew, playLinesChanged, stored, syncedMids, syncedNotify, err
 }
@@ -471,9 +450,11 @@ func SaveCollectedPeerDetails(
 	var syncedPrimary []int64
 	var unmapped int
 	pageCtx, timing := peerTimingContext(ctx)
+	pageCtx, syncCollector := withPendingCrossSyncCollector(pageCtx)
 	started := time.Now()
 	err := runPeerCollectTxWithRetry(pageCtx, func(tx *gorm.DB) error {
 		tx = tx.WithContext(pageCtx)
+		syncCollector.reset()
 		var writeErr error
 		affected, notify, syncedPrimary, unmapped, writeErr = writePeerPage(tx, source, details, sources)
 		return writeErr
@@ -483,6 +464,12 @@ func SaveCollectedPeerDetails(
 			source.Id, page, timing.path, timing.mapCost, timing.playlist, timing.remarks, time.Since(started), err)
 	}
 	if err == nil {
+		if db.Mdb != nil {
+			if repSynced, repNotify, repErr := flushCommittedCrossSyncIfNeeded(pageCtx, db.Mdb, syncCollector); repErr == nil {
+				syncedPrimary = append(syncedPrimary, repSynced...)
+				notify = append(notify, repNotify...)
+			}
+		}
 		if unmapped > 0 {
 			log.Printf("[Spider][PeerCollect] 分类跳过 source=%s page=%d unmapped=%d",
 				source.Id, page, unmapped)

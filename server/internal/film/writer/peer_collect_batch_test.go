@@ -557,11 +557,92 @@ func TestPrimaryCollectSourceID_FollowsPrimaryStateOverSort(t *testing.T) {
 	if err := gdb.Create(&model.PrimaryState{Id: 1, PrimarySourceId: "src2"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := primaryCollectSourceID(gdb, sources); got != "src2" {
-		t.Fatalf("expected stored primary src2 over sort-first src1, got %q", got)
+	if got, err := primaryCollectSourceID(gdb, sources); err != nil || got != "src2" {
+		t.Fatalf("expected stored primary src2 over sort-first src1, got %q err=%v", got, err)
 	}
 	sources[1].State = false
-	if got := primaryCollectSourceID(gdb, sources); got != "" {
-		t.Fatalf("expected empty primary when stored primary is disabled, got %q", got)
+	if got, err := primaryCollectSourceID(gdb, sources); err != nil || got != "" {
+		t.Fatalf("expected empty primary when stored primary is disabled, got %q err=%v", got, err)
+	}
+
+	// Empty primary_state must fall back to first enabled source by sort
+	if err := gdb.Where("id = ?", 1).Delete(&model.PrimaryState{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := primaryCollectSourceID(gdb, sources); err != nil || got != "src1" {
+		t.Fatalf("expected empty primary_state fallback to src1, got %q err=%v", got, err)
+	}
+
+	// Closed DB on primary_state query must surface error instead of guessing primary
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sqlDB.Close()
+	if got, err := primaryCollectSourceID(gdb, sources); err == nil {
+		t.Fatalf("expected error when primary_state query fails, got %q", got)
+	}
+}
+
+func TestReplayPendingCrossImportedFilms_ReplaysSkippedOrigins(t *testing.T) {
+	gdb := openCountedPeerDB(t, newSQLCounter())
+	if err := gdb.AutoMigrate(&model.PrimaryState{}, &model.FilmNameFTS{}); err != nil {
+		t.Fatalf("migrate extra tables: %v", err)
+	}
+	if err := gdb.Create([]model.FilmSource{
+		{Id: "src1", Name: "主站", Uri: "http://src1.test", State: true, Sort: 0},
+		{Id: "src2", Name: "原站", Uri: "http://src2.test", State: true, Sort: 1},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.PrimaryState{Id: 1, PrimarySourceId: "src1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create([]model.FilmIndex{
+		{
+			FilmIndexIdentity: model.FilmIndexIdentity{Mid: 888, FirstSourceId: "src2"},
+			FilmIndexCategory: model.FilmIndexCategory{Pid: 1, Cid: 1, CName: "电影"},
+			FilmIndexContent:  model.FilmIndexContent{Name: "原片"},
+		},
+		{
+			FilmIndexIdentity: model.FilmIndexIdentity{
+				Mid:             999,
+				FirstSourceId:   "src1",
+				ImportSourceId:  "src2",
+				ImportSourceMid: 888,
+				ImportAutoSync:  true,
+			},
+			FilmIndexCategory: model.FilmIndexCategory{Pid: 1, Cid: 1, CName: "电影"},
+			FilmIndexContent:  model.FilmIndexContent{Name: "导入片"},
+		},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.MovieSourceMapping{GlobalMid: 999, SourceId: "src1", SourceMid: -999}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.FilmSourcePlaylist{
+		Mid: 888, SourceId: "src2", LineKind: model.LineKindPlay, GroupIndex: 0, GroupName: "量子线",
+		Content: `[{"episode":"第1集","link":"http://play/1"},{"episode":"第2集","link":"http://play/2"}]`,
+		EpisodeCount: 2, LastEpisode: "第2集", ContentHash: "h2",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	collector := &pendingCrossSyncCollector{}
+	collector.record("src2", []int64{888})
+	synced, notify, err := flushCommittedCrossSyncIfNeeded(context.Background(), gdb, collector)
+	if err != nil {
+		t.Fatalf("flushCommittedCrossSyncIfNeeded: %v", err)
+	}
+	if len(synced) != 1 || synced[0] != 999 || len(notify) != 1 || notify[0] != 999 {
+		t.Fatalf("expected mid=999 replayed, got synced=%v notify=%v", synced, notify)
+	}
+	var pl model.FilmSourcePlaylist
+	if err := gdb.Where("mid = ? AND source_id = ? AND line_kind = ?", 999, "src1", model.LineKindPlay).First(&pl).Error; err != nil {
+		t.Fatalf("query synced playlist: %v", err)
+	}
+	if pl.EpisodeCount != 2 || pl.LastEpisode != "第2集" {
+		t.Fatalf("expected 2 episodes / 第2集, got %+v", pl)
 	}
 }
