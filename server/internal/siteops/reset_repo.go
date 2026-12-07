@@ -8,6 +8,7 @@ import (
 	"server/internal/film"
 	"server/internal/film/cache"
 	"server/internal/film/catalog"
+	"server/internal/film/shared"
 	"server/internal/film/snapshot"
 	"server/internal/film/writer"
 	"server/internal/infra/db"
@@ -24,6 +25,7 @@ var (
 		model.TableMovieSourceMapping,
 		model.TableMovieMatchKey,
 		model.TableFilmTMDBScrape,
+		model.TableFilmNameFTS,
 		model.TableFilmIndex,
 	}
 	resetCollectTables = []string{
@@ -79,6 +81,7 @@ func FilmZero() error {
 	if err := truncateTableGroup(resetFilmTables); err != nil {
 		return err
 	}
+	_ = shared.SaveFilmNameFTSBackfillState(db.Mdb, 0, true)
 
 	ReportResetProgress(40, "正在清空采集与分类数据")
 	if err := truncateTableGroup(resetCollectTables); err != nil {

@@ -109,6 +109,16 @@ var migrations = []Migration{
 			return gdb.AutoMigrate(&model.TVBoxConfigRecord{})
 		},
 	},
+	{
+		Version: "20261207_cross_source_import",
+		Name:    "跨站导入溯源列(INSTANT)与检索窄表 film_name_fts",
+		Run:     migrateCrossSourceImport,
+	},
+	{
+		Version: "20261207_cross_source_import_sync",
+		Name:    "跨站导入自动追更开关与线路配置列(INSTANT)",
+		Run:     migrateCrossSourceImport,
+	},
 }
 
 func migrateBaseline(*gorm.DB) error {

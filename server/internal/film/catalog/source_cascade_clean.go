@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
+	"server/internal/film/shared"
 	"server/internal/infra/db"
 	"server/internal/model"
 
@@ -411,6 +412,9 @@ func deleteOwnedFilmChunk(tx *gorm.DB, mids []int64) error {
 		}
 	}
 	if err := tx.Where("mid IN ?", mids).Delete(&model.FilmTMDBScrape{}).Error; err != nil {
+		return err
+	}
+	if err := shared.DeleteFilmNameFTSTx(tx, mids); err != nil {
 		return err
 	}
 	return tx.Unscoped().Where("mid IN ?", mids).Delete(&model.FilmIndex{}).Error

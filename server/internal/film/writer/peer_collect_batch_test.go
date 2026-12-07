@@ -15,6 +15,7 @@ import (
 	"server/internal/utils"
 
 	"github.com/glebarez/sqlite"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -212,8 +213,8 @@ func TestSaveCollectedPeerDetails_SkipsOversizedFilm(t *testing.T) {
 	t.Cleanup(func() { db.Mdb = prev })
 
 	origWrite := writePeerPage
-	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, int, error) {
-		return nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
+	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, []int64, int, error) {
+		return nil, nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
 	}
 	origSave := savePeerFilm
 	savePeerFilm = func(source *model.FilmSource, detail model.MovieDetail) (int64, bool, bool, bool, error) {
@@ -255,8 +256,8 @@ func TestSaveCollectedPeerDetails_TransientFilmErrorRetriesPage(t *testing.T) {
 	t.Cleanup(func() { db.Mdb = prev })
 
 	origWrite := writePeerPage
-	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, int, error) {
-		return nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
+	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, []int64, int, error) {
+		return nil, nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
 	}
 	origSave := savePeerFilm
 	savePeerFilm = func(source *model.FilmSource, detail model.MovieDetail) (int64, bool, bool, bool, error) {
@@ -507,5 +508,29 @@ func TestLockPeerCollectPage_DoesNotBlockAcrossSourcesWithSameTitle(t *testing.T
 	case <-lockedB:
 	case <-time.After(time.Second):
 		t.Fatal("lockPeerCollectPage blocked across distinct sources with same movie")
+	}
+}
+
+func TestSyncCrossImportedFilmsTx_SkipsMySQLWhenOriginIndexNotReady(t *testing.T) {
+	mysqlDB, err := gorm.Open(mysql.New(mysql.Config{
+		DSN:                       "gorm:gorm@tcp(127.0.0.1:1)/gorm?charset=utf8mb4&parseTime=True&loc=Local",
+		SkipInitializeWithVersion: true,
+	}), &gorm.Config{
+		DryRun:               false,
+		DisableAutomaticPing: true,
+		Logger:               logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open mysql stub: %v", err)
+	}
+	origin := &model.FilmSource{Id: "src2", Name: "副站", State: true}
+	sources := []model.FilmSource{
+		{Id: "src1", Name: "主站", State: true, Sort: 0},
+		*origin,
+	}
+	// When MySQL idx_film_index_import_origin is not ready, syncCrossImportedFilmsTx must return nil without querying film_index FOR UPDATE
+	synced, notify, syncErr := syncCrossImportedFilmsTx(mysqlDB, origin, []int64{888}, sources)
+	if syncErr != nil || len(synced) != 0 || len(notify) != 0 {
+		t.Fatalf("expected clean skip when MySQL import origin index not ready, got synced=%v notify=%v err=%v", synced, notify, syncErr)
 	}
 }

@@ -29,17 +29,29 @@ func (s *BannerService) Categories(sourceID string) ([]*model.CategoryTree, erro
 }
 
 // SearchFilms 按采集站直查可供轮播选取的影片列表（缺省取当前主站）。
-func (s *BannerService) SearchFilms(ctx context.Context, sourceID, keyword, sortField string, page *dto.Page) ([]BannerFilmOption, string, error) {
+func (s *BannerService) SearchFilms(ctx context.Context, sourceID, keyword string, page *dto.Page) ([]BannerFilmOption, string, error) {
+	list, _, resolved, err := s.SearchFilmsWithCursor(ctx, sourceID, keyword, 0, page)
+	return list, resolved, err
+}
+
+// SearchFilmsWithCursor 支持流式游标分页的采集站影片检索（缺省取当前主站）。
+func (s *BannerService) SearchFilmsWithCursor(ctx context.Context, sourceID, keyword string, cursor int64, page *dto.Page) ([]BannerFilmOption, BannerFilmPaging, string, error) {
 	src, _, _, err := resolveBannerSource(sourceID, false)
 	if err != nil {
-		return nil, "", err
+		return nil, BannerFilmPaging{}, "", err
 	}
 	if src == nil {
-		return []BannerFilmOption{}, "", nil
+		var p dto.Page
+		if page != nil {
+			p = *page
+		}
+		p.Total = 0
+		p.PageCount = 0
+		return []BannerFilmOption{}, BannerFilmPaging{Page: p, Mode: "stream"}, "", nil
 	}
-	list, err := SearchBannerFilmOptions(ctx, src.Id, strings.TrimSpace(keyword), strings.TrimSpace(sortField), page)
+	list, paging, err := SearchBannerFilmOptionsWithCursor(ctx, src.Id, strings.TrimSpace(keyword), cursor, page)
 	if err != nil {
-		return nil, "", err
+		return nil, BannerFilmPaging{}, "", err
 	}
-	return list, src.Id, nil
+	return list, paging, src.Id, nil
 }

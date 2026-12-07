@@ -50,9 +50,9 @@ func filterPeerPageDetails(list []model.MovieDetail) []model.MovieDetail {
 	return out
 }
 
-func writePeerPageTx(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, int, error) {
+func writePeerPageTx(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, []int64, int, error) {
 	if len(details) == 0 || source == nil {
-		return nil, nil, 0, nil
+		return nil, nil, nil, 0, nil
 	}
 	items := make([]peerPageItem, len(details))
 	sourceMids := make([]int64, len(details))
@@ -65,41 +65,41 @@ func writePeerPageTx(tx *gorm.DB, source *model.FilmSource, details []model.Movi
 
 	mapped, vodUnixBySourceMid, err := loadPageMappingsTx(tx, source.Id, sourceMids)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	if len(mapped) == 0 && !isPrimaryCollectSource(tx, source, sources) {
 		return writePeerPageCreateTx(tx, source, details, sources)
 	}
 	if err = bindMappedFilmsTx(tx, items, mapped); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	dropForeignFilms(items, source.Id)
 	if err = detachSharedSourceVodsTx(tx, source.Id, items); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	markUnmappedCreates(items)
 	if err = claimCreateItemsTx(tx, source.Id, items, vodUnixBySourceMid); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	stage := time.Now()
 	if err = createPageFilmsTx(tx, source, items, sources); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	if err = insertPageMatchKeysTx(tx, items); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	if err = upsertSourceMappingsTx(tx, source.Id, items, mapped, true, vodUnixBySourceMid); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	mapCost := time.Since(stage)
 	stage = time.Now()
 	if err = savePagePlaylistsTx(tx, source.Id, items, vodUnixBySourceMid); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	playlistCost := time.Since(stage)
 	// 片单认领先标 stale。更旧的页不能再改档案和匹配键。
 	if err = syncPageFilmsTx(tx, source, items); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	newMids := make(map[int64]struct{}, len(items))
 	for i := range items {
@@ -128,14 +128,27 @@ func writePeerPageTx(tx *gorm.DB, source *model.FilmSource, details []model.Movi
 	}
 	stage = time.Now()
 	if err = refreshRemarksAndPlaySummaryWithStampTx(tx, remarkMids, stampMids, sources); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
+	}
+	originChangedMids := make([]int64, 0, len(items))
+	for i := range items {
+		if items[i].mid > 0 && !items[i].stale && (items[i].isNew || items[i].linesChanged || items[i].playChanged) {
+			originChangedMids = append(originChangedMids, items[i].mid)
+		}
+	}
+	syncedMids, syncedNotify, syncErr := syncCrossImportedFilmsTx(tx, source, originChangedMids, sources)
+	if syncErr != nil {
+		return nil, nil, nil, 0, syncErr
+	}
+	if len(syncedNotify) > 0 {
+		notify = append(notify, syncedNotify...)
 	}
 	notePeerTiming(tx, "full", mapCost, playlistCost, time.Since(stage))
-	return affected, notify, countCategorySkips(items), nil
+	return affected, notify, syncedMids, countCategorySkips(items), nil
 }
 
 // writePeerPageCreateTx 非主站全新页只建自己的档案。先预抢占时间戳剔除落后条目，避免先建空壳 film_index 与覆写 global_mid。
-func writePeerPageCreateTx(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, int, error) {
+func writePeerPageCreateTx(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, []int64, int, error) {
 	details = lastPeerDetails(details)
 	items := make([]peerPageItem, len(details))
 	for i, detail := range details {
@@ -143,21 +156,21 @@ func writePeerPageCreateTx(tx *gorm.DB, source *model.FilmSource, details []mode
 	}
 	stage := time.Now()
 	if err := claimCreateItemsTx(tx, source.Id, items, nil); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	if err := createPageFilmsTx(tx, source, items, sources); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	if err := insertPageMatchKeysTx(tx, items); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	if err := upsertSourceMappingsTx(tx, source.Id, items, nil, true, nil); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	mapCost := time.Since(stage)
 	stage = time.Now()
 	if err := insertNewPagePlaylistsTx(tx, source.Id, items); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	notePeerTiming(tx, "light", mapCost, time.Since(stage), 0)
 	affected := make([]int64, 0, len(items))
@@ -166,7 +179,15 @@ func writePeerPageCreateTx(tx *gorm.DB, source *model.FilmSource, details []mode
 			affected = append(affected, items[i].mid)
 		}
 	}
-	return affected, affected, countCategorySkips(items), nil
+	notify := append([]int64(nil), affected...)
+	syncedMids, syncedNotify, syncErr := syncCrossImportedFilmsTx(tx, source, affected, sources)
+	if syncErr != nil {
+		return nil, nil, nil, 0, syncErr
+	}
+	if len(syncedNotify) > 0 {
+		notify = append(notify, syncedNotify...)
+	}
+	return affected, notify, syncedMids, countCategorySkips(items), nil
 }
 
 // lastPeerDetails 同一 source_mid 只留页内最后一条。
@@ -369,6 +390,7 @@ func createPageFilmsTx(tx *gorm.DB, source *model.FilmSource, items []peerPageIt
 	if err := tx.Create(&newFilms).Error; err != nil {
 		return err
 	}
+	ftsRows := make([]model.FilmNameFTS, 0, len(newFilms))
 	for j, idx := range newIdx {
 		if newFilms[j].Mid <= 0 {
 			return fmt.Errorf("film_index mid not assigned vod_id=%d", items[idx].detail.Id)
@@ -376,8 +398,12 @@ func createPageFilmsTx(tx *gorm.DB, source *model.FilmSource, items []peerPageIt
 		items[idx].film = &newFilms[j]
 		items[idx].mid = newFilms[j].Mid
 		items[idx].isNew = true
+		ftsRows = append(ftsRows, model.FilmNameFTS{
+			Mid:  newFilms[j].Mid,
+			Name: newFilms[j].Name,
+		})
 	}
-	return nil
+	return shared.UpsertFilmNameFTSTx(tx, ftsRows)
 }
 
 func insertPageMatchKeysTx(tx *gorm.DB, items []peerPageItem) error {
@@ -434,8 +460,9 @@ func syncPageFilmsTx(tx *gorm.DB, source *model.FilmSource, items []peerPageItem
 		return items[order[i]].mid < items[order[j]].mid
 	})
 	keyMap := make(map[int64][]string, len(order))
+	ftsRows := make([]model.FilmNameFTS, 0)
 	for _, idx := range order {
-		changed, keys, err := syncOwnedFilmFieldsTx(tx, items[idx].film, source.Id, items[idx].detail)
+		changed, keys, updatedName, err := syncOwnedFilmFieldsTx(tx, items[idx].film, source.Id, items[idx].detail)
 		if err != nil {
 			if kind := categorySkipKind(err); kind != skipKindNone {
 				items[idx].skipKind = kind
@@ -446,9 +473,18 @@ func syncPageFilmsTx(tx *gorm.DB, source *model.FilmSource, items []peerPageItem
 		if changed {
 			items[idx].metaChanged = true
 		}
+		if updatedName != "" && items[idx].mid > 0 {
+			ftsRows = append(ftsRows, model.FilmNameFTS{
+				Mid:  items[idx].mid,
+				Name: updatedName,
+			})
+		}
 		if keys != nil && items[idx].mid > 0 {
 			keyMap[items[idx].mid] = keys
 		}
+	}
+	if err := shared.UpsertFilmNameFTSTx(tx, ftsRows); err != nil {
+		return err
 	}
 	return shared.SaveMovieMatchKeysByMidTx(tx, keyMap)
 }

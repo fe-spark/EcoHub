@@ -5,6 +5,8 @@ package model
 const (
 	TableUser               = "user"
 	TableFilmIndex          = "film_index"
+	TableFilmNameFTS        = "film_name_fts"
+	TableFilmNameFTSState   = "fts_backfill_state"
 	TableFilmSourcePlaylist = "film_source_playlists"
 	TableMovieMatchKey      = "movie_match_key"
 	TableMovieSourceMapping = "movie_source_mapping"
@@ -43,10 +45,20 @@ func FilmHasPlaySourceSQL() string {
 	return "EXISTS (SELECT 1 FROM " + TableFilmSourcePlaylist + " AS p WHERE p.mid = " + TableFilmIndex + ".mid AND p.source_id = ? AND p.line_kind = ?)"
 }
 
+// 后台检索与跨站导入相关的异步/伴生索引名。
+const (
+	PlaylistSourceKindMidIndex   = "idx_playlist_source_kind_mid"
+	PlaylistSourceMidLegacyIndex = "idx_playlist_source_mid"
+	FilmIndexImportOriginIndex   = "idx_film_index_import_origin"
+	FilmNameFTSIndex             = "ft_name"
+)
+
 // AllModels 系统所有持久化数据模型（单一事实来源，供 AutoMigrate 按当前模型建表）
 var AllModels = []any{
 	&User{},
 	&FilmIndex{},
+	&FilmNameFTS{},
+	&FilmNameFTSState{},
 	&FileInfo{},
 	&FilmSourcePlaylist{},
 	&Category{},

@@ -6,6 +6,7 @@ import (
 	"server/internal/film/cache"
 	"server/internal/film/catalog"
 	"server/internal/film/converter"
+	"server/internal/film/shared"
 	"server/internal/film/snapshot"
 	"server/internal/film/writer"
 	"server/internal/infra/db"
@@ -134,6 +135,19 @@ func (s *FilmService) GetStoredFilmDetail(id int) (model.MovieDetailVo, bool, er
 		UpdateReason:    strings.TrimSpace(row.UpdateReason),
 		List:            playList,
 	}
+	if impSrcID := strings.TrimSpace(row.ImportSourceId); impSrcID != "" {
+		res.ImportSourceId = impSrcID
+		res.ImportSourceMid = row.ImportSourceMid
+		res.ImportAutoSync = row.ImportAutoSync
+		res.ImportSyncLines = shared.ParseImportSyncLinesJSON(row.ImportSyncLines)
+		if impSrc := sourcecatalog.FindCollectSourceById(impSrcID); impSrc != nil {
+			res.ImportSourceName = strings.TrimSpace(impSrc.Name)
+			res.ImportSourceAvailable = impSrc.State && !sourcecatalog.IsSourceDeleting(impSrcID)
+		}
+		if res.ImportSourceName == "" {
+			res.ImportSourceName = impSrcID
+		}
+	}
 	res.PlayList, res.PlayFrom = PlayGroupsFromPlayLinkVos(playList)
 	return mediaproxy.WrapMovieDetailVo(res), isManualFilm, nil
 }
@@ -179,8 +193,14 @@ func (s *FilmService) loadStoredMovieDetail(row model.FilmIndex) (model.MovieDet
 
 // SaveFilmDetail 自定义上传保存影片信息
 func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
+	_, err := s.SaveFilmDetailWithResult(fd)
+	return err
+}
+
+// SaveFilmDetailWithResult 自定义上传保存影片信息并返回写入的 mid。
+func (s *FilmService) SaveFilmDetailWithResult(fd model.FilmDetailVo) (int64, error) {
 	if fd.Cid >= catalog.SyntheticRootTypeOffset {
-		return errors.New("不能直接选择合成主分类，请选择其下的子分类")
+		return 0, errors.New("不能直接选择合成主分类，请选择其下的子分类")
 	}
 	now := time.Now()
 	fd.UpdateTime = now.Format(time.DateTime)
@@ -192,7 +212,7 @@ func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
 	}
 	detail, err := converter.CovertFilmDetailVo(fd)
 	if err != nil {
-		return errors.New("影片参数格式异常或缺少关键信息")
+		return 0, errors.New("影片参数格式异常或缺少关键信息")
 	}
 
 	var savedMid int64
@@ -215,7 +235,10 @@ func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
 				return sourcecatalog.ErrPrimaryMismatch
 			}
 		}
-		mid, err := writer.SaveDetailWithOptions(primary.Id, detail, writer.SaveDetailOptions{PublishSnapshot: false})
+		mid, err := writer.SaveDetailWithOptions(primary.Id, detail, writer.SaveDetailOptions{
+			PublishSnapshot: false,
+			ImportAutoSync:  fd.ImportAutoSync,
+		})
 		if err != nil {
 			return err
 		}
@@ -223,12 +246,12 @@ func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if savedMid > 0 {
 		_, _, _ = snapshot.UpsertActiveSnapshotsByMids(savedMid)
 	}
-	return nil
+	return savedMid, nil
 }
 
 // validatePrimaryFilmIDs 校验写操作的影片 ID 均属于当前主站（D3）。

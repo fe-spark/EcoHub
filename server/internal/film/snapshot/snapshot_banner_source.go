@@ -28,6 +28,12 @@ const (
 
 var bannerReadyIndexes sync.Map
 
+type bannerIndexCacheKey struct {
+	pool  any
+	table string
+	index string
+}
+
 type bannerRank struct {
 	Mid         int64   `gorm:"column:mid"`
 	Hits        int64   `gorm:"column:hits"`
@@ -142,8 +148,9 @@ func scanBannerFallbackRanks(ctx context.Context, strategy, sourceID string, cid
 func smallSourceFallbackMIDs(ctx context.Context, sourceID string) (mids []int64, exceeded bool, err error) {
 	conn := db.Mdb.WithContext(ctx)
 	from := model.TableFilmSourcePlaylist
-	if dialectName(conn) == "mysql" && bannerTableIndexReady(conn, model.TableFilmSourcePlaylist, "idx_playlist_source_mid") {
-		from += " USE INDEX (`idx_playlist_source_mid`)"
+	// 优先走永久覆盖索引 idx_playlist_source_kind_mid；旧 idx_playlist_source_mid 会在异步升级中下线，不再硬编码 USE INDEX。
+	if dialectName(conn) == "mysql" && bannerTableIndexReady(conn, model.TableFilmSourcePlaylist, model.PlaylistSourceKindMidIndex) {
+		from += " USE INDEX (`" + model.PlaylistSourceKindMidIndex + "`)"
 	}
 	if err := conn.Table(from).
 		Select("DISTINCT mid").
@@ -353,6 +360,11 @@ func bannerUseIndexClause(conn *gorm.DB, dialect, strategy string, byCID bool) s
 	return " USE INDEX (`" + indexName + "`)"
 }
 
+// TableIndexReady 探测并缓存指定表的索引是否已就绪（只缓存就绪结果，用于异步在线索引降级切换）。
+func TableIndexReady(conn *gorm.DB, tableName, indexName string) bool {
+	return bannerTableIndexReady(conn, tableName, indexName)
+}
+
 func bannerTableIndexReady(conn *gorm.DB, tableName, indexName string) bool {
 	if conn == nil {
 		return false
@@ -360,15 +372,14 @@ func bannerTableIndexReady(conn *gorm.DB, tableName, indexName string) bool {
 	if conn.DryRun {
 		return true
 	}
-	if conn.ConnPool == nil {
+	var poolKey any = conn.ConnPool
+	if sqlDB, err := conn.DB(); err == nil && sqlDB != nil {
+		poolKey = sqlDB
+	}
+	if poolKey == nil {
 		return false
 	}
-	type cacheKey struct {
-		pool  gorm.ConnPool
-		table string
-		index string
-	}
-	key := cacheKey{pool: conn.ConnPool, table: tableName, index: indexName}
+	key := bannerIndexCacheKey{pool: poolKey, table: tableName, index: indexName}
 	if ready, ok := bannerReadyIndexes.Load(key); ok {
 		return ready.(bool)
 	}

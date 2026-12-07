@@ -1,13 +1,92 @@
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
+.searchBar {
+  padding: 4px 0 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
-.tableWrapper {
+.filmCell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.posterBox {
+  width: 40px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--public-surface-3);
+}
+
+.filmInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filmName {
+  font-size: 13px;
+  max-width: 100%;
+}
+
+.filmSub {
+  font-size: 12px;
+  max-width: 100%;
+}
+
+.statusCell {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.remarksText {
+  font-size: 12px;
+  max-width: 100%;
+}
+
+.lineTag {
+  margin: 0;
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crewText {
+  display: block;
+  font-size: 12px;
+  max-width: 100%;
+}
+
+.scoreText {
+  color: var(--ant-color-warning);
+  font-weight: 500;
+}
+
+.summaryCell {
+  border-bottom: none;
+}
+
+.tableFooterMore {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+.tableEndText {
+  font-size: 12px;
 }
 
 .footerContainer {

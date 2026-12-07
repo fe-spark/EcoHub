@@ -246,6 +246,9 @@ func SetupRouter() *gin.Engine {
 		{
 			filmRoute.GET(`/detail`, film.FilmHd.FilmDetail)
 			filmRoute.POST(`/save`, film.FilmHd.FilmSave)
+			filmRoute.GET(`/import/preview`, film.FilmHd.FilmImportPreview)
+			filmRoute.POST(`/import`, film.FilmHd.FilmImport)
+			filmRoute.POST(`/import/sync`, film.FilmHd.FilmImportSync)
 			filmRoute.POST(`/refresh`, film.FilmHd.FilmRefresh)
 			filmRoute.GET(`/search/list`, film.FilmHd.FilmSearchPage)
 			filmRoute.GET(`/search/options`, film.FilmHd.FilmSearchOptions)

@@ -16,6 +16,7 @@ import (
 	"server/internal/bootstrap"
 	"server/internal/collect"
 	"server/internal/config"
+	"server/internal/film/catalog"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/db"
 	"server/internal/infra/syslog"
@@ -139,6 +140,9 @@ func start() {
 		log.Fatalf("[Init] HTTP 监听失败: %v", err)
 	}
 	log.Printf("[Init] EcoHub HTTP server listening on :%s", config.ListenerPort)
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+	catalog.StartCrossSourceBackgroundTasks(bgCtx, collect.IsCollecting)
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[Shutdown] HTTP 服务异常退出: %v", err)
@@ -149,6 +153,7 @@ func start() {
 	stopCh := make(chan os.Signal, 1)
 	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
 	<-stopCh
+	bgCancel()
 	log.Printf("[Shutdown] 收到退出信号，开始快速退出")
 
 	// 1. 先以短超时优雅排空常规请求，超时后强制关闭长连接

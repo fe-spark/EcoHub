@@ -409,3 +409,27 @@ func TestRandomBannerWrapAroundIncludesTailFilms(t *testing.T) {
 		t.Fatalf("wrap-around query = %v, want [101 100]", got)
 	}
 }
+
+func TestBannerTableIndexReady_NormalizesTxToSameSQLDBPool(t *testing.T) {
+	gdb := setupSnapshotRepoTestDB(t)
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("get sql.DB: %v", err)
+	}
+	tx := gdb.Begin()
+	if tx.Error != nil {
+		t.Fatalf("begin tx: %v", tx.Error)
+	}
+	defer tx.Rollback()
+
+	const syntheticIdx = "idx_test_tx_pool_norm"
+	key := bannerIndexCacheKey{pool: sqlDB, table: model.TableFilmIndex, index: syntheticIdx}
+	bannerReadyIndexes.Store(key, true)
+	t.Cleanup(func() {
+		bannerReadyIndexes.Delete(key)
+	})
+
+	if !TableIndexReady(tx, model.TableFilmIndex, syntheticIdx) {
+		t.Fatalf("expected tx to hit cached readiness keyed by underlying *sql.DB")
+	}
+}

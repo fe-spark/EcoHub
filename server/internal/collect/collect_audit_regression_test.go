@@ -254,6 +254,125 @@ func TestCollectFilms_MultiMidDoesNotSkipSubsequentWhenSealing(t *testing.T) {
 	}
 }
 
+func TestCollectFilms_CrossImportedFilmTriggersOriginSync(t *testing.T) {
+	resetSearchReseal()
+	stubStreamPublishForTest(t, func([]int64) error { return nil }, func() string { return "src1" })
+	origSeal := sealSearchIndex
+	origWait := waitCollectIdle
+	t.Cleanup(func() {
+		sealSearchIndex = origSeal
+		waitCollectIdle = origWait
+		resetSearchReseal()
+	})
+	waitCollectIdle = func() {}
+
+	var epCount atomic.Int32
+	epCount.Store(2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		playURL := "第1集$https://example.com/1.m3u8#第2集$https://example.com/2.m3u8"
+		if epCount.Load() >= 3 {
+			playURL += "#第3集$https://example.com/3.m3u8"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 1,
+			"list": []map[string]any{
+				{
+					"vod_id":        70088,
+					"vod_name":      "跨站来源原片",
+					"type_id":       21,
+					"vod_play_from": "量子线",
+					"vod_play_url":  playURL,
+					"vod_time":      time.Now().Add(time.Duration(epCount.Load()) * time.Second).Format(time.DateTime),
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	gdb := setupAuditSpiderDB(t)
+	if err := gdb.Create([]model.FilmSource{
+		{Id: "src1", Name: "主站", Uri: "http://127.0.0.1:1", State: true, Sort: 0, Format: "json"},
+		{Id: "src2", Name: "非主站", Uri: srv.URL, State: true, Sort: 1, Format: "json"},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.Category{Id: 10, Name: "电影"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.CategoryMapping{SourceId: "src2", SourceTypeId: 21, CategoryId: 10}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Seed origin film (mid=888 on src2) and imported primary film (mid=999 on src1)
+	if err := gdb.Create([]model.FilmIndex{
+		{
+			FilmIndexIdentity: model.FilmIndexIdentity{Mid: 888, FirstSourceId: "src2"},
+			FilmIndexCategory: model.FilmIndexCategory{Pid: 10, Cid: 10, CName: "电影", CategoryKey: "source:src2:21"},
+			FilmIndexContent:  model.FilmIndexContent{Name: "跨站来源原片"},
+		},
+		{
+			FilmIndexIdentity: model.FilmIndexIdentity{Mid: 999, FirstSourceId: "src1", ImportSourceId: "src2", ImportSourceMid: 888, ImportAutoSync: true},
+			FilmIndexCategory: model.FilmIndexCategory{Pid: 10, Cid: 10, CName: "电影", CategoryKey: "source:src1:11"},
+			FilmIndexContent:  model.FilmIndexContent{Name: "主站导入片"},
+		},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create([]model.MovieSourceMapping{
+		{GlobalMid: 888, SourceId: "src2", SourceMid: 70088},
+		{GlobalMid: 999, SourceId: "src1", SourceMid: -12345},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	sealDone := make(chan []int64, 4)
+	sealSearchIndex = func(mids []int64) bool {
+		sealDone <- append([]int64(nil), mids...)
+		return true
+	}
+
+	CollectFilms([]int64{999})
+
+	select {
+	case sealed := <-sealDone:
+		has999 := false
+		for _, m := range sealed {
+			if m == 999 {
+				has999 = true
+			}
+		}
+		if !has999 {
+			t.Fatalf("应包含被联动追更的主站 mid=999，实际封口=%v", sealed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("CollectFilms 联动追更后未能触发检索封口")
+	}
+
+	var pl model.FilmSourcePlaylist
+	if err := gdb.Where("mid = ? AND source_id = ? AND line_kind = ?", 999, "src1", model.LineKindPlay).First(&pl).Error; err != nil {
+		t.Fatalf("未生成主站导入片追更线路: %v", err)
+	}
+	if pl.EpisodeCount != 2 || pl.LastEpisode != "第2集" {
+		t.Fatalf("期望追更 2 集到第2集，实际=%+v", pl)
+	}
+
+	// Verify RefreshOriginSourceFilm refreshes active search read model when batchCtx is nil
+	t.Cleanup(func() { filmsnapshot.ClearActiveFilmReadModel() })
+	epCount.Store(3)
+	if err := RefreshOriginSourceFilm(context.Background(), "src2", 70088); err != nil {
+		t.Fatalf("RefreshOriginSourceFilm failed: %v", err)
+	}
+	if err := gdb.Where("mid = ? AND source_id = ? AND line_kind = ?", 999, "src1", model.LineKindPlay).First(&pl).Error; err != nil {
+		t.Fatalf("刷新来源站后主站导入片线路读取失败: %v", err)
+	}
+	if pl.EpisodeCount != 3 || pl.LastEpisode != "第3集" {
+		t.Fatalf("期望 RefreshOriginSourceFilm 追更到 3 集/第3集，实际=%+v", pl)
+	}
+	snap, snapErr := filmsnapshot.GetSnapshotByMid(filmsnapshot.GetActiveSnapshotVersion(), 999)
+	if snapErr != nil || snap == nil || snap.Remarks != "第3集" {
+		t.Fatalf("期望 RefreshOriginSourceFilm 后活动快照更新到第3集，实际=%+v err=%v", snap, snapErr)
+	}
+}
+
 // Fix 5：搜索索引重建返回 idle 且连续失败达到重试上限后，自动释放 StatusSealing，不再永久卡死。
 func TestSearchResealIdleRetryReleasesSealingAfterMaxRetries(t *testing.T) {
 	resetSearchReseal()

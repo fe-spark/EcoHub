@@ -21,6 +21,12 @@ import (
 
 type SaveDetailOptions struct {
 	PublishSnapshot bool
+	ImportSourceId  string
+	ImportSourceMid int64
+	ImportAutoSync  *bool
+	ImportSyncLines string
+	PreserveRemarks bool
+	UpdateReason    string
 }
 
 // ClearFilmIndexCachesByPidSet 清理指定分类的搜索标签与列表缓存。
@@ -249,12 +255,20 @@ func SaveDetailWithOptions(sourceID string, detail model.MovieDetail, opts SaveD
 				"update_reason":        "后台修改",
 				"update_stamp":         time.Now().Unix(),
 			}
+			if opts.ImportAutoSync != nil && strings.TrimSpace(existingFilm.ImportSourceId) != "" {
+				updateCols["import_auto_sync"] = *opts.ImportAutoSync
+			}
 			res := tx.Model(&model.FilmIndex{}).Where("mid = ?", mid).Updates(updateCols)
 			if res.Error != nil {
 				return res.Error
 			}
 			if res.RowsAffected == 0 {
 				return errors.New("影片不存在或已被删除")
+			}
+			if strings.TrimSpace(fi.Name) != strings.TrimSpace(existingFilm.Name) {
+				if err := shared.UpsertFilmNameFTSTx(tx, []model.FilmNameFTS{{Mid: mid, Name: fi.Name}}); err != nil {
+					return err
+				}
 			}
 
 			// 播放资源保存：仅自建影片允许更新/清空播放线路，采集入库影片禁止覆盖采集站线路。
@@ -269,17 +283,47 @@ func SaveDetailWithOptions(sourceID string, detail model.MovieDetail, opts SaveD
 			if ownerSourceID == "" {
 				ownerSourceID = "manual"
 			}
-			if (len(detail.PlayList) > 0 || detail.ManualLinesUpdate) &&
+			keepAutoSyncLocked := strings.TrimSpace(existingFilm.ImportSourceId) != "" &&
+				opts.ImportAutoSync != nil && *opts.ImportAutoSync
+			reEnabledAutoSync := keepAutoSyncLocked && !existingFilm.ImportAutoSync && existingFilm.ImportSourceMid > 0
+			if reEnabledAutoSync && IsManualSourceFilm(tx, mid, ownerSourceID, existingFilm.FirstSourceId) {
+				if originSrc := sourcecatalog.FindCollectSourceById(strings.TrimSpace(existingFilm.ImportSourceId)); originSrc != nil && originSrc.State {
+					var originRows []model.FilmSourcePlaylist
+					if err := tx.Where("mid = ? AND source_id = ? AND line_kind = ?", existingFilm.ImportSourceMid, originSrc.Id, model.LineKindPlay).
+						Order("group_index ASC").
+						Find(&originRows).Error; err != nil {
+						return err
+					}
+					cleaned := shared.CleanSourcePlayRows(originSrc, originRows)
+					filterNames := shared.ParseImportSyncLinesJSON(existingFilm.ImportSyncLines)
+					filtered := shared.FilterCleanedPlayLinesByNames(cleaned, filterNames)
+					if len(filtered) > 0 {
+						sources := sourcecatalog.GetCollectSourceListTx(tx)
+						if _, syncErr := SyncImportedFilmLinesTx(tx, ownerSourceID, mid, filtered, nil, "来源追更", sources); syncErr != nil {
+							return syncErr
+						}
+					}
+				}
+			} else if !keepAutoSyncLocked &&
+				(len(detail.PlayList) > 0 || detail.ManualLinesUpdate) &&
 				IsManualSourceFilm(tx, mid, ownerSourceID, existingFilm.FirstSourceId) {
 				if !shared.HasPlayableLinks(detail) {
 					return errors.New("影片必须包含至少一条有效播放链接")
 				}
 				newLines := buildPlaylistsFromDetail(mid, ownerSourceID, detail)
-				if _, _, err := saveStationPlaylistsTx(tx, mid, ownerSourceID, newLines); err != nil {
+				linesChanged, _, err := saveStationPlaylistsTx(tx, mid, ownerSourceID, newLines)
+				if err != nil {
 					return err
 				}
-				if err := refreshRemarksAndPlaySummaryTx(tx, mid); err != nil {
-					return err
+				if linesChanged {
+					if err := refreshRemarksAndPlaySummaryTx(tx, mid); err != nil {
+						return err
+					}
+					if strings.TrimSpace(existingFilm.ImportSourceId) != "" && opts.ImportAutoSync == nil && existingFilm.ImportAutoSync {
+						if err := tx.Model(&model.FilmIndex{}).Where("mid = ?", mid).Update("import_auto_sync", false).Error; err != nil {
+							return err
+						}
+					}
 				}
 			}
 
@@ -316,7 +360,7 @@ func SaveDetailWithOptions(sourceID string, detail model.MovieDetail, opts SaveD
 			return 0, errors.New("影片必须包含至少一条有效播放链接")
 		}
 		var err error
-		mid, _, _, err = saveSinglePeerDetailSynced(source, detail)
+		mid, _, _, err = saveSinglePeerDetailWithOptionsSynced(source, detail, opts)
 		if err != nil {
 			return 0, err
 		}

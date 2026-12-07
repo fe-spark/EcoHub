@@ -80,6 +80,7 @@ func Wire() {
 			},
 		})
 		film.OnRefreshFilms = collect.SpiderSvc.CollectFilms
+		film.OnRefreshOriginSourceFilm = collect.RefreshOriginSourceFilm
 		film.IsFilmCollectingFn = collect.IsCollecting
 		film.SetInventoryStatsCollectingChecker(collect.IsCollecting)
 		collect.RegisterCollectDoneHook(func() {

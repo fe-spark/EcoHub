@@ -1,5 +1,6 @@
 import React from "react";
 import type { PlayLine } from "./types";
+import type { FilmImportOverrides, FilmImportReq } from "@/app/manage/components/cross-import-modal/types";
 export const SYNTHETIC_CATEGORY_ID_OFFSET = 100_000_000;
 
 export function isSourcePlayLine(line: PlayLine | null | undefined, sourceId: string): boolean {
@@ -183,5 +184,116 @@ export function buildFilmDetailFormValues(
     dbId: Number(desc.dbId || filmData.dbId) || 0,
     dbScore: desc.dbScore || (filmData.score ? String(filmData.score) : "") || "",
     content: desc.content || filmData.content || desc.blurb || filmData.blurb || "",
+  };
+}
+
+export function buildCrossImportPayload(params: {
+  primaryId: string;
+  sourceId: string;
+  sourceMid: number;
+  syncLineNames: string[];
+  originLineNameById?: Record<string, string>;
+  autoSync: boolean;
+  forceCreate: boolean;
+  values: Record<string, any>;
+  sourcePic: string;
+  sourceSlide: string;
+  ownerLines: PlayLine[];
+  lineLinksMap: Record<string, string>;
+  lineNamesMap: Record<string, string>;
+}): FilmImportReq | null {
+  const {
+    primaryId,
+    sourceId,
+    sourceMid,
+    syncLineNames,
+    originLineNameById,
+    autoSync,
+    forceCreate,
+    values,
+    sourcePic,
+    sourceSlide,
+    ownerLines,
+    lineLinksMap,
+    lineNamesMap,
+  } = params;
+
+  const customLines: Array<{ name: string; links: Array<{ episode: string; link: string }> }> = [];
+  const activeSyncNames: string[] = [];
+  if (ownerLines.length > 1) {
+    for (const l of ownerLines) {
+      const k = l.id || l.name;
+      const raw = lineLinksMap[k] !== undefined ? lineLinksMap[k] : formatEpisodesToPlayLink(l.linkList || []);
+      const links = parsePlayLinkToEpisodes(raw);
+      if (links.length === 0) continue;
+      const lineName = String(lineNamesMap[k] ?? l.name ?? l.id ?? "").trim() || "默认线路";
+      customLines.push({ name: lineName, links });
+      activeSyncNames.push(originLineNameById?.[k] || lineName);
+    }
+  } else {
+    const firstKey = ownerLines[0] ? ownerLines[0].id || ownerLines[0].name : "";
+    const fallbackRaw = firstKey
+      ? (lineLinksMap[firstKey] !== undefined ? lineLinksMap[firstKey] : formatEpisodesToPlayLink(ownerLines[0]?.linkList || []))
+      : "";
+    const raw = String(values.playLink !== undefined ? values.playLink : fallbackRaw);
+    const links = parsePlayLinkToEpisodes(raw);
+    if (links.length > 0) {
+      const firstKey = ownerLines[0] ? ownerLines[0].id || ownerLines[0].name : "";
+      const mappedName = firstKey ? lineNamesMap[firstKey] : undefined;
+      const lineName = String(mappedName ?? values.playForm ?? ownerLines[0]?.name ?? "默认播放").trim() || "默认播放";
+      customLines.push({ name: lineName, links });
+      if (firstKey && originLineNameById?.[firstKey]) {
+        activeSyncNames.push(originLineNameById[firstKey]);
+      } else if (syncLineNames.length > 0) {
+        activeSyncNames.push(...syncLineNames);
+      } else {
+        activeSyncNames.push(lineName);
+      }
+    }
+  }
+  if (customLines.length === 0) return null;
+  const effectiveSyncLineNames = activeSyncNames.length > 0 ? activeSyncNames : syncLineNames;
+
+  const isCustom = !values.followPosterSource;
+  const customPic = isCustom ? String(values.picture || "").trim() : "";
+  const customSlide = isCustom ? String(values.pictureSlide || "").trim() : "";
+  const overrides: FilmImportOverrides = {
+    name: String(values.name || "").trim(),
+    subTitle: String(values.subTitle || "").trim(),
+    year: String(values.year || "").trim(),
+    area: String(values.area || "").trim(),
+    language: String(values.language || "").trim(),
+    remarks: String(values.remarks || "").trim(),
+    state: String(values.state || "").trim(),
+    dbId: Number(values.dbId) || 0,
+    dbScore: String(values.dbScore || "").trim(),
+    hits: Number(values.hits) || 0,
+    classTag: String(values.classTag || "").trim(),
+    director: String(values.director || "").trim(),
+    actor: String(values.actor || "").trim(),
+    writer: String(values.writer || "").trim(),
+    releaseDate: String(values.releaseDate || "").trim(),
+    initial: String(values.initial || "").trim(),
+    content: String(values.content || "").trim(),
+    blurb: String(values.content || "").trim(),
+    picture: isCustom ? (sourcePic || customPic) : (sourcePic || String(values.picture || "").trim()),
+    pictureSlide: isCustom ? (sourceSlide || customSlide) : (sourceSlide || String(values.pictureSlide || "").trim()),
+    customPicture: customPic,
+    customPictureSlide: customSlide,
+    isCustomPicture: isCustom,
+  };
+
+  return {
+    expectedPrimaryId: primaryId,
+    sourceId,
+    sourceMid,
+    customLines,
+    syncLineNames: effectiveSyncLineNames,
+    autoSync,
+    cid: Number(values.cid),
+    pid: Number(values.pid) || 0,
+    cName: String(values.cName || "").trim(),
+    overrides,
+    forceCreate,
   };
 }

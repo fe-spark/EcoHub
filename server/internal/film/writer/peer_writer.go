@@ -46,6 +46,10 @@ func CollectRecordIDFromContext(ctx context.Context) uint {
 }
 
 func createNewFilmIndexTx(tx *gorm.DB, sourceID string, detail model.MovieDetail) (*model.FilmIndex, error) {
+	return createNewFilmIndexWithOptionsTx(tx, sourceID, detail, SaveDetailOptions{})
+}
+
+func createNewFilmIndexWithOptionsTx(tx *gorm.DB, sourceID string, detail model.MovieDetail, opts SaveDetailOptions) (*model.FilmIndex, error) {
 	categoryVersion := taxonomy.GetCategoryVersion()
 	ruleVersion := taxonomy.GetRuleVersion()
 	fi, err := ConvertFilmIndex(sourceID, detail, categoryVersion, ruleVersion)
@@ -54,6 +58,29 @@ func createNewFilmIndexTx(tx *gorm.DB, sourceID string, detail model.MovieDetail
 	}
 	fi.Mid = 0 // 自增生成
 	fi.FirstSourceId = sourceID
+	if fi.IsCustomPicture {
+		locks := model.MergeLocks(fi.LockedFields, model.LockPoster)
+		if strings.TrimSpace(fi.CustomPictureSlide) != "" {
+			locks = model.MergeLocks(locks, model.LockBackdrop)
+		}
+		fi.LockedFields = locks
+	}
+	if srcID := strings.TrimSpace(opts.ImportSourceId); srcID != "" {
+		fi.ImportSourceId = srcID
+		fi.ImportSourceMid = opts.ImportSourceMid
+		if opts.ImportAutoSync != nil {
+			fi.ImportAutoSync = *opts.ImportAutoSync
+		} else {
+			fi.ImportAutoSync = true
+		}
+		fi.ImportSyncLines = strings.TrimSpace(opts.ImportSyncLines)
+		if y := parseYear(detail.Year); y > 0 {
+			fi.Year = y
+		}
+	}
+	if reason := strings.TrimSpace(opts.UpdateReason); reason != "" {
+		fi.UpdateReason = reason
+	}
 	if tx != nil && tx.Statement != nil {
 		if recordID := CollectRecordIDFromContext(tx.Statement.Context); recordID > 0 {
 			fi.LastRecordID = recordID
@@ -61,6 +88,9 @@ func createNewFilmIndexTx(tx *gorm.DB, sourceID string, detail model.MovieDetail
 	}
 
 	if err := tx.Create(&fi).Error; err != nil {
+		return nil, err
+	}
+	if err := shared.UpsertFilmNameFTSTx(tx, []model.FilmNameFTS{{Mid: fi.Mid, Name: fi.Name}}); err != nil {
 		return nil, err
 	}
 
@@ -88,9 +118,17 @@ func createNewFilmIndexTx(tx *gorm.DB, sourceID string, detail model.MovieDetail
 
 // syncOwnedFilmTx 用本站最新采集结果更新自己的档案。不改其他站的档案，也不改播放备注和更新时间。
 func syncOwnedFilmTx(tx *gorm.DB, existing *model.FilmIndex, sourceID string, detail model.MovieDetail) (bool, error) {
-	changed, keys, err := syncOwnedFilmFieldsTx(tx, existing, sourceID, detail)
-	if err != nil || keys == nil {
+	changed, keys, updatedName, err := syncOwnedFilmFieldsTx(tx, existing, sourceID, detail)
+	if err != nil {
 		return changed, err
+	}
+	if updatedName != "" && existing != nil && existing.Mid > 0 {
+		if err := shared.UpsertFilmNameFTSTx(tx, []model.FilmNameFTS{{Mid: existing.Mid, Name: updatedName}}); err != nil {
+			return false, err
+		}
+	}
+	if keys == nil {
+		return changed, nil
 	}
 	if err := shared.SaveMovieMatchKeysByMidTx(tx, map[int64][]string{existing.Mid: keys}); err != nil {
 		return false, err
@@ -98,10 +136,10 @@ func syncOwnedFilmTx(tx *gorm.DB, existing *model.FilmIndex, sourceID string, de
 	return changed, nil
 }
 
-// syncOwnedFilmFieldsTx 只更新档案字段。keys 为 nil 表示不用重写匹配键；空切片表示要写成没有键。
-func syncOwnedFilmFieldsTx(tx *gorm.DB, existing *model.FilmIndex, sourceID string, detail model.MovieDetail) (bool, []string, error) {
+// syncOwnedFilmFieldsTx 只更新档案字段。keys 为 nil 表示不用重写匹配键；空切片表示要写成没有键；updatedName 非空表示片名发生变更。
+func syncOwnedFilmFieldsTx(tx *gorm.DB, existing *model.FilmIndex, sourceID string, detail model.MovieDetail) (bool, []string, string, error) {
 	if existing == nil || existing.Mid <= 0 || existing.FirstSourceId != sourceID {
-		return false, nil, nil
+		return false, nil, "", nil
 	}
 	if detail.Pid <= 0 && existing.Pid > 0 {
 		detail.Pid = existing.Pid
@@ -114,10 +152,14 @@ func syncOwnedFilmFieldsTx(tx *gorm.DB, existing *model.FilmIndex, sourceID stri
 	}
 	next, err := ConvertFilmIndex(sourceID, detail, taxonomy.GetCategoryVersion(), taxonomy.GetRuleVersion())
 	if err != nil {
-		return false, nil, err
+		return false, nil, "", err
 	}
 	updates := ownedFilmUpdates(existing, &next)
 	changed := len(updates) > 0
+	updatedName := ""
+	if v, ok := updates["name"].(string); ok && strings.TrimSpace(v) != "" {
+		updatedName = v
+	}
 	if changed {
 		updates["updated_at"] = time.Now()
 		if tx != nil && tx.Statement != nil {
@@ -126,10 +168,10 @@ func syncOwnedFilmFieldsTx(tx *gorm.DB, existing *model.FilmIndex, sourceID stri
 			}
 		}
 		if err := tx.Model(&model.FilmIndex{}).Where("mid = ?", existing.Mid).Updates(updates).Error; err != nil {
-			return false, nil, err
+			return false, nil, "", err
 		}
 	}
-	return changed, ownedMatchKeys(existing, updates, detail), nil
+	return changed, ownedMatchKeys(existing, updates, detail), updatedName, nil
 }
 
 func ownedFilmUpdates(existing, next *model.FilmIndex) map[string]any {
@@ -247,10 +289,23 @@ func runPeerCollectTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 }
 
 func saveSinglePeerDetailTx(source *model.FilmSource, detail model.MovieDetail) (mid int64, isNew bool, playLinesChanged bool, stored bool, err error) {
-	return saveSinglePeerDetailTxCtx(context.Background(), source, detail)
+	return saveSinglePeerDetailTxCtxWithOptions(context.Background(), source, detail, SaveDetailOptions{})
+}
+
+func saveSinglePeerDetailWithOptionsTx(source *model.FilmSource, detail model.MovieDetail, opts SaveDetailOptions) (mid int64, isNew bool, playLinesChanged bool, stored bool, err error) {
+	return saveSinglePeerDetailTxCtxWithOptions(context.Background(), source, detail, opts)
 }
 
 func saveSinglePeerDetailTxCtx(ctx context.Context, source *model.FilmSource, detail model.MovieDetail) (mid int64, isNew bool, playLinesChanged bool, stored bool, err error) {
+	return saveSinglePeerDetailTxCtxWithOptions(ctx, source, detail, SaveDetailOptions{})
+}
+
+func saveSinglePeerDetailTxCtxWithOptions(ctx context.Context, source *model.FilmSource, detail model.MovieDetail, opts SaveDetailOptions) (mid int64, isNew bool, playLinesChanged bool, stored bool, err error) {
+	mid, isNew, playLinesChanged, stored, _, _, err = saveSinglePeerDetailWithSyncTxCtx(ctx, source, detail, opts)
+	return mid, isNew, playLinesChanged, stored, err
+}
+
+func saveSinglePeerDetailWithSyncTxCtx(ctx context.Context, source *model.FilmSource, detail model.MovieDetail, opts SaveDetailOptions) (mid int64, isNew bool, playLinesChanged bool, stored bool, syncedMids []int64, syncedNotify []int64, err error) {
 	if source != nil {
 		prepareSourceOtherCategory(source.Id)
 	}
@@ -258,6 +313,7 @@ func saveSinglePeerDetailTxCtx(ctx context.Context, source *model.FilmSource, de
 	var metaChanged bool
 	err = runPeerCollectTxWithRetry(ctx, func(tx *gorm.DB) error {
 		mid, isNew, playLinesChanged, linesChanged, metaChanged = 0, false, false, false, false
+		syncedMids, syncedNotify = nil, nil
 		var existingMapping model.MovieSourceMapping
 		hasMapping := false
 		if err := tx.Where("source_id = ? AND source_mid = ?", source.Id, detail.Id).First(&existingMapping).Error; err == nil && existingMapping.GlobalMid > 0 {
@@ -309,7 +365,7 @@ func saveSinglePeerDetailTxCtx(ctx context.Context, source *model.FilmSource, de
 			if !shared.HasPlayableLinks(detail) {
 				return errors.New("影片没有有效播放链接，不能建档")
 			}
-			fi, err := createNewFilmIndexTx(tx, source.Id, detail)
+			fi, err := createNewFilmIndexWithOptionsTx(tx, source.Id, detail, opts)
 			if err != nil {
 				return err
 			}
@@ -344,15 +400,28 @@ func saveSinglePeerDetailTxCtx(ctx context.Context, source *model.FilmSource, de
 			if !isNew && playChanged {
 				stampMids = map[int64]struct{}{mid: {}}
 			}
-			if err := refreshRemarksAndPlaySummaryWithStampTx(tx, []int64{mid}, stampMids, sources); err != nil {
-				return err
+			if isNew && opts.PreserveRemarks && strings.TrimSpace(detail.Remarks) != "" {
+				if err := refreshPlaySummaryOnlyTx(tx, []int64{mid}, sources); err != nil {
+					return err
+				}
+			} else {
+				if err := refreshRemarksAndPlaySummaryWithStampTx(tx, []int64{mid}, stampMids, sources); err != nil {
+					return err
+				}
+			}
+			if strings.TrimSpace(opts.ImportSourceId) == "" {
+				var syncErr error
+				syncedMids, syncedNotify, syncErr = syncCrossImportedFilmsTx(tx, source, []int64{mid}, sources)
+				if syncErr != nil {
+					return syncErr
+				}
 			}
 		}
 
 		return nil
 	})
 	stored = isNew || linesChanged || metaChanged
-	return mid, isNew, playLinesChanged, stored, err
+	return mid, isNew, playLinesChanged, stored, syncedMids, syncedNotify, err
 }
 
 // writePeerPage 和 savePeerFilm 默认走批量事务和单片事务。测试可替换它们。
@@ -394,13 +463,14 @@ func SaveCollectedPeerDetails(
 
 	var affected []int64
 	var notify []int64
+	var syncedPrimary []int64
 	var unmapped int
 	pageCtx, timing := peerTimingContext(ctx)
 	started := time.Now()
 	err := runPeerCollectTxWithRetry(pageCtx, func(tx *gorm.DB) error {
 		tx = tx.WithContext(pageCtx)
 		var writeErr error
-		affected, notify, unmapped, writeErr = writePeerPage(tx, source, details, sources)
+		affected, notify, syncedPrimary, unmapped, writeErr = writePeerPage(tx, source, details, sources)
 		return writeErr
 	})
 	if page > 0 && page%50 == 0 {
@@ -413,9 +483,10 @@ func SaveCollectedPeerDetails(
 				source.Id, page, unmapped)
 		}
 		return model.Mids{
-			Affected: uniqueMIDs(affected),
-			Notify:   uniqueMIDs(notify),
-			Unmapped: unmapped,
+			Affected:      uniqueMIDs(affected),
+			Notify:        uniqueMIDs(notify),
+			SyncedPrimary: uniqueMIDs(syncedPrimary),
+			Unmapped:      unmapped,
 		}, nil
 	}
 	if isDeterministicRowError(err) {

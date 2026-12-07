@@ -192,9 +192,15 @@ func (b *collectBatchContext) sealFinishedSource(source model.FilmSource) error 
 	mids := b.takeSourceMIDs(source.Id)
 	if !isPreferredCollectSource(source.Id) {
 		mids = nil
+		if pref := currentPreferredSourceID(); pref != "" {
+			mids = b.takeSourceMIDs(pref)
+		}
 	}
 	schedulePrimarySearchReseal(mids)
 	filmcache.ClearTVBoxConfigCache()
+	if len(mids) > 0 && !isPreferredCollectSource(source.Id) {
+		filmsnapshot.FlushSnapshotCacheInvalidation()
+	}
 	b.warmPrimaryHome(source.Id)
 	return drainErr
 }

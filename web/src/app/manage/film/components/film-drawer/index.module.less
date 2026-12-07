@@ -151,6 +151,30 @@
 }
 
 /* 剧集播放资源扁平布局（零套娃） */
+.importSyncBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--ant-color-fill-quaternary);
+  border: 1px solid var(--ant-color-border-secondary);
+}
+
+.importSyncActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.importSyncLabel {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
 .episodeList {
   display: flex;
   flex-wrap: wrap;
@@ -166,12 +190,18 @@
   border-radius: 4px;
 }
 
+.playFieldBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .playLinkHeader {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 6px;
   font-size: 13px;
+  color: var(--ant-color-text-secondary);
 }
 
 .readonlyTextArea {

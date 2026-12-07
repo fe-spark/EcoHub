@@ -47,76 +47,75 @@ func TestSearchBannerFilmOptions_MemoryAndFallbackPaths(t *testing.T) {
 		}
 	}
 
-	// 1. SQL 延迟关联回退路径（未加载内存索引时）
+	// 1. SQL 游标流式回退路径（未加载内存索引时）
 	snapshot.ClearActiveFilmReadModel()
-	page := &dto.Page{Current: 1, PageSize: 2}
-	list, err := SearchBannerFilmOptions(context.Background(), "src1", "", "hits", page)
+	p1 := &dto.Page{Current: 1, PageSize: 2}
+	list1, paging1, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "", 0, p1)
 	if err != nil {
-		t.Fatalf("sql hits search: %v", err)
+		t.Fatalf("sql stream page 1: %v", err)
 	}
-	if page.Total != 3 || page.PageCount != 2 || len(list) != 2 || list[0].Mid != 102 || list[1].Mid != 103 {
-		t.Fatalf("sql hits mismatch: page=%+v list=%+v", page, list)
+	if paging1.Mode != "stream" || !paging1.HasMore || paging1.NextCursor != 102 || p1.Total != 0 || len(list1) != 2 || list1[0].Mid != 103 || list1[1].Mid != 102 {
+		t.Fatalf("sql stream page 1 mismatch: page=%+v paging=%+v list=%+v", p1, paging1, list1)
+	}
+	p2 := &dto.Page{Current: 2, PageSize: 2}
+	list2, paging2, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "", paging1.NextCursor, p2)
+	if err != nil {
+		t.Fatalf("sql stream page 2: %v", err)
+	}
+	if paging2.Mode != "stream" || paging2.HasMore || paging2.NextCursor != 0 || len(list2) != 1 || list2[0].Mid != 101 {
+		t.Fatalf("sql stream page 2 mismatch: paging=%+v list=%+v", paging2, list2)
 	}
 
-	// 关键词跨字段（导演）检索走 SQL 回退
+	// 关键词跨字段（导演）检索走 SQL 流式回退
 	kwPage := &dto.Page{Current: 1, PageSize: 10}
-	kwList, err := SearchBannerFilmOptions(context.Background(), "src1", "李四", "", kwPage)
+	kwList, kwPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "李四", 0, kwPage)
 	if err != nil {
 		t.Fatalf("keyword search: %v", err)
 	}
-	if kwPage.Total != 1 || len(kwList) != 1 || kwList[0].Mid != 102 {
-		t.Fatalf("keyword mismatch: page=%+v list=%+v", kwPage, kwList)
+	if kwPaging.Mode != "stream" || kwPaging.HasMore || len(kwList) != 1 || kwList[0].Mid != 102 {
+		t.Fatalf("keyword mismatch: paging=%+v list=%+v", kwPaging, kwList)
 	}
 
-	// 2. 加载主站内存索引后走内存排序/分页 + 主键回表路径
+	// 2. 加载主站内存索引后走内存流式游标检索
 	if err := snapshot.LoadActiveFilmReadModel(snapshot.LiveReadVersion); err != nil {
 		t.Fatalf("load read model: %v", err)
 	}
 
-	for _, tc := range []struct {
-		sortField string
-		wantFirst int64
-	}{
-		{sortField: "latest", wantFirst: 103},
-		{sortField: "unknown", wantFirst: 103},
-		{sortField: "hits", wantFirst: 102},
-		{sortField: "score", wantFirst: 102},
-		{sortField: "year", wantFirst: 102},
-	} {
-		p := &dto.Page{Current: 1, PageSize: 1}
-		got, err := SearchBannerFilmOptions(context.Background(), "src1", "", tc.sortField, p)
-		if err != nil {
-			t.Fatalf("memory sort %s: %v", tc.sortField, err)
-		}
-		if p.Total != 3 || p.PageCount != 3 || len(got) != 1 || got[0].Mid != tc.wantFirst {
-			t.Fatalf("memory sort %s mismatch: page=%+v got=%+v", tc.sortField, p, got)
-		}
-	}
-
-	pHits2 := &dto.Page{Current: 2, PageSize: 1}
-	gotHits2, err := SearchBannerFilmOptions(context.Background(), "src1", "", "hits", pHits2)
-	if err != nil || pHits2.Total != 3 || len(gotHits2) != 1 || gotHits2[0].Mid != 103 {
-		t.Fatalf("memory hits page 2 mismatch: err=%v page=%+v got=%+v", err, pHits2, gotHits2)
-	}
-
-	p2 := &dto.Page{Current: 2, PageSize: 2}
-	got2, err := SearchBannerFilmOptions(context.Background(), "src1", "", "latest", p2)
+	m1P := &dto.Page{Current: 1, PageSize: 2}
+	m1, m1Paging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "", 0, m1P)
 	if err != nil {
-		t.Fatalf("memory page 2: %v", err)
+		t.Fatalf("memory stream page 1: %v", err)
 	}
-	if p2.Total != 3 || len(got2) != 1 || got2[0].Mid != 102 {
-		t.Fatalf("memory page 2 mismatch: page=%+v got=%+v", p2, got2)
+	if m1Paging.Mode != "stream" || !m1Paging.HasMore || m1Paging.NextCursor != 102 || len(m1) != 2 || m1[0].Mid != 103 || m1[1].Mid != 102 {
+		t.Fatalf("memory stream page 1 mismatch: paging=%+v list=%+v", m1Paging, m1)
 	}
 
-	// 超大页码不得导致 offset + limit 溢出并触发 makeslice panic
-	for _, sortField := range []string{"hits", "latest"} {
-		huge := &dto.Page{Current: 184467440737095517, PageSize: 50}
-		gotHuge, err := SearchBannerFilmOptions(context.Background(), "src1", "", sortField, huge)
-		if err != nil {
-			t.Fatalf("huge page %s: %v", sortField, err)
-		}
-		if huge.Total != 3 || len(gotHuge) != 0 {
-			t.Fatalf("huge page %s mismatch: page=%+v got=%+v", sortField, huge, gotHuge)
-		}
+	m2P := &dto.Page{Current: 2, PageSize: 2}
+	m2, m2Paging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "", m1Paging.NextCursor, m2P)
+	if err != nil {
+		t.Fatalf("memory stream page 2: %v", err)
+	}
+	if m2Paging.Mode != "stream" || m2Paging.HasMore || len(m2) != 1 || m2[0].Mid != 101 {
+		t.Fatalf("memory stream page 2 mismatch: paging=%+v list=%+v", m2Paging, m2)
+	}
+
+	// 单字符内存检索流式分页
+	k1P := &dto.Page{Current: 1, PageSize: 2}
+	k1, k1Paging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "片", 0, k1P)
+	if err != nil {
+		t.Fatalf("memory 1-char stream: %v", err)
+	}
+	if k1Paging.Mode != "stream" || !k1Paging.HasMore || k1Paging.NextCursor != 102 || len(k1) != 2 || k1[0].Mid != 103 || k1[1].Mid != 102 {
+		t.Fatalf("memory 1-char stream mismatch: paging=%+v list=%+v", k1Paging, k1)
+	}
+
+	// 边界游标 cursor=1 返回空流
+	endP := &dto.Page{Current: 1, PageSize: 10}
+	gotEnd, endPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "", 1, endP)
+	if err != nil {
+		t.Fatalf("cursor tail: %v", err)
+	}
+	if endPaging.Mode != "stream" || endPaging.HasMore || len(gotEnd) != 0 {
+		t.Fatalf("cursor tail mismatch: paging=%+v got=%+v", endPaging, gotEnd)
 	}
 }

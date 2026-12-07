@@ -24,6 +24,7 @@ interface PlayEpisodeListProps {
 /** 集数超过 RANGE_THRESHOLD 时按 RANGE_SIZE 集一段分页显示（1-50、51-100…），避免几百上千个按钮挤在一个列表里 */
 const RANGE_THRESHOLD = 100;
 const RANGE_SIZE = 50;
+const SHORT_EP_PATTERN = /^(第?\s*\d+\s*[集期话回]|EP?\s*\d+|\d+)$/i;
 
 function parseEpisodeMeta(rawTitle: string, index: number) {
   const title = (rawTitle || "").trim();
@@ -71,11 +72,18 @@ export default function PlayEpisodeList({
   const isLongTitle = useMemo(() => {
     if (!linkList.length) return false;
     const sample = linkList.slice(0, 10);
-    const hasLong = sample.some((item: any) => (item?.episode?.length || 0) > 6);
-    const avgLen =
-      sample.reduce((acc: number, item: any) => acc + (item?.episode?.length || 0), 0) /
-      sample.length;
-    return hasLong || avgLen > 4.5;
+    let nonShortCount = 0;
+    let totalLen = 0;
+    for (const item of sample) {
+      const raw = (item?.episode || "").trim();
+      const compact = raw.replace(/\s+/g, "");
+      totalLen += compact.length;
+      if (!SHORT_EP_PATTERN.test(raw)) {
+        nonShortCount += 1;
+        if (compact.length > 6) return true;
+      }
+    }
+    return nonShortCount > 0 && totalLen / sample.length > 4.5;
   }, [linkList]);
 
   const [userSelectedMode, setUserSelectedMode] = useState<"grid" | "list" | null>(null);

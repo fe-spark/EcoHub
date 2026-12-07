@@ -2,16 +2,15 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
+  Button,
   Drawer,
   Form,
   Input,
-  Button,
-  Tag,
-  Spin,
-  Flex,
   Space,
+  Spin,
+  Tag,
 } from "antd";
-import { VideoCameraOutlined } from "@ant-design/icons";
+import { ImportOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import { API_PRIMARY_MISMATCH, ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useManagePermission } from "@/lib/manage-permission";
@@ -20,9 +19,12 @@ import { useTmdbEnabled } from "@/lib/useTmdbEnabled";
 import { isAllowedImageFile } from "@/lib/imageUpload";
 import TmdbModal from "../tmdb-modal";
 import ImagePicker from "@/app/manage/components/image-picker";
+import FilmPicker from "@/app/manage/components/film-picker";
+import CrossImportModal from "@/app/manage/components/cross-import-modal";
 import FilmBasicSection from "./film-basic-section";
 import FilmMetaSections from "./film-meta-sections";
 import FilmPlaySection from "./film-play-section";
+import { useFilmDrawerImport } from "./use-film-drawer-import";
 import {
   formatCategoryNodes,
   flattenCategoryNodes,
@@ -32,7 +34,9 @@ import {
   formatEpisodesToPlayLink,
   mergePlayLinesForSave,
   buildFilmDetailFormValues,
+  buildCrossImportPayload,
 } from "./utils";
+import type { FilmImportSyncResp } from "@/app/manage/components/cross-import-modal/types";
 import type { FilmDrawerProps, PlayLine } from "./types";
 import styles from "./index.module.less";
 
@@ -42,6 +46,8 @@ export default function FilmDrawer({
   defaultCid,
   onClose,
   onSuccess,
+  onRefreshList,
+  onEditExistingFilm,
 }: FilmDrawerProps) {
   const [form] = Form.useForm();
   const { message } = useAppMessage();
@@ -67,7 +73,37 @@ export default function FilmDrawer({
   const [loadedDetail, setLoadedDetail] = useState<any>(null);
   const [isManualFilm, setIsManualFilm] = useState(false);
   const [playOwnerSourceId, setPlayOwnerSourceId] = useState("");
+  const [editAutoSync, setEditAutoSync] = useState(true);
+  const [syncingOrigin, setSyncingOrigin] = useState(false);
   const allCategoryListRef = useRef<any[]>([]);
+
+  const {
+    importPickerOpen,
+    setImportPickerOpen,
+    importModalOpen,
+    setImportModalOpen,
+    importLoading,
+    importPreview,
+    importOrigin,
+    importAutoSync,
+    setImportAutoSync,
+    importForceCreate,
+    resetImportState,
+    handleSelectCrossFilm,
+    handleConfirmPrefillImport,
+    handleUseDuplicate,
+  } = useFilmDrawerImport({
+    primaryId,
+    form,
+    allCategoryListRef,
+    loadedDetailRef,
+    setLoadedDetail,
+    setPlayOwnerSourceId,
+    setPlayLines,
+    setLineLinksMap,
+    setLineNamesMap,
+    onEditExistingFilm,
+  });
 
   const watchedFollowPosterSource = Form.useWatch("followPosterSource", form);
   const watchedPicture = Form.useWatch("picture", form);
@@ -210,6 +246,7 @@ export default function FilmDrawer({
     let cancelled = false;
     setFetching(true);
     setTmdbSnapshot(null);
+    resetImportState();
 
     if (filmId) {
       ApiGet("/manage/film/detail", { id: filmId })
@@ -219,6 +256,7 @@ export default function FilmDrawer({
             const filmData = resp.data.detail || resp.data;
             const manual = Boolean(resp.data.isManualFilm);
             setIsManualFilm(manual);
+            setEditAutoSync(filmData.importAutoSync !== false);
             loadedDetailRef.current = filmData;
             setLoadedDetail(filmData);
 
@@ -270,7 +308,7 @@ export default function FilmDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, filmId, primaryId, defaultCid, form, loadCategoryTree, message, populateForm]);
+  }, [open, filmId, primaryId, defaultCid, form, loadCategoryTree, message, populateForm, resetImportState]);
 
   const handleClassChange = (value?: number) => {
     if (!value) {
@@ -364,6 +402,55 @@ export default function FilmDrawer({
       const customSlide = isCustom
         ? (values.pictureSlide || loadedDetailRef.current?.customPictureSlide || "").trim()
         : "";
+      const primarySourceId = String(primaryId || "").trim();
+      const effectiveOwnerSourceId = String(playOwnerSourceId || primarySourceId).trim();
+      const fallbackSourceId = String(
+        loadedDetailRef.current?.firstSourceId ||
+          loadedDetailRef.current?.sourceId ||
+          (isManualFilm ? "manual" : ""),
+      ).trim();
+      const directOwnerLines = playLines.filter(
+        (l) => !effectiveOwnerSourceId || isSourcePlayLine(l, effectiveOwnerSourceId),
+      );
+      const ownerLines =
+        directOwnerLines.length > 0 || !isManualFilm || !fallbackSourceId
+          ? directOwnerLines
+          : playLines.filter((l) => isSourcePlayLine(l, fallbackSourceId));
+
+      if (!filmId && importOrigin) {
+        const importPayload = buildCrossImportPayload({
+          primaryId,
+          sourceId: importOrigin.sourceId,
+          sourceMid: importOrigin.sourceMid,
+          syncLineNames: importOrigin.syncLineNames,
+          originLineNameById: importOrigin.originLineNameById,
+          autoSync: importAutoSync,
+          forceCreate: importForceCreate,
+          values,
+          sourcePic,
+          sourceSlide: String(loadedDetailRef.current?.pictureSlide || ""),
+          ownerLines,
+          lineLinksMap,
+          lineNamesMap,
+        });
+        if (!importPayload) {
+          message.error("请至少输入一条有效播放地址");
+          return;
+        }
+        const resp = await ApiPost("/manage/film/import", importPayload);
+        if (resp.code === 0) {
+          message.success("导入成功");
+          onSuccess();
+          onClose();
+        } else if (resp.code === API_PRIMARY_MISMATCH) {
+          message.warning(resp.msg || "主站已变更，请刷新后重试");
+          void refreshPrimary();
+        } else {
+          message.error(resp.msg || "导入失败");
+        }
+        return;
+      }
+
       const { playLink, playForm, ...restValues } = values;
       const payload: Record<string, any> = {
         ...restValues,
@@ -376,23 +463,11 @@ export default function FilmDrawer({
         customPicture: customPic,
         picture: isCustom ? (sourcePic || customPic) : (sourcePic || customPic),
         customPictureSlide: customSlide,
+        ...(filmId && loadedDetailRef.current?.importSourceId ? { importAutoSync: editAutoSync } : {}),
       };
 
-      if (!filmId || isManualFilm) {
-        const primarySourceId = String(payload.sourceId || "").trim();
-        const effectiveOwnerSourceId = String(playOwnerSourceId || primarySourceId).trim();
-        const fallbackSourceId = String(
-          loadedDetailRef.current?.firstSourceId ||
-            loadedDetailRef.current?.sourceId ||
-            (isManualFilm ? "manual" : ""),
-        ).trim();
-        const directOwnerLines = playLines.filter(
-          (l) => !effectiveOwnerSourceId || isSourcePlayLine(l, effectiveOwnerSourceId),
-        );
-        const ownerLines =
-          directOwnerLines.length > 0 || !isManualFilm || !fallbackSourceId
-            ? directOwnerLines
-            : playLines.filter((l) => isSourcePlayLine(l, fallbackSourceId));
+      const isImportAutoLocked = Boolean(filmId && loadedDetailRef.current?.importSourceId && editAutoSync);
+      if ((!filmId || isManualFilm) && !isImportAutoLocked) {
         const mergedPlay = mergePlayLinesForSave(ownerLines, lineLinksMap, values.playLink, playForm, lineNamesMap);
         if (!String(mergedPlay.playLink || "").trim()) {
           message.error("请至少输入一条有效播放地址");
@@ -419,11 +494,95 @@ export default function FilmDrawer({
       setSubmitting(false);
     }
   };
+  const handleSyncFromOrigin = useCallback(async () => {
+    if (!filmId || !primaryId || syncingOrigin) return;
+    setSyncingOrigin(true);
+    try {
+      const resp = await ApiPost<FilmImportSyncResp>("/manage/film/import/sync", {
+        expectedPrimaryId: primaryId,
+        mid: Number(filmId),
+        refreshOrigin: true,
+      });
+      if (resp.code === API_PRIMARY_MISMATCH) {
+        message.warning(resp.msg || "主站已变更，请刷新后重试");
+        void refreshPrimary();
+        return;
+      }
+      if (resp.code !== 0 || !resp.data) {
+        message.error(resp.msg || "同步失败");
+        return;
+      }
+      const detailResp = await ApiGet("/manage/film/detail", { id: filmId });
+      if (detailResp.code === 0 && detailResp.data) {
+        const filmData = detailResp.data.detail || detailResp.data;
+        const manual = Boolean(detailResp.data.isManualFilm);
+        setIsManualFilm(manual);
+        setEditAutoSync(filmData.importAutoSync !== false);
+        loadedDetailRef.current = filmData;
+        setLoadedDetail(filmData);
+        populateForm(filmData, allCategoryListRef.current || [], manual);
+      }
+      if (resp.data.linesUpdated) {
+        onRefreshList?.();
+      }
+      message.success(resp.data.linesUpdated ? "已同步最新线路" : "线路已是最新");
+    } catch (err: any) {
+      message.error(err?.message || "同步失败");
+    } finally {
+      setSyncingOrigin(false);
+    }
+  }, [filmId, message, onRefreshList, populateForm, primaryId, refreshPrimary, syncingOrigin]);
+
+  const restorePlayLinesState = useCallback(
+    (nameOverrides?: Record<string, string>) => {
+      const restoredLinks: Record<string, string> = {};
+      const restoredNames: Record<string, string> = {};
+      playLines.forEach((l) => {
+        const k = l.id || l.name;
+        restoredLinks[k] = formatEpisodesToPlayLink(l.linkList || []);
+        restoredNames[k] = nameOverrides?.[k] || l.name || l.id || "";
+      });
+      setLineLinksMap(restoredLinks);
+      setLineNamesMap(restoredNames);
+      const firstLine = playLines[0];
+      if (firstLine) {
+        const firstKey = firstLine.id || firstLine.name;
+        form.setFieldsValue({
+          playLink: restoredLinks[firstKey] || "",
+          playForm: restoredNames[firstKey] || "",
+        });
+      }
+    },
+    [form, playLines],
+  );
+
+  const handleEditAutoSyncChange = useCallback(
+    (checked: boolean) => {
+      setEditAutoSync(checked);
+      if (checked) {
+        restorePlayLinesState();
+      }
+    },
+    [restorePlayLinesState],
+  );
+
+  const handleImportAutoSyncChange = useCallback(
+    (checked: boolean) => {
+      setImportAutoSync(checked);
+      if (checked) {
+        restorePlayLinesState(importOrigin?.originLineNameById);
+      }
+    },
+    [importOrigin?.originLineNameById, restorePlayLinesState, setImportAutoSync],
+  );
+
   const handleAfterClose = () => {
     form.resetFields();
     setTmdbSnapshot(null);
     setLoadedDetail(null);
     setIsManualFilm(false);
+    setEditAutoSync(true);
+    setSyncingOrigin(false);
     setPlayOwnerSourceId("");
     setPlayLines([]);
     setLineLinksMap({});
@@ -431,6 +590,7 @@ export default function FilmDrawer({
     loadedDetailRef.current = null;
     setPickerOpen(false);
     setTmdbModalOpen(false);
+    resetImportState();
   };
   return (
     <>
@@ -448,15 +608,28 @@ export default function FilmDrawer({
           <Space size={10} align="center">
             <VideoCameraOutlined style={{ color: "var(--ant-color-primary)", fontSize: 18 }} />
             <span style={{ fontSize: 16, fontWeight: 600 }}>{filmId ? "编辑影片" : "新增影片"}</span>
-            {filmId && (
+            {filmId ? (
               <Tag color="purple" style={{ borderRadius: 4, margin: 0, fontWeight: 600 }}>
                 MID: #{filmId}
               </Tag>
-            )}
+            ) : importOrigin ? (
+              <Tag color="cyan" style={{ borderRadius: 4, margin: 0 }}>
+                导入：{importOrigin.sourceName}
+              </Tag>
+            ) : null}
           </Space>
         }
         extra={
           <Space>
+            {!filmId ? (
+              <Button
+                icon={<ImportOutlined />}
+                disabled={!canWrite || !primaryId || submitting}
+                onClick={() => setImportPickerOpen(true)}
+              >
+                从采集站导入
+              </Button>
+            ) : null}
             <Button onClick={onClose} disabled={submitting}>
               取消
             </Button>
@@ -527,10 +700,41 @@ export default function FilmDrawer({
                 lineNames={lineNamesMap}
                 onLineLinkChange={(lineKey, newLink) => {
                   setLineLinksMap((prev) => ({ ...prev, [lineKey]: newLink }));
+                  if (!filmId && importOrigin && importAutoSync) {
+                    setImportAutoSync(false);
+                  } else if (filmId && loadedDetail?.importSourceId && editAutoSync) {
+                    setEditAutoSync(false);
+                  }
                 }}
                 onLineNameChange={(lineKey, newName) => {
                   setLineNamesMap((prev) => ({ ...prev, [lineKey]: newName }));
+                  if (!filmId && importOrigin && importAutoSync) {
+                    setImportAutoSync(false);
+                  } else if (filmId && loadedDetail?.importSourceId && editAutoSync) {
+                    setEditAutoSync(false);
+                  }
                 }}
+                importSyncControl={
+                  filmId && loadedDetail?.importSourceId
+                    ? {
+                        sourceName: loadedDetail.importSourceName || loadedDetail.importSourceId,
+                        sourceAvailable: Boolean(loadedDetail.importSourceAvailable),
+                        autoSync: editAutoSync,
+                        canWrite,
+                        syncing: syncingOrigin,
+                        onAutoSyncChange: handleEditAutoSyncChange,
+                        onManualSync: () => void handleSyncFromOrigin(),
+                      }
+                    : !filmId && importOrigin
+                    ? {
+                        sourceName: importOrigin.sourceName || importOrigin.sourceId,
+                        sourceAvailable: true,
+                        autoSync: importAutoSync,
+                        canWrite,
+                        onAutoSyncChange: handleImportAutoSyncChange,
+                      }
+                    : undefined
+                }
               />
             </div>
           </Form>
@@ -551,6 +755,26 @@ export default function FilmDrawer({
         initialName={form.getFieldValue("name")}
         onClose={() => setTmdbModalOpen(false)}
         onPrefill={handleTmdbPrefill}
+      />
+
+      <FilmPicker
+        open={importPickerOpen}
+        title="从采集站导入影片"
+        allowSourceSwitch
+        excludeSourceId={primaryId}
+        targetSourceId={primaryId}
+        confirmText="下一步"
+        onCancel={() => setImportPickerOpen(false)}
+        onSelect={(film) => void handleSelectCrossFilm(film)}
+      />
+
+      <CrossImportModal
+        open={importModalOpen}
+        loading={importLoading}
+        preview={importPreview}
+        onCancel={() => setImportModalOpen(false)}
+        onConfirmPrefill={handleConfirmPrefillImport}
+        onUseDuplicate={handleUseDuplicate}
       />
     </>
   );

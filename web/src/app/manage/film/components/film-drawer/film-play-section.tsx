@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { Tag, Form, Input, Space, Tabs, Button, message } from "antd";
-import { PlayCircleOutlined, CopyOutlined } from "@ant-design/icons";
+import { Tag, Form, Input, Space, Tabs, Button, Switch, message } from "antd";
+import { PlayCircleOutlined, CopyOutlined, SyncOutlined } from "@ant-design/icons";
 import type { PlayLine } from "./types";
 import { formatEpisodesToPlayLink, isSourcePlayLine } from "./utils";
 import styles from "./index.module.less";
@@ -18,6 +18,15 @@ interface FilmPlaySectionProps {
   lineNames?: Record<string, string>;
   onLineLinkChange?: (lineKey: string, newLink: string) => void;
   onLineNameChange?: (lineKey: string, newName: string) => void;
+  importSyncControl?: {
+    sourceName: string;
+    sourceAvailable: boolean;
+    autoSync: boolean;
+    canWrite: boolean;
+    syncing?: boolean;
+    onAutoSyncChange?: (checked: boolean) => void;
+    onManualSync?: () => void;
+  };
 }
 
 export default function FilmPlaySection({
@@ -29,6 +38,7 @@ export default function FilmPlaySection({
   lineNames,
   onLineLinkChange,
   onLineNameChange,
+  importSyncControl,
 }: FilmPlaySectionProps) {
   const form = Form.useFormInstance();
   const [activeLineKey, setActiveLineKey] = useState<string>("");
@@ -78,7 +88,8 @@ export default function FilmPlaySection({
   const isOwnerLine = useMemo(() => {
     return isLineOwner(activeLine);
   }, [activeLine, isLineOwner]);
-  const canEditActiveLine = editable && (!filmId || isOwnerLine);
+  const isAutoSyncLocked = Boolean(importSyncControl?.autoSync);
+  const canEditActiveLine = editable && !isAutoSyncLocked && (!filmId || isOwnerLine);
 
   const currentLineText = useMemo(() => {
     if (!activeLine) return "";
@@ -107,7 +118,7 @@ export default function FilmPlaySection({
       playLink: lineText,
       playForm: lineName,
     });
-  }, [activeLineKey, activeLine, form]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeLineKey, activeLine, canEditActiveLine, form]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCopy = useCallback(() => {
     const content =
@@ -172,18 +183,50 @@ export default function FilmPlaySection({
         </Space>
       </div>
 
+      {importSyncControl ? (
+        <div className={styles.importSyncBar}>
+          <Tag color={importSyncControl.sourceAvailable ? "cyan" : "red"} style={{ margin: 0, borderRadius: 4 }}>
+            {importSyncControl.sourceAvailable
+              ? `来源：${importSyncControl.sourceName}`
+              : `${importSyncControl.sourceName}（不可用）`}
+          </Tag>
+          <div className={styles.importSyncActions}>
+            <Space size={6}>
+              <span className={styles.importSyncLabel}>自动追更</span>
+              <Switch
+                size="small"
+                checked={importSyncControl.autoSync}
+                disabled={!importSyncControl.canWrite || !importSyncControl.sourceAvailable}
+                onChange={importSyncControl.onAutoSyncChange}
+              />
+            </Space>
+            {importSyncControl.onManualSync ? (
+              <Button
+                size="small"
+                icon={<SyncOutlined />}
+                loading={importSyncControl.syncing}
+                disabled={!importSyncControl.canWrite || !importSyncControl.sourceAvailable}
+                onClick={importSyncControl.onManualSync}
+              >
+                源站同步
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {tabItems.length > 1 && (
         <Tabs
           activeKey={activeLineKey}
           items={tabItems}
           onChange={setActiveLineKey}
           size="small"
-          tabBarStyle={{ marginBottom: 8 }}
+          tabBarStyle={{ marginBottom: 0 }}
         />
       )}
 
       {activeLine && activeLine.linkList && activeLine.linkList.length > 0 && (
-        <div className={styles.episodeList} style={{ marginBottom: 8 }}>
+        <div className={styles.episodeList}>
           {activeLine.linkList.map((ep, idx) => (
             <Tag
               key={`${ep.episode}-${idx}`}
@@ -196,73 +239,90 @@ export default function FilmPlaySection({
         </div>
       )}
 
-      <div className={styles.playLinkHeader}>
-        <Space size={6}>
-          <span>播放直链</span>
-          {!canEditActiveLine && (
-            <Tag color="default" style={{ margin: 0, borderRadius: 4 }}>
-              {isOwnerLine ? "采集只读" : "聚合线路"}
-            </Tag>
-          )}
-        </Space>
-        <Button
-          size="small"
-          type="link"
-          icon={<CopyOutlined />}
-          onClick={handleCopy}
-          style={{ padding: 0 }}
-        >
-          复制直链
-        </Button>
-      </div>
-
       {canEditActiveLine ? (
         <>
-          <Form.Item
-            key={`${activeLineKey}-form`}
-            name="playForm"
-            style={{ marginBottom: 8 }}
-          >
-            <Input
-              size="small"
-              placeholder="线路名称（默认使用采集站名）"
-              onChange={(e) => {
-                const k = activeLine?.id || activeLine?.name;
-                if (k) {
-                  onLineNameChange?.(k, e.target.value);
-                }
-              }}
-            />
-          </Form.Item>
-          <Form.Item
-            key={activeLineKey}
-            name="playLink"
-            noStyle
-            rules={[{ required: !filmId, message: "请输入播放地址" }]}
-          >
-            <TextArea
-              rows={5}
-              placeholder="格式: 第01集$https://example.com/play/1.m3u8#第02集$https://example.com/play/2.m3u8"
-              className={styles.editableTextArea}
-              onChange={(e) => {
-                const val = e.target.value;
-                const k = activeLine?.id || activeLine?.name;
-                if (k) {
-                  setInternalLinks((prev) => ({ ...prev, [k]: val }));
-                  onLineLinkChange?.(k, val);
-                }
-              }}
-            />
-          </Form.Item>
+          <div className={styles.playFieldBlock}>
+            <div className={styles.playLinkHeader}>
+              <span>线路名称</span>
+            </div>
+            <Form.Item
+              key={`${activeLineKey}-form`}
+              name="playForm"
+              noStyle
+            >
+              <Input
+                placeholder="线路名称（默认使用采集站名）"
+                onChange={(e) => {
+                  const k = activeLine?.id || activeLine?.name;
+                  if (k) {
+                    onLineNameChange?.(k, e.target.value);
+                  }
+                }}
+              />
+            </Form.Item>
+          </div>
+          <div className={styles.playFieldBlock}>
+            <div className={styles.playLinkHeader}>
+              <span>播放直链</span>
+              <Button
+                size="small"
+                type="link"
+                icon={<CopyOutlined />}
+                onClick={handleCopy}
+                style={{ padding: 0, height: "auto" }}
+              >
+                复制直链
+              </Button>
+            </div>
+            <Form.Item
+              key={activeLineKey}
+              name="playLink"
+              noStyle
+              rules={[{ required: !filmId, message: "请输入播放地址" }]}
+            >
+              <TextArea
+                rows={5}
+                placeholder="格式: 第01集$https://example.com/play/1.m3u8#第02集$https://example.com/play/2.m3u8"
+                className={styles.editableTextArea}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const k = activeLine?.id || activeLine?.name;
+                  if (k) {
+                    setInternalLinks((prev) => ({ ...prev, [k]: val }));
+                    onLineLinkChange?.(k, val);
+                  }
+                }}
+              />
+            </Form.Item>
+          </div>
         </>
       ) : (
-        <TextArea
-          key={activeLineKey}
-          rows={5}
-          value={currentLineText}
-          readOnly
-          className={styles.readonlyTextArea}
-        />
+        <div className={styles.playFieldBlock}>
+          <div className={styles.playLinkHeader}>
+            <Space size={6}>
+              <span>播放直链</span>
+              <Tag color="default" style={{ margin: 0, borderRadius: 4 }}>
+                {isAutoSyncLocked ? "追更只读" : isOwnerLine ? "采集只读" : "聚合线路"}
+              </Tag>
+            </Space>
+            <Button
+              size="small"
+              type="link"
+              icon={<CopyOutlined />}
+              onClick={handleCopy}
+              style={{ padding: 0, height: "auto" }}
+            >
+              复制直链
+            </Button>
+          </div>
+          <TextArea
+            key={activeLineKey}
+            rows={5}
+            value={currentLineText}
+            readOnly
+            className={styles.readonlyTextArea}
+          />
+        </div>
       )}
     </div>
   );
