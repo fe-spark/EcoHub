@@ -1,3 +1,21 @@
+测试版 **v3.2.16-beta.0**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.16-beta.0`。带连字符的预发布标签不会把 `:latest` 指到此版本。正式版仍是下方的 v3.2.15。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- 测试安装：在安装目录把 `ECOHUB_IMAGE` 设为 `ghcr.io/fe-spark/ecohub:v3.2.16-beta.0`，然后执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.16-beta.0 更新内容
+
+- **跨站选片与导入**：管理端新建影片支持从其他已启用采集站搜索、单站线路/资料预览、目标站同片查重与带入建档，隔离原站记录与非目标站线路。
+- **自动追更与手动同步**：跨站导入档案支持跟随原站采集自动追更选定线路及备注，手工改线自动停用追更以保护自编内容，同时支持在编辑页手动同步上游线路。
+- **百万级检索与平滑迁移**：新增独立片名 FTS 窄表 `film_name_fts`（带后台分批回填）与游标流式检索，启动迁移使用 `ALGORITHM=INSTANT` 与后台异步加索引避免锁表阻塞。
+- **播放选集交互优化**：优化短集数标签自适应网格/列表判断，并约束剧场及移动端选集列表最大高度。
+
+---
+
 正式版 **v3.2.15**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.15`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
