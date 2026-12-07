@@ -330,13 +330,11 @@ func httpPolicyMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if !isSSERoutePath(path) {
-			rc := http.NewResponseController(c.Writer)
 			readTimeout := 15 * time.Second
 			if hasDedicatedBodyLimitPath(path) {
 				readTimeout = 120 * time.Second
 			}
-			_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
-			_ = rc.SetWriteDeadline(time.Now().Add(60 * time.Second))
+			applyRequestDeadlines(c.Writer, c.Request, readTimeout, 60*time.Second)
 		}
 		if c.Request.Body != nil &&
 			c.Request.Method != http.MethodGet &&
@@ -347,6 +345,35 @@ func httpPolicyMiddleware() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// applyRequestDeadlines 为当前请求设置读写截止时间。
+// 读截止仅用于可能继续读取请求体的请求：对于 GET 等无请求体的请求，net/http 在进入处理器前已启动后台 Read 探测断连；
+// 若再设置 15 秒读截止，长耗时请求（如 26–35 秒的弹幕嗅探）会在 15 秒时触发后台 Read 超时并取消整条连接的 conn.cancelCtx，
+// 导致当前请求及后续复用同一 Keep-Alive 连接的请求一进入处理器就被判为「请求已取消」。
+func applyRequestDeadlines(w http.ResponseWriter, r *http.Request, readTimeout, writeTimeout time.Duration) {
+	if r == nil || r.URL == nil || isSSERoutePath(r.URL.Path) {
+		return
+	}
+	rc := http.NewResponseController(w)
+	if requestCarriesBody(r) && readTimeout > 0 {
+		_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
+	}
+	if writeTimeout > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	}
+}
+
+// requestCarriesBody 判断当前请求是否还可能继续读取请求体。
+func requestCarriesBody(r *http.Request) bool {
+	if r == nil || r.Body == nil || r.Body == http.NoBody {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return false
+	}
+	return r.ContentLength != 0
 }
 
 func maintenanceGuardMiddleware() gin.HandlerFunc {

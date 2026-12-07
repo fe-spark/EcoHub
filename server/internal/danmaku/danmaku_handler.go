@@ -162,6 +162,8 @@ func loadFilmDanmakuHint(mid int64) sniffQueryHint {
 }
 
 func respondDanmaku(c *gin.Context, items []model.DanmakuItem, meta danmakuMeta, msg string) {
+	// 失败原因也是 200。禁止缓存，避免一次「请求已取消」被浏览器或代理反复拿出来。
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"code": dto.SUCCESS,
 		"data": items,

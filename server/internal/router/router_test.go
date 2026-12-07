@@ -1,6 +1,7 @@
 package router
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -222,4 +223,58 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 			t.Errorf("GET %s should forbid visitor, got %d", path, w.Code)
 		}
 	}
+}
+
+func TestGETWithoutBodySurvivesReadDeadline(t *testing.T) {
+	const readTimeout = 80 * time.Millisecond
+	const handlerWait = 250 * time.Millisecond
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/film/danmaku", func(w http.ResponseWriter, r *http.Request) {
+		applyRequestDeadlines(w, r, readTimeout, 2*time.Second)
+		if r.URL.Query().Get("fast") == "1" {
+			if err := r.Context().Err(); err != nil {
+				_, _ = io.WriteString(w, "请求已取消")
+				return
+			}
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		timer := time.NewTimer(handlerWait)
+		defer timer.Stop()
+		select {
+		case <-r.Context().Done():
+			_, _ = io.WriteString(w, "请求已取消")
+		case <-timer.C:
+			_, _ = io.WriteString(w, "ok")
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	client := srv.Client()
+	client.Timeout = 2 * time.Second
+	if tr, ok := client.Transport.(*http.Transport); ok {
+		tr.MaxIdleConnsPerHost = 1
+	}
+
+	assertOK := func(url string) {
+		t.Helper()
+		resp, err := client.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != "ok" {
+			t.Fatalf("GET %s body=%q, want ok", url, body)
+		}
+	}
+
+	// 首次慢 GET 超过 readTimeout 不触发取消，且后续复用同一 Keep-Alive 连接也不受影响
+	assertOK(srv.URL + "/api/film/danmaku")
+	assertOK(srv.URL + "/api/film/danmaku?fast=1")
 }
