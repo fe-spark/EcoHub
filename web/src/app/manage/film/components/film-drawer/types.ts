@@ -16,4 +16,6 @@ export interface FilmDrawerProps {
   defaultCid?: number;
   onClose: () => void;
   onSuccess: () => void;
+  onRefreshList?: () => void;
+  onEditExistingFilm?: (mid: number) => void;
 }

@@ -2,7 +2,6 @@ package banner
 
 import (
 	"context"
-	"math"
 	"strings"
 
 	filmshared "server/internal/film/shared"
@@ -10,22 +9,25 @@ import (
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/model/dto"
+	"server/internal/sourcecatalog"
 )
 
 // BannerFilmOption 轮播选片弹窗使用的采集站影片摘要。
 type BannerFilmOption struct {
-	Mid          int64   `json:"id"`
-	Name         string  `json:"name"`
-	CName        string  `json:"cName"`
-	Year         int64   `json:"year"`
-	Remarks      string  `json:"remarks"`
-	Picture      string  `json:"picture"`
-	PictureSlide string  `json:"pictureSlide"`
-	Area         string  `json:"area"`
-	Director     string  `json:"director"`
-	Actor        string  `json:"actor"`
-	Score        float64 `json:"score"`
-	Hits         int64   `json:"hits"`
+	Mid            int64   `json:"id"`
+	Name           string  `json:"name"`
+	CName          string  `json:"cName"`
+	Year           int64   `json:"year"`
+	Remarks        string  `json:"remarks"`
+	Picture        string  `json:"picture"`
+	PictureSlide   string  `json:"pictureSlide"`
+	Area           string  `json:"area"`
+	Director       string  `json:"director"`
+	Actor          string  `json:"actor"`
+	Score          float64 `json:"score"`
+	Hits           int64   `json:"hits"`
+	LineCount      int     `json:"lineCount"`
+	EpisodeSummary string  `json:"episodeSummary"`
 }
 
 func escapeBannerLikeNeedle(s string) string {
@@ -35,28 +37,18 @@ func escapeBannerLikeNeedle(s string) string {
 	return "%" + s + "%"
 }
 
-func bannerFilmOrderClause(sortField string, hasKeyword bool) string {
-	switch strings.TrimSpace(sortField) {
-	case "update_stamp", "latest":
-		return "update_stamp DESC, mid DESC"
-	case "hits":
-		return "hits DESC, mid DESC"
-	case "score":
-		return "score DESC, hits DESC, mid DESC"
-	case "year":
-		return "year DESC, update_stamp DESC, mid DESC"
-	default:
-		if hasKeyword {
-			return "hits DESC, update_stamp DESC, mid DESC"
-		}
-		return "update_stamp DESC, mid DESC"
-	}
-}
-
-// SearchBannerFilmOptions 按指定采集站直查可供轮播选取的影片列表（需在该站有播放线路）。
-func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword, sortField string, page *dto.Page) ([]BannerFilmOption, error) {
+// SearchBannerFilmOptionsWithCursor 按指定采集站以游标流式检索影片（全站点统一返回 stream 模式）。
+func SearchBannerFilmOptionsWithCursor(
+	ctx context.Context,
+	sourceID, keyword string,
+	cursor int64,
+	page *dto.Page,
+) ([]BannerFilmOption, BannerFilmPaging, error) {
 	sourceID = strings.TrimSpace(sourceID)
 	keyword = strings.TrimSpace(keyword)
+	if cursor < 0 {
+		cursor = 0
+	}
 	if page == nil {
 		page = &dto.Page{Current: 1, PageSize: 10}
 	}
@@ -65,44 +57,48 @@ func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword, sortField s
 	}
 	if page.PageSize <= 0 {
 		page.PageSize = 10
-	} else if page.PageSize > 50 {
-		page.PageSize = 50
 	}
+	if page.PageSize > crossSourceMaxPageSize {
+		page.PageSize = crossSourceMaxPageSize
+	}
+
 	if sourceID == "" || db.Mdb == nil {
 		page.Total = 0
 		page.PageCount = 0
-		return []BannerFilmOption{}, nil
+		return []BannerFilmOption{}, BannerFilmPaging{Page: *page, Mode: "stream", HasMore: false}, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	// 仅做乘法防溢出，不额外引入人为总页数截断分支。
-	offsetOverflow := page.Current-1 > math.MaxInt/page.PageSize
-	offset := math.MaxInt
-	if !offsetOverflow {
-		offset = (page.Current - 1) * page.PageSize
-	}
-	var mids []int64
-	handledInMemory := false
-	if keyword == "" {
-		if fastMids, total, ok := snapshot.PagePrimarySourceFilmMids(sourceID, sortField, offset, page.PageSize); ok {
-			handledInMemory = true
-			page.Total = total
-			if total == 0 {
-				page.PageCount = 0
-				return []BannerFilmOption{}, nil
-			}
-			page.PageCount = (total + page.PageSize - 1) / page.PageSize
+	primary := sourcecatalog.CurrentPrimarySource()
+	isPrimarySource := primary != nil && strings.TrimSpace(primary.Id) == sourceID
+
+	var (
+		mids   []int64
+		paging = BannerFilmPaging{Page: *page, Mode: "stream"}
+	)
+	handled := false
+	if isPrimarySource {
+		if fastMids, hasMore, nextCursor, ok := snapshot.StreamPrimarySourceFilmMids(sourceID, keyword, cursor, page.PageSize); ok {
+			handled = true
+			page.Total = 0
+			page.PageCount = 0
 			mids = fastMids
+			paging = BannerFilmPaging{
+				Page:       *page,
+				Mode:       "stream",
+				HasMore:    hasMore,
+				NextCursor: nextCursor,
+			}
 		}
 	} else {
-		if fastMids, total, ok := snapshot.SearchPrimarySourceFilmMids(sourceID, keyword, sortField, offset, page.PageSize); ok {
-			handledInMemory = true
-			page.Total = total
-			page.PageCount = (total + page.PageSize - 1) / page.PageSize
-			mids = fastMids
+		var err error
+		mids, paging, err = searchNonPrimaryFilmMids(ctx, sourceID, keyword, cursor, page)
+		if err != nil {
+			return nil, BannerFilmPaging{}, err
 		}
+		handled = true
 	}
 
 	const selectCols = "mid, first_source_id, db_id, pid, name, c_name, year, remarks, picture, picture_slide, custom_picture, custom_picture_slide, is_custom_picture, area, director, actor, score, hits"
@@ -128,70 +124,59 @@ func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword, sortField s
 	}
 	var rows []row
 
-	if !handledInMemory {
+	if !handled {
 		query := db.Mdb.WithContext(ctx).Model(&model.FilmIndex{}).
 			Where(model.FilmHasPlaySourceSQL(), sourceID, model.LineKindPlay)
 		if keyword != "" {
-			if len([]rune(keyword)) < 2 || offsetOverflow {
-				page.Total = 0
-				page.PageCount = 0
-				return []BannerFilmOption{}, nil
-			}
-			needle := escapeBannerLikeNeedle(keyword)
-			query = query.Where(
-				"(name LIKE ? ESCAPE '!' OR sub_title LIKE ? ESCAPE '!' OR actor LIKE ? ESCAPE '!' OR director LIKE ? ESCAPE '!')",
-				needle, needle, needle, needle,
-			)
-			// 带 4 列 LIKE 搜索避免全表 COUNT(*)，多取 1 条探测是否有下一页。
-			var probed []int64
-			if err := query.
-				Select("mid").
-				Order(bannerFilmOrderClause(sortField, true)).
-				Offset(offset).
-				Limit(page.PageSize + 1).
-				Pluck("mid", &probed).Error; err != nil {
-				return nil, err
-			}
-			hasMore := len(probed) > page.PageSize
-			if hasMore {
-				mids = probed[:page.PageSize]
-				page.Total = offset + len(mids) + 1
-				page.PageCount = page.Current + 1
+			if len([]rune(keyword)) < 2 {
+				prefix := escapeBannerPrefixNeedle(keyword)
+				query = query.Where("name LIKE ? ESCAPE '!'", prefix)
 			} else {
-				mids = probed
-				page.Total = offset + len(mids)
-				if page.Total == 0 {
-					page.PageCount = 0
-				} else {
-					page.PageCount = page.Current
-				}
+				needle := escapeBannerLikeNeedle(keyword)
+				query = query.Where(
+					"(name LIKE ? ESCAPE '!' OR sub_title LIKE ? ESCAPE '!' OR actor LIKE ? ESCAPE '!' OR director LIKE ? ESCAPE '!')",
+					needle, needle, needle, needle,
+				)
 			}
+		}
+		if cursor > 0 {
+			query = query.Where("mid < ?", cursor)
+		}
+		var probed []int64
+		if err := query.
+			Select("mid").
+			Order("mid DESC").
+			Limit(page.PageSize + 1).
+			Pluck("mid", &probed).Error; err != nil {
+			return nil, BannerFilmPaging{}, err
+		}
+		hasMore := len(probed) > page.PageSize
+		if hasMore {
+			mids = probed[:page.PageSize]
 		} else {
-			if err := dto.GetPage(query, page); err != nil {
-				return nil, err
-			}
-			if page.Total == 0 || offsetOverflow || offset >= page.Total {
-				return []BannerFilmOption{}, nil
-			}
-			// 延迟关联：先按排序取当前页 mid，再按主键批量回表取展示字段，避免深分页排序携带大字段。
-			if err := query.
-				Select("mid").
-				Order(bannerFilmOrderClause(sortField, false)).
-				Offset(offset).
-				Limit(page.PageSize).
-				Pluck("mid", &mids).Error; err != nil {
-				return nil, err
-			}
+			mids = probed
+		}
+		var nextCursor int64
+		if hasMore && len(mids) > 0 {
+			nextCursor = mids[len(mids)-1]
+		}
+		page.Total = 0
+		page.PageCount = 0
+		paging = BannerFilmPaging{
+			Page:       *page,
+			Mode:       "stream",
+			HasMore:    hasMore,
+			NextCursor: nextCursor,
 		}
 	}
 	if len(mids) == 0 {
-		return []BannerFilmOption{}, nil
+		return []BannerFilmOption{}, paging, nil
 	}
 	if err := db.Mdb.WithContext(ctx).Model(&model.FilmIndex{}).
 		Select(selectCols).
 		Where("mid IN ?", mids).
 		Find(&rows).Error; err != nil {
-		return nil, err
+		return nil, BannerFilmPaging{}, err
 	}
 	byMid := make(map[int64]row, len(rows))
 	for _, r := range rows {
@@ -205,10 +190,13 @@ func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword, sortField s
 	}
 	rows = orderedRows
 
-	rowMids := make([]int64, 0, len(rows))
+	summaryByMid, err := loadSourcePlaylistSummaries(ctx, sourceID, mids)
+	if err != nil {
+		return nil, BannerFilmPaging{}, err
+	}
+
 	posters := make([]model.FilmListSnapshot, 0, len(rows))
 	for _, r := range rows {
-		rowMids = append(rowMids, r.Mid)
 		pic := strings.TrimSpace(r.Picture)
 		if r.IsCustomPicture && strings.TrimSpace(r.CustomPicture) != "" {
 			pic = strings.TrimSpace(r.CustomPicture)
@@ -251,20 +239,23 @@ func SearchBannerFilmOptions(ctx context.Context, sourceID, keyword, sortField s
 		if slide == pic {
 			slide = ""
 		}
+		plSummary := summaryByMid[r.Mid]
 		out = append(out, BannerFilmOption{
-			Mid:          r.Mid,
-			Name:         strings.TrimSpace(r.Name),
-			CName:        strings.TrimSpace(r.CName),
-			Year:         r.Year,
-			Remarks:      strings.TrimSpace(r.Remarks),
-			Picture:      pic,
-			PictureSlide: slide,
-			Area:         strings.TrimSpace(r.Area),
-			Director:     strings.TrimSpace(r.Director),
-			Actor:        strings.TrimSpace(r.Actor),
-			Score:        r.Score,
-			Hits:         r.Hits,
+			Mid:            r.Mid,
+			Name:           strings.TrimSpace(r.Name),
+			CName:          strings.TrimSpace(r.CName),
+			Year:           r.Year,
+			Remarks:        strings.TrimSpace(r.Remarks),
+			Picture:        pic,
+			PictureSlide:   slide,
+			Area:           strings.TrimSpace(r.Area),
+			Director:       strings.TrimSpace(r.Director),
+			Actor:          strings.TrimSpace(r.Actor),
+			Score:          r.Score,
+			Hits:           r.Hits,
+			LineCount:      plSummary.LineCount,
+			EpisodeSummary: plSummary.EpisodeSummary,
 		})
 	}
-	return out, nil
+	return out, paging, nil
 }

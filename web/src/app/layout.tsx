@@ -4,7 +4,7 @@ import { AntdRegistry } from "@ant-design/nextjs-registry";
 import GlobalThemeProvider from "@/components/theme/GlobalThemeProvider";
 import SiteGuard, { SiteConfig } from "@/components/common/SiteGuard";
 import { THEME_INIT_SCRIPT, THEME_COOKIE_KEY, isThemeMode } from "@/lib/theme";
-import { serverGet } from "@/lib/server-api";
+import { isServerUnavailableError, serverGet } from "@/lib/server-api";
 import "./globals.css";
 
 const APP_FONT_FAMILY = [
@@ -18,21 +18,24 @@ const APP_FONT_FAMILY = [
   "sans-serif",
 ].join(", ");
 
-async function getSiteConfig(): Promise<SiteConfig | null> {
+async function getSiteConfig(): Promise<{ siteConfig: SiteConfig | null; backendDown: boolean }> {
   try {
     const response = await serverGet<SiteConfig>("/config/basic");
     if (response.code === 0 && response.data) {
-      return response.data;
+      return { siteConfig: response.data, backendDown: false };
     }
-  } catch {
-    // 后端未就绪时降级为空配置，不把可恢复错误打到 Console overlay
+  } catch (error) {
+    if (isServerUnavailableError(error)) {
+      return { siteConfig: null, backendDown: true };
+    }
+    // 其他可恢复异常降级为空配置，不把错误打到 Console overlay
   }
 
-  return null;
+  return { siteConfig: null, backendDown: false };
 }
 
 export async function generateMetadata(): Promise<Metadata> {
-  const siteConfig = await getSiteConfig();
+  const { siteConfig } = await getSiteConfig();
 
   const generated: Metadata = {
     referrer: "no-referrer",
@@ -63,7 +66,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const siteConfig = await getSiteConfig();
+  const { siteConfig, backendDown } = await getSiteConfig();
 
   const cookieStore = await cookies();
   const savedMode = cookieStore.get(THEME_COOKIE_KEY)?.value;
@@ -83,7 +86,7 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <AntdRegistry>
           <GlobalThemeProvider fontFamily={APP_FONT_FAMILY} initialMode={initialMode} initialEffective={initialEffective}>
-            <SiteGuard initialConfig={siteConfig} initialHasAuth={initialHasAuth}>
+            <SiteGuard initialConfig={siteConfig} initialHasAuth={initialHasAuth} initialBackendDown={backendDown}>
               {children}
             </SiteGuard>
           </GlobalThemeProvider>

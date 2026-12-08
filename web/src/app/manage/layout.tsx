@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { redirectToLogin, serverGet } from "@/lib/server-api";
+import { isServerUnavailableError, redirectToLogin, serverGet } from "@/lib/server-api";
 import ManageLayoutView from "./layout-view";
 
 async function verifyManageUser() {
@@ -16,7 +16,11 @@ async function verifyManageUser() {
     if (response.code !== 0) {
       await redirectToLogin();
     }
-  } catch {
+  } catch (error) {
+    // 后端启动/升级/维护（503 或端口未就绪）时不误踢回登录页，交由 RootLayout 的 SiteGuard 渲染维护状态并在恢复后自动刷新重验
+    if (isServerUnavailableError(error)) {
+      return;
+    }
     await redirectToLogin();
   }
 }

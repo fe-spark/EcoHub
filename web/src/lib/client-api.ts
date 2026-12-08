@@ -14,6 +14,41 @@ export function redirectToClientLogin() {
   }
 }
 
+export const SITE_MAINTENANCE_EVENT = "ecohub:site-maintenance";
+
+let pendingHealthProbe: Promise<boolean> | null = null;
+
+export function notifySiteMaintenance(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(SITE_MAINTENANCE_EVENT));
+  }
+}
+
+export async function checkBackendMaintenance(): Promise<boolean> {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  if (pendingHealthProbe) {
+    return pendingHealthProbe;
+  }
+  pendingHealthProbe = (async () => {
+    try {
+      const resp = await fetch("/api/health", { cache: "no-store" });
+      if (resp.status === 503 || resp.status === 502 || resp.status === 504) {
+        notifySiteMaintenance();
+        return true;
+      }
+      return false;
+    } catch {
+      notifySiteMaintenance();
+      return true;
+    } finally {
+      pendingHealthProbe = null;
+    }
+  })();
+  return pendingHealthProbe;
+}
+
 const instance: AxiosInstance = axios.create({
   baseURL: "/api",
   timeout: 80000,
@@ -42,6 +77,17 @@ instance.interceptors.response.use(
         redirectToClientLogin();
       } else {
         message.error(error.response.data?.msg || "无访问权限");
+      }
+    } else if (error.response?.status === 503) {
+      notifySiteMaintenance();
+    } else if (
+      !error.response ||
+      error.response.status === 502 ||
+      error.response.status === 504
+    ) {
+      const inMaintenance = await checkBackendMaintenance();
+      if (!inMaintenance) {
+        message.error("服务器繁忙，请稍后再试");
       }
     } else {
       message.error("服务器繁忙，请稍后再试");

@@ -271,6 +271,42 @@ func (b *collectBatchContext) IsStandalone() bool {
 	return b != nil && b.isStandalone
 }
 
+// AddSyncedPrimaryMIDs 将非主站采集联动追更到的主站导入影片 mid 并入主站封口与流式发布队列。
+func (b *collectBatchContext) AddSyncedPrimaryMIDs(mids []int64) {
+	if b == nil || len(mids) == 0 {
+		return
+	}
+	pref := currentPreferredSourceID()
+	if pref == "" {
+		return
+	}
+	seen := make(map[int64]struct{}, len(mids))
+	kept := make([]int64, 0, len(mids))
+	for _, mid := range mids {
+		if mid <= 0 {
+			continue
+		}
+		if _, dup := seen[mid]; dup {
+			continue
+		}
+		seen[mid] = struct{}{}
+		kept = append(kept, mid)
+	}
+	if len(kept) == 0 {
+		return
+	}
+	b.mu.Lock()
+	if b.pendingSealMIDs == nil {
+		b.pendingSealMIDs = make(map[string][]int64)
+	}
+	b.pendingSealMIDs[pref] = append(b.pendingSealMIDs[pref], kept...)
+	b.mu.Unlock()
+
+	if err := enqueueStreamPublish(pref, kept); err != nil {
+		log.Printf("[Spider][StreamPublish] 追更主站刷窗失败 source=%s err=%v", pref, err)
+	}
+}
+
 // AddAffectedMIDs 实现 fetcher.Batch：记录影响到的全局 mid。
 func (b *collectBatchContext) AddAffectedMIDs(s *model.FilmSource, h int, mids []int64) {
 	b.addAffectedMIDs(s, h, mids)

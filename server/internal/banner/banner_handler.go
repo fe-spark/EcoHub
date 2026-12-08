@@ -3,6 +3,7 @@ package banner
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"server/internal/httpx"
@@ -58,11 +59,12 @@ func (h *BannerHandler) BannerFilms(c *gin.Context) {
 	if c.Query("pageSize") == "" && c.Query("pagesize") == "" && c.Query("limit") == "" && c.Query("size") == "" {
 		page.PageSize = 10
 	}
-	list, resolvedSourceID, err := BannerSvc.SearchFilms(
+	cursor, _ := strconv.ParseInt(c.DefaultQuery("cursor", "0"), 10, 64)
+	list, paging, resolvedSourceID, err := BannerSvc.SearchFilmsWithCursor(
 		c.Request.Context(),
 		c.Query("sourceId"),
 		c.Query("name"),
-		c.Query("sort"),
+		cursor,
 		page,
 	)
 	if err != nil {
@@ -73,7 +75,7 @@ func (h *BannerHandler) BannerFilms(c *gin.Context) {
 		"sourceId": resolvedSourceID,
 		"list":     list,
 		"params": gin.H{
-			"paging": page,
+			"paging": paging,
 		},
 	}, "获取影片列表成功", c)
 }

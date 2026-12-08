@@ -15,11 +15,12 @@ const singlePageWriteTimeout = 30 * time.Second
 
 // WriteResult 单页落库执行结果。
 type WriteResult struct {
-	Page         int
-	Stage        string
-	AffectedMIDs []int64
-	Unmapped     int
-	Err          error
+	Page          int
+	Stage         string
+	AffectedMIDs  []int64
+	SyncedPrimary []int64
+	Unmapped      int
+	Err           error
 }
 
 // WritePool 全局有界写库槽位池，限制写并发与待写排队页数，防止抓取快于入库时内存积压。
@@ -103,6 +104,7 @@ func (p *WritePool) runProtectedWrite(page int, fn func(context.Context) (model.
 
 	mids, err := fn(writeCtx)
 	res.AffectedMIDs = mids.Affected
+	res.SyncedPrimary = mids.SyncedPrimary
 	res.Unmapped = mids.Unmapped
 	res.Err = err
 	return res

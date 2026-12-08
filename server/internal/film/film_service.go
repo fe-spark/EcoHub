@@ -6,6 +6,7 @@ import (
 	"server/internal/film/cache"
 	"server/internal/film/catalog"
 	"server/internal/film/converter"
+	"server/internal/film/shared"
 	"server/internal/film/snapshot"
 	"server/internal/film/writer"
 	"server/internal/infra/db"
@@ -134,6 +135,19 @@ func (s *FilmService) GetStoredFilmDetail(id int) (model.MovieDetailVo, bool, er
 		UpdateReason:    strings.TrimSpace(row.UpdateReason),
 		List:            playList,
 	}
+	if impSrcID := strings.TrimSpace(row.ImportSourceId); impSrcID != "" {
+		res.ImportSourceId = impSrcID
+		res.ImportSourceMid = row.ImportSourceMid
+		res.ImportAutoSync = row.ImportAutoSync
+		res.ImportSyncLines = shared.ParseImportSyncLinesJSON(row.ImportSyncLines)
+		if impSrc := sourcecatalog.FindCollectSourceById(impSrcID); impSrc != nil {
+			res.ImportSourceName = strings.TrimSpace(impSrc.Name)
+			res.ImportSourceAvailable = impSrc.State && !sourcecatalog.IsSourceDeleting(impSrcID)
+		}
+		if res.ImportSourceName == "" {
+			res.ImportSourceName = impSrcID
+		}
+	}
 	res.PlayList, res.PlayFrom = PlayGroupsFromPlayLinkVos(playList)
 	return mediaproxy.WrapMovieDetailVo(res), isManualFilm, nil
 }
@@ -177,10 +191,10 @@ func (s *FilmService) loadStoredMovieDetail(row model.FilmIndex) (model.MovieDet
 	return detail, nil
 }
 
-// SaveFilmDetail 自定义上传保存影片信息
-func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
+// SaveFilmDetailWithResult 自定义上传保存影片信息并返回写入的 mid。
+func (s *FilmService) SaveFilmDetailWithResult(fd model.FilmDetailVo) (int64, error) {
 	if fd.Cid >= catalog.SyntheticRootTypeOffset {
-		return errors.New("不能直接选择合成主分类，请选择其下的子分类")
+		return 0, errors.New("不能直接选择合成主分类，请选择其下的子分类")
 	}
 	now := time.Now()
 	fd.UpdateTime = now.Format(time.DateTime)
@@ -192,7 +206,7 @@ func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
 	}
 	detail, err := converter.CovertFilmDetailVo(fd)
 	if err != nil {
-		return errors.New("影片参数格式异常或缺少关键信息")
+		return 0, errors.New("影片参数格式异常或缺少关键信息")
 	}
 
 	var savedMid int64
@@ -215,7 +229,10 @@ func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
 				return sourcecatalog.ErrPrimaryMismatch
 			}
 		}
-		mid, err := writer.SaveDetailWithOptions(primary.Id, detail, writer.SaveDetailOptions{PublishSnapshot: false})
+		mid, err := writer.SaveDetailWithOptions(primary.Id, detail, writer.SaveDetailOptions{
+			PublishSnapshot: false,
+			ImportAutoSync:  fd.ImportAutoSync,
+		})
 		if err != nil {
 			return err
 		}
@@ -223,12 +240,12 @@ func (s *FilmService) SaveFilmDetail(fd model.FilmDetailVo) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if savedMid > 0 {
 		_, _, _ = snapshot.UpsertActiveSnapshotsByMids(savedMid)
 	}
-	return nil
+	return savedMid, nil
 }
 
 // validatePrimaryFilmIDs 校验写操作的影片 ID 均属于当前主站（D3）。
@@ -272,16 +289,40 @@ func (s *FilmService) DeletePrimaryFilms(ids []int64, sourceID string) error {
 
 // RefreshPrimaryFilms 校验影片属于当前主站后异步启动采集更新。校验与派发在同一互斥锁内完成，消除切主 TOCTOU。
 func (s *FilmService) RefreshPrimaryFilms(ids []int64, sourceID string) error {
-	return snapshot.WithPrimaryMutation(func(_ bool) error {
+	_, _, err := s.RefreshPrimaryFilmsWithFilter(ids, sourceID)
+	return err
+}
+
+// RefreshPrimaryFilmsWithFilter 校验影片属于当前主站且具备可用采集来源后异步派发采集更新。
+func (s *FilmService) RefreshPrimaryFilmsWithFilter(ids []int64, sourceID string) (int, int, error) {
+	var refreshedCount, skippedCount int
+	err := snapshot.WithPrimaryMutation(func(_ bool) error {
 		if _, err := validatePrimaryFilmIDs(ids, sourceID); err != nil {
 			return err
 		}
 		if OnRefreshFilms == nil {
 			return errors.New("采集刷新钩子未初始化")
 		}
-		OnRefreshFilms(ids)
+		clean := snapshot.NormalizeSnapshotMIDs(ids)
+		refreshableMap, err := snapshot.ResolveRefreshableMIDs(clean)
+		if err != nil {
+			return err
+		}
+		refreshableIDs := make([]int64, 0, len(clean))
+		for _, id := range clean {
+			if refreshableMap[id] {
+				refreshableIDs = append(refreshableIDs, id)
+			}
+		}
+		if len(refreshableIDs) == 0 {
+			return errors.New("无可用采集来源")
+		}
+		refreshedCount = len(refreshableIDs)
+		skippedCount = len(clean) - refreshedCount
+		OnRefreshFilms(refreshableIDs)
 		return nil
 	})
+	return refreshedCount, skippedCount, err
 }
 
 // ClassTreeScope 分类管理的树和站点选项。

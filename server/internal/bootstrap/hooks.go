@@ -10,7 +10,10 @@ import (
 	"server/internal/collect"
 	"server/internal/collectctl"
 	"server/internal/film"
+	filmcache "server/internal/film/cache"
+	"server/internal/film/catalog"
 	filmsnapshot "server/internal/film/snapshot"
+	"server/internal/film/writer"
 	"server/internal/infra/db"
 	"server/internal/infra/syslog"
 	"server/internal/model"
@@ -19,6 +22,8 @@ import (
 	"server/internal/recommend"
 	"server/internal/siteops"
 	"server/internal/tmdb"
+
+	"gorm.io/gorm"
 )
 
 const homeAutoSyncDebounce = 150 * time.Millisecond
@@ -80,6 +85,20 @@ func Wire() {
 			},
 		})
 		film.OnRefreshFilms = collect.SpiderSvc.CollectFilms
+		film.OnRefreshOriginSourceFilm = collect.RefreshOriginSourceFilm
+		catalog.OnOriginIndexReady = func(ctx context.Context, gdb *gorm.DB, createdNow bool) {
+			syncedMids, _, err := writer.ReplayPendingCrossImportedFilms(ctx, gdb, createdNow)
+			if err != nil {
+				syslog.Warnf("[CrossSource] 索引就绪后补追来源失败: %v", err)
+				return
+			}
+			if len(syncedMids) > 0 {
+				_, _, _ = filmsnapshot.UpsertActiveSnapshotsByMids(syncedMids...)
+				filmsnapshot.FlushSnapshotCacheInvalidation()
+				filmcache.ClearAllSearchTagsCache()
+				filmcache.ClearProvideListCache()
+			}
+		}
 		film.IsFilmCollectingFn = collect.IsCollecting
 		film.SetInventoryStatsCollectingChecker(collect.IsCollecting)
 		collect.RegisterCollectDoneHook(func() {

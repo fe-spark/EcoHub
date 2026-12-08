@@ -440,6 +440,9 @@ func (r *Runner) CollectPages(
 		close(writeCompletions)
 	}()
 
+	type syncedPrimaryBatch interface {
+		AddSyncedPrimaryMIDs(mids []int64)
+	}
 	for res := range writeCompletions {
 		if res.Err != nil {
 			if batch != nil {
@@ -448,6 +451,11 @@ func (r *Runner) CollectPages(
 				}
 				if len(res.AffectedMIDs) > 0 {
 					emitAffected(res.AffectedMIDs)
+				}
+				if len(res.SyncedPrimary) > 0 {
+					if sb, ok := batch.(syncedPrimaryBatch); ok {
+						sb.AddSyncedPrimaryMIDs(res.SyncedPrimary)
+					}
 				}
 			}
 			if ctx.Err() != nil || errors.Is(res.Err, context.Canceled) {
@@ -458,6 +466,11 @@ func (r *Runner) CollectPages(
 		}
 		if batch != nil && res.Unmapped > 0 {
 			batch.AddCategorySkip(s.Id, res.Unmapped)
+		}
+		if batch != nil && len(res.SyncedPrimary) > 0 {
+			if sb, ok := batch.(syncedPrimaryBatch); ok {
+				sb.AddSyncedPrimaryMIDs(res.SyncedPrimary)
+			}
 		}
 		recordSuccess(res.Page, res.AffectedMIDs)
 	}

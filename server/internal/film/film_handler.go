@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"server/internal/model"
@@ -125,7 +126,8 @@ func (h *FilmHandler) FilmSave(c *gin.Context) {
 		return
 	}
 
-	if err := FilmSvc.SaveFilmDetail(fd); err != nil {
+	mid, err := FilmSvc.SaveFilmDetailWithResult(fd)
+	if err != nil {
 		if errors.Is(err, sourcecatalog.ErrPrimaryMismatch) {
 			dto.PrimaryMismatch(c)
 			return
@@ -133,7 +135,61 @@ func (h *FilmHandler) FilmSave(c *gin.Context) {
 		dto.Failed(fmt.Sprint("影片保存失败, 影片信息保存错误: ", err.Error()), c)
 		return
 	}
-	dto.SuccessOnlyMsg("影片信息已保存", c)
+	dto.Success(gin.H{"mid": mid}, "影片信息已保存", c)
+}
+
+// FilmImportPreview GET /manage/film/import/preview 单站只读预览跨站影片资料、线路与目标站查重。
+func (h *FilmHandler) FilmImportPreview(c *gin.Context) {
+	sourceID := strings.TrimSpace(c.Query("sourceId"))
+	mid, err := strconv.ParseInt(strings.TrimSpace(c.Query("mid")), 10, 64)
+	if err != nil || mid <= 0 || sourceID == "" {
+		dto.Failed("请求参数异常", c)
+		return
+	}
+	res, err := FilmSvc.PreviewFilmImport(c.Request.Context(), sourceID, mid, c.Query("targetSourceId"))
+	if err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.Success(res, "获取跨站影片预览成功", c)
+}
+
+// FilmImport POST /manage/film/import 将其他采集站影片导入当前主站。
+func (h *FilmHandler) FilmImport(c *gin.Context) {
+	var req FilmImportReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		dto.Failed("请求参数异常", c)
+		return
+	}
+	res, err := FilmSvc.ImportFilm(c.Request.Context(), req)
+	if err != nil {
+		if errors.Is(err, sourcecatalog.ErrPrimaryMismatch) {
+			dto.PrimaryMismatch(c)
+			return
+		}
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.Success(res, "跨站导入成功", c)
+}
+
+// FilmImportSync POST /manage/film/import/sync 从来源采集站手动同步最新播放线路到跨站导入的主站影片。
+func (h *FilmHandler) FilmImportSync(c *gin.Context) {
+	var req FilmImportSyncReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		dto.Failed("请求参数异常", c)
+		return
+	}
+	res, err := FilmSvc.SyncImportedFilm(c.Request.Context(), req)
+	if err != nil {
+		if errors.Is(err, sourcecatalog.ErrPrimaryMismatch) {
+			dto.PrimaryMismatch(c)
+			return
+		}
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.Success(res, "同步来源站线路成功", c)
 }
 
 // FilmDelete 删除影片检索信息（兼容单个与批量）
@@ -204,21 +260,32 @@ func (h *FilmHandler) FilmRefresh(c *gin.Context) {
 		return
 	}
 	cleanIds := make([]int64, 0, len(req.Ids))
+	seenIds := make(map[int64]struct{}, len(req.Ids))
 	for _, id := range req.Ids {
-		if id > 0 {
-			cleanIds = append(cleanIds, id)
+		if id <= 0 {
+			continue
 		}
+		if _, ok := seenIds[id]; ok {
+			continue
+		}
+		seenIds[id] = struct{}{}
+		cleanIds = append(cleanIds, id)
 	}
 	if len(cleanIds) == 0 {
 		dto.Failed("缺少影片 ID", c)
 		return
 	}
-	if err := FilmSvc.RefreshPrimaryFilms(cleanIds, req.SourceId); err != nil {
+	refreshedCount, skippedCount, err := FilmSvc.RefreshPrimaryFilmsWithFilter(cleanIds, req.SourceId)
+	if err != nil {
 		if errors.Is(err, sourcecatalog.ErrPrimaryMismatch) {
 			dto.PrimaryMismatch(c)
 			return
 		}
 		dto.Failed(err.Error(), c)
+		return
+	}
+	if skippedCount > 0 {
+		dto.SuccessOnlyMsg(fmt.Sprintf("已开启 %d 部更新（跳过 %d 部无来源）", refreshedCount, skippedCount), c)
 		return
 	}
 	dto.SuccessOnlyMsg("更新任务已开启", c)

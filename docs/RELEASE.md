@@ -1,3 +1,22 @@
+正式版 **v3.2.16**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.16`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.2.16 更新内容
+
+- **跨站选片导入**：支持搜索启用采集站并单站预览、查重导入，点击行直达建档并保留搜索状态。
+- **自动追更同步**：支持随原站及切主站持续追更与编辑页手动同步，手工改线自动停追并支持删站/清库分批解绑。
+- **流式检索与防阻塞**：新增 `film_name_fts` 与游标流式检索，串行异步建索引、限流回填及按写入版本实时失效缓存。
+- **健康门控与维护态**：先监听再初始化并新增 `/api/health` 503 就绪探针，前端拦截 502/503/504 与断网态并轮询恢复。
+- **播放与弹幕修复**：仅对带请求体请求设读截止时间并禁止缓存弹幕响应，优化选集布局与每日更新按钮。
+
+---
+
 正式版 **v3.2.15**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.15`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

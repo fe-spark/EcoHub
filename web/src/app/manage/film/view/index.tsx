@@ -463,6 +463,8 @@ export default function FilmListPageView() {
         filmId={editingFilmId}
         defaultCid={modalDefaultCid}
         onClose={() => setFilmDrawerOpen(false)}
+        onEditExistingFilm={(mid) => setEditingFilmId(mid)}
+        onRefreshList={() => void getFilmPage()}
         onSuccess={() => {
           setFilmDrawerOpen(false);
           void getFilmPage();

@@ -143,11 +143,16 @@ func (MovieMatchKey) TableName() string {
 }
 
 // FilmIndexIdentity 索引标识层：只负责来源与主键归属。
+// 注意：idx_film_index_import_origin 由启动后后台异步 DDL 创建，严禁写入 struct index tag。
 type FilmIndexIdentity struct {
-	Mid           int64  `json:"mid" gorm:"primaryKey;autoIncrement;index:idx_root_key_upd_stamp,priority:3;index:idx_root_key_hits_val,priority:3;index:idx_cat_key_upd_stamp,priority:3;index:idx_cat_key_hits_val,priority:3;index:idx_cid_update,priority:3;index:idx_cid_hits,priority:3;index:idx_film_index_source_record_mid,priority:4"` // 系统内全局唯一影片 ID
-	FirstSourceId string `json:"firstSourceId" gorm:"size:32;index:idx_film_index_source_record_mid,priority:1"`                                                                                                                                                                                                                                   // 首次录入该片的站点 ID
-	LastRecordID  uint   `json:"lastRecordId" gorm:"not null;default:0;index:idx_film_index_source_record_mid,priority:2"`                                                                                                                                                                                                                         // 最近一次触发该片新增/实质更新的采集记录主键
-	DbId          int64  `json:"dbId"`                                                                                                                                                                                                                                                                                                             // 豆瓣 ID (用于精准去重)
+	Mid             int64  `json:"mid" gorm:"primaryKey;autoIncrement;index:idx_root_key_upd_stamp,priority:3;index:idx_root_key_hits_val,priority:3;index:idx_cat_key_upd_stamp,priority:3;index:idx_cat_key_hits_val,priority:3;index:idx_cid_update,priority:3;index:idx_cid_hits,priority:3;index:idx_film_index_source_record_mid,priority:4"` // 系统内全局唯一影片 ID
+	FirstSourceId   string `json:"firstSourceId" gorm:"size:32;index:idx_film_index_source_record_mid,priority:1"`                                                                                                                                                                                                                                   // 首次录入该片的站点 ID
+	LastRecordID    uint   `json:"lastRecordId" gorm:"not null;default:0;index:idx_film_index_source_record_mid,priority:2"`                                                                                                                                                                                                                         // 最近一次触发该片新增/实质更新的采集记录主键
+	DbId            int64  `json:"dbId"`                                                                                                                                                                                                                                                                                                             // 豆瓣 ID (用于精准去重)
+	ImportSourceId  string `json:"importSourceId" gorm:"size:32;not null;default:''"`                                                                                                                                                                                                                                                                // 跨站导入原始来源站 ID
+	ImportSourceMid int64  `json:"importSourceMid" gorm:"not null;default:0"`                                                                                                                                                                                                                                                                        // 跨站导入原始影片 mid
+	ImportAutoSync  bool   `json:"importAutoSync" gorm:"not null;default:true"`                                                                                                                                                                                                                                                                      // 跨站导入后是否跟随原站采集自动追更线路
+	ImportSyncLines string `json:"importSyncLines" gorm:"size:512;not null;default:''"`                                                                                                                                                                                                                                                              // JSON 数组：导入勾选的来源线路名（空表示同步全量）
 }
 
 // FilmIndexCategory 分类层：RootCategoryKey/CategoryKey 是来源分类身份；Pid/Cid/CName 仅作写入快照和兼容展示。
@@ -229,6 +234,7 @@ type FilmIndex struct {
 	IsScraped         bool  `json:"isScraped" gorm:"-"`           // 是否已启用 TMDB 刮削（动态合成，不落库）
 	TmdbID            int64 `json:"tmdbId" gorm:"-"`              // TMDB 词条 ID（动态合成，不落库）
 	SourceMid         int64 `json:"sourceMid,omitempty" gorm:"-"` // 当前列表来源的源站 vod_id，只用于展示
+	CanRefresh        bool  `json:"canRefresh" gorm:"-"`          // 是否存在可用的采集来源可触发更新（动态合成，不落库）
 }
 
 func (FilmIndex) TableName() string {
@@ -244,11 +250,12 @@ const (
 
 // FilmSourcePlaylist 统一多源播放列表持久化模型。
 // 主键就是线路身份。group_index 从 0 开始，必须允许 0 值写入。
+// 注意：idx_playlist_source_kind_mid 由启动后后台异步 DDL 创建并替换旧 idx_playlist_source_mid，严禁写入 struct tag。
 type FilmSourcePlaylist struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
-	Mid          int64  `gorm:"primaryKey;autoIncrement:false;index:idx_playlist_source_mid,priority:2;index:idx_playlist_kind_mid,priority:2"`
-	SourceId     string `gorm:"primaryKey;size:32;index:idx_playlist_source_mid,priority:1"`
+	Mid          int64  `gorm:"primaryKey;autoIncrement:false;index:idx_playlist_kind_mid,priority:2"`
+	SourceId     string `gorm:"primaryKey;size:32"`
 	LineKind     string `gorm:"primaryKey;size:16;index:idx_playlist_kind_mid,priority:1"` // LineKindPlay 或 LineKindDownload
 	GroupIndex   int    `gorm:"primaryKey;autoIncrement:false"`
 	GroupName    string `gorm:"type:varchar(255)"`
@@ -260,6 +267,28 @@ type FilmSourcePlaylist struct {
 
 func (FilmSourcePlaylist) TableName() string {
 	return TableFilmSourcePlaylist
+}
+
+// FilmNameFTS 跨站检索用极窄伴生表（MySQL 8.4 上带有 FULLTEXT ngram 索引）。
+type FilmNameFTS struct {
+	Mid  int64  `gorm:"primaryKey;autoIncrement:false"`
+	Name string `gorm:"size:255;not null"`
+}
+
+func (FilmNameFTS) TableName() string {
+	return TableFilmNameFTS
+}
+
+// FilmNameFTSState 记录 film_name_fts 后台回填断点与就绪状态。
+type FilmNameFTSState struct {
+	Id        int64     `gorm:"primaryKey;autoIncrement:false"`
+	LastMid   int64     `gorm:"not null;default:0"`
+	Ready     bool      `gorm:"not null;default:false"`
+	UpdatedAt time.Time `gorm:"autoUpdateTime"`
+}
+
+func (FilmNameFTSState) TableName() string {
+	return TableFilmNameFTSState
 }
 
 // FilmListSnapshot 是列表接口的内存结构，由 film_index 现场组装，不落库。
@@ -403,7 +432,8 @@ type FilmDetailVo struct {
 	DbId               int64    `json:"dbId"`                        // 豆瓣id
 	DbScore            string   `json:"dbScore"`                     // 豆瓣评分
 	Hits               int64    `json:"hits"`                        // 影片热度
-	Content            string   `json:"content"`                     // 内容简介
+	Content            string `json:"content"`                  // 内容简介
+	ImportAutoSync     *bool  `json:"importAutoSync,omitempty"` // 可选：更新跨站导入影片的自动追更开关
 }
 
 func (fd *FilmDetailVo) UnmarshalJSON(data []byte) error {
@@ -470,7 +500,13 @@ type PlayLinkVo struct {
 // MovieDetailVo 影片详情数据, 播放源合并版
 type MovieDetailVo struct {
 	MovieDetail
-	List            []PlayLinkVo `json:"list"`
-	LocalUpdateTime int64        `json:"localUpdateTime"` // 本地详情更新时间戳
-	UpdateReason    string       `json:"updateReason"`    // 更新原因
+	List                  []PlayLinkVo `json:"list"`
+	LocalUpdateTime       int64        `json:"localUpdateTime"` // 本地详情更新时间戳
+	UpdateReason          string       `json:"updateReason"`    // 更新原因
+	ImportSourceId        string       `json:"importSourceId,omitempty"`
+	ImportSourceName      string       `json:"importSourceName,omitempty"`
+	ImportSourceMid       int64        `json:"importSourceMid,omitempty"`
+	ImportAutoSync        bool         `json:"importAutoSync"`
+	ImportSyncLines       []string     `json:"importSyncLines,omitempty"`
+	ImportSourceAvailable bool         `json:"importSourceAvailable"`
 }

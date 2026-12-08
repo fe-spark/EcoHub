@@ -15,6 +15,7 @@ import (
 	"server/internal/utils"
 
 	"github.com/glebarez/sqlite"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -212,8 +213,8 @@ func TestSaveCollectedPeerDetails_SkipsOversizedFilm(t *testing.T) {
 	t.Cleanup(func() { db.Mdb = prev })
 
 	origWrite := writePeerPage
-	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, int, error) {
-		return nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
+	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, []int64, int, error) {
+		return nil, nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
 	}
 	origSave := savePeerFilm
 	savePeerFilm = func(source *model.FilmSource, detail model.MovieDetail) (int64, bool, bool, bool, error) {
@@ -255,8 +256,8 @@ func TestSaveCollectedPeerDetails_TransientFilmErrorRetriesPage(t *testing.T) {
 	t.Cleanup(func() { db.Mdb = prev })
 
 	origWrite := writePeerPage
-	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, int, error) {
-		return nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
+	writePeerPage = func(tx *gorm.DB, source *model.FilmSource, details []model.MovieDetail, sources []model.FilmSource) ([]int64, []int64, []int64, int, error) {
+		return nil, nil, nil, 0, errors.New("Error 1406 (22001): Data too long for column 'release_date' at row 1")
 	}
 	origSave := savePeerFilm
 	savePeerFilm = func(source *model.FilmSource, detail model.MovieDetail) (int64, bool, bool, bool, error) {
@@ -507,5 +508,160 @@ func TestLockPeerCollectPage_DoesNotBlockAcrossSourcesWithSameTitle(t *testing.T
 	case <-lockedB:
 	case <-time.After(time.Second):
 		t.Fatal("lockPeerCollectPage blocked across distinct sources with same movie")
+	}
+}
+
+func TestSyncCrossImportedFilmsTx_SkipsMySQLWhenOriginIndexNotReady(t *testing.T) {
+	mysqlDB, err := gorm.Open(mysql.New(mysql.Config{
+		DSN:                       "gorm:gorm@tcp(127.0.0.1:1)/gorm?charset=utf8mb4&parseTime=True&loc=Local",
+		SkipInitializeWithVersion: true,
+	}), &gorm.Config{
+		DryRun:               false,
+		DisableAutomaticPing: true,
+		Logger:               logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open mysql stub: %v", err)
+	}
+	origin := &model.FilmSource{Id: "src2", Name: "副站", State: true}
+	sources := []model.FilmSource{
+		{Id: "src1", Name: "主站", State: true, Sort: 0},
+		*origin,
+	}
+	// When MySQL idx_film_index_import_origin is not ready, syncCrossImportedFilmsTx must return nil without querying film_index FOR UPDATE
+	synced, notify, syncErr := syncCrossImportedFilmsTx(mysqlDB, origin, []int64{888}, sources)
+	if syncErr != nil || len(synced) != 0 || len(notify) != 0 {
+		t.Fatalf("expected clean skip when MySQL import origin index not ready, got synced=%v notify=%v err=%v", synced, notify, syncErr)
+	}
+}
+
+func TestPrimaryCollectSourceID_FollowsPrimaryStateOverSort(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(testutil.MemDSN(t)), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := gdb.AutoMigrate(&model.FilmSource{}, &model.PrimaryState{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	sources := []model.FilmSource{
+		{Id: "src1", Name: "站1", Uri: "http://src1.test", State: true, Sort: 0},
+		{Id: "src2", Name: "站2", Uri: "http://src2.test", State: true, Sort: 1},
+	}
+	for _, s := range sources {
+		if err := gdb.Create(&s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := gdb.Create(&model.PrimaryState{Id: 1, PrimarySourceId: "src2"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := primaryCollectSourceID(gdb, sources); err != nil || got != "src2" {
+		t.Fatalf("expected stored primary src2 over sort-first src1, got %q err=%v", got, err)
+	}
+	sources[1].State = false
+	if got, err := primaryCollectSourceID(gdb, sources); err != nil || got != "" {
+		t.Fatalf("expected empty primary when stored primary is disabled, got %q err=%v", got, err)
+	}
+
+	// Empty primary_state must fall back to first enabled source by sort
+	if err := gdb.Where("id = ?", 1).Delete(&model.PrimaryState{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := primaryCollectSourceID(gdb, sources); err != nil || got != "src1" {
+		t.Fatalf("expected empty primary_state fallback to src1, got %q err=%v", got, err)
+	}
+
+	// Closed DB on primary_state query must surface error instead of guessing primary
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sqlDB.Close()
+	if got, err := primaryCollectSourceID(gdb, sources); err == nil {
+		t.Fatalf("expected error when primary_state query fails, got %q", got)
+	}
+}
+
+func TestReplayPendingCrossImportedFilms_ReplaysSkippedOrigins(t *testing.T) {
+	gdb := openCountedPeerDB(t, newSQLCounter())
+	if err := gdb.AutoMigrate(&model.PrimaryState{}, &model.FilmNameFTS{}); err != nil {
+		t.Fatalf("migrate extra tables: %v", err)
+	}
+	if err := gdb.Create([]model.FilmSource{
+		{Id: "src1", Name: "主站", Uri: "http://src1.test", State: true, Sort: 0},
+		{Id: "src2", Name: "原站", Uri: "http://src2.test", State: true, Sort: 1},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.PrimaryState{Id: 1, PrimarySourceId: "src1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create([]model.FilmIndex{
+		{
+			FilmIndexIdentity: model.FilmIndexIdentity{Mid: 888, FirstSourceId: "src2"},
+			FilmIndexCategory: model.FilmIndexCategory{Pid: 1, Cid: 1, CName: "电影"},
+			FilmIndexContent:  model.FilmIndexContent{Name: "原片"},
+		},
+		{
+			FilmIndexIdentity: model.FilmIndexIdentity{
+				Mid:             999,
+				FirstSourceId:   "src1",
+				ImportSourceId:  "src2",
+				ImportSourceMid: 888,
+				ImportAutoSync:  true,
+			},
+			FilmIndexCategory: model.FilmIndexCategory{Pid: 1, Cid: 1, CName: "电影"},
+			FilmIndexContent:  model.FilmIndexContent{Name: "导入片"},
+		},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.MovieSourceMapping{GlobalMid: 999, SourceId: "src1", SourceMid: -999}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.FilmSourcePlaylist{
+		Mid: 888, SourceId: "src2", LineKind: model.LineKindPlay, GroupIndex: 0, GroupName: "量子线",
+		Content: `[{"episode":"第1集","link":"http://play/1"},{"episode":"第2集","link":"http://play/2"}]`,
+		EpisodeCount: 2, LastEpisode: "第2集", ContentHash: "h2",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	collector := &pendingCrossSyncCollector{}
+	collector.record("src2", []int64{888})
+	synced, notify, err := flushCommittedCrossSyncIfNeeded(context.Background(), gdb, collector)
+	if err != nil {
+		t.Fatalf("flushCommittedCrossSyncIfNeeded: %v", err)
+	}
+	if len(synced) != 1 || synced[0] != 999 || len(notify) != 1 || notify[0] != 999 {
+		t.Fatalf("expected mid=999 replayed, got synced=%v notify=%v", synced, notify)
+	}
+	var pl model.FilmSourcePlaylist
+	if err := gdb.Where("mid = ? AND source_id = ? AND line_kind = ?", 999, "src1", model.LineKindPlay).First(&pl).Error; err != nil {
+		t.Fatalf("query synced playlist: %v", err)
+	}
+	if pl.EpisodeCount != 2 || pl.LastEpisode != "第2集" {
+		t.Fatalf("expected 2 episodes / 第2集, got %+v", pl)
+	}
+}
+
+func TestClearPendingCrossSyncBySource_DropsQueuedOrigins(t *testing.T) {
+	t.Cleanup(func() { drainPendingCrossSync() })
+	drainPendingCrossSync()
+
+	enqueuePendingCrossSyncMap(map[string][]int64{
+		"src2": {888, 889},
+		"src3": {999},
+	})
+	ClearPendingCrossSyncBySource("src2")
+
+	left := drainPendingCrossSync()
+	if _, exists := left["src2"]; exists {
+		t.Fatalf("expected src2 cleared from pending cross sync, got %v", left)
+	}
+	if len(left["src3"]) != 1 || left["src3"][0] != 999 {
+		t.Fatalf("expected src3 preserved in pending cross sync, got %v", left)
 	}
 }

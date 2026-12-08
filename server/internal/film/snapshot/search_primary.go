@@ -104,83 +104,89 @@ func PrimarySearchMIDsWithSource(mids []int64) (string, []int64, error) {
 	return primary, kept, nil
 }
 
-// SearchPrimarySourceFilmMids 当主站内存索引就绪时，优先用倒排索引按片名检索并分页，避免百万表双次 LIKE 全表扫描。
-func SearchPrimarySourceFilmMids(sourceID, keyword, sortField string, offset, limit int) ([]int64, int, bool) {
+// StreamPrimarySourceFilmMids 当主站内存索引就绪时，按 mid 降序游标流式检索主站可播影片 mid。
+func StreamPrimarySourceFilmMids(sourceID, keyword string, cursor int64, limit int) (mids []int64, hasMore bool, nextCursor int64, ok bool) {
 	sourceID = strings.TrimSpace(sourceID)
 	keyword = strings.TrimSpace(keyword)
-	if sourceID == "" || keyword == "" || limit <= 0 || offset < 0 {
-		return nil, 0, false
+	if sourceID == "" || limit <= 0 {
+		return nil, false, 0, false
 	}
 	idx := activeFilmSearchMetas.Load()
-	if idx == nil || len(idx.Items) == 0 || idx.PrimaryID != sourceID || idx.PrimaryID != currentPrimarySourceID() || idx.SearchPosts == nil {
-		return nil, 0, false
+	if idx == nil || len(idx.Items) == 0 || idx.PrimaryID != sourceID || idx.PrimaryID != currentPrimarySourceID() {
+		return nil, false, 0, false
 	}
-	q := utils.BuildQueryContext(keyword)
-	if q.CleanKey == "" {
-		return nil, 0, false
-	}
-	positions, narrowed := idx.SearchPosts.lookup(q)
-	if !narrowed {
-		return nil, 0, false
-	}
-	hits := make([]*FilmSearchMeta, 0, len(positions))
-	for _, pos := range positions {
-		p := int(pos)
-		if p < 0 || p >= len(idx.Items) {
-			continue
-		}
-		meta := idx.Items[p]
-		if meta == nil || meta.Mid <= 0 || !meta.HasPlaySource(sourceID) {
-			continue
-		}
-		if utils.ScoreFilmMatch(meta.Item, q) <= 0 {
-			continue
-		}
-		hits = append(hits, meta)
-	}
-	if len(hits) == 0 {
-		return nil, 0, true
-	}
-	sortKey := strings.TrimSpace(sortField)
-	sort.Slice(hits, func(i, j int) bool {
-		a, b := hits[i], hits[j]
-		switch sortKey {
-		case "update_stamp", "latest":
-			if a.Item.UpdateStamp != b.Item.UpdateStamp {
-				return a.Item.UpdateStamp > b.Item.UpdateStamp
-			}
-		case "score":
-			if a.Item.Score != b.Item.Score {
-				return a.Item.Score > b.Item.Score
-			}
-			if a.Item.Hits != b.Item.Hits {
-				return a.Item.Hits > b.Item.Hits
-			}
-		case "year":
-			if a.Item.Year != b.Item.Year {
-				return a.Item.Year > b.Item.Year
-			}
-			if a.Item.UpdateStamp != b.Item.UpdateStamp {
-				return a.Item.UpdateStamp > b.Item.UpdateStamp
-			}
-		default:
-			if a.Item.Hits != b.Item.Hits {
-				return a.Item.Hits > b.Item.Hits
-			}
-			if a.Item.UpdateStamp != b.Item.UpdateStamp {
-				return a.Item.UpdateStamp > b.Item.UpdateStamp
-			}
-		}
+
+	byMidDesc := func(a, b *FilmSearchMeta) bool {
 		return a.Mid > b.Mid
+	}
+	need := limit + 1
+	top := make([]*FilmSearchMeta, 0, need)
+
+	if keyword == "" {
+		for _, meta := range idx.Items {
+			if meta == nil || meta.Mid <= 0 || !meta.HasPlaySource(sourceID) {
+				continue
+			}
+			if cursor > 0 && meta.Mid >= cursor {
+				continue
+			}
+			top = pushBoundedTopMeta(top, meta, need, byMidDesc)
+		}
+	} else {
+		q := utils.BuildQueryContext(keyword)
+		if q.CleanKey == "" {
+			return nil, false, 0, false
+		}
+		var (
+			positions []int32
+			narrowed  bool
+		)
+		if idx.SearchPosts != nil {
+			positions, narrowed = idx.SearchPosts.lookup(q)
+		}
+		matchAndPush := func(meta *FilmSearchMeta) {
+			if meta == nil || meta.Mid <= 0 || !meta.HasPlaySource(sourceID) {
+				return
+			}
+			if cursor > 0 && meta.Mid >= cursor {
+				return
+			}
+			if utils.ScoreFilmMatch(meta.Item, q) <= 0 {
+				return
+			}
+			top = pushBoundedTopMeta(top, meta, need, byMidDesc)
+		}
+		if narrowed {
+			for _, pos := range positions {
+				p := int(pos)
+				if p >= 0 && p < len(idx.Items) {
+					matchAndPush(idx.Items[p])
+				}
+			}
+		} else {
+			// 单 ASCII 字符等未窄化场景直接遍历内存索引全匹配，避免退回 SQL 前缀匹配漏召回。
+			for _, meta := range idx.Items {
+				matchAndPush(meta)
+			}
+		}
+	}
+
+	if len(top) == 0 {
+		return []int64{}, false, 0, true
+	}
+	sort.Slice(top, func(i, j int) bool {
+		return byMidDesc(top[i], top[j])
 	})
-	total := len(hits)
-	if offset >= total {
-		return []int64{}, total, true
+	if len(top) > limit {
+		hasMore = true
+		top = top[:limit]
 	}
-	end := min(offset+limit, total)
-	mids := make([]int64, 0, end-offset)
-	for _, m := range hits[offset:end] {
-		mids = append(mids, m.Mid)
+	mids = make([]int64, len(top))
+	for i, meta := range top {
+		mids[i] = meta.Mid
 	}
-	return mids, total, true
+	if hasMore && len(mids) > 0 {
+		nextCursor = mids[len(mids)-1]
+	}
+	return mids, hasMore, nextCursor, true
 }

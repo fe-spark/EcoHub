@@ -71,6 +71,15 @@ func pickPlaylistRemarks(playLines []model.FilmSourcePlaylist, sources []model.F
 
 // refreshRemarksAndPlaySummaryWithStampTx 批量刷新备注与播放摘要；仅 stampMids 中的存量追更影片将 update_stamp 刷为当前采集时间，新片保留源站 vod_time。
 func refreshRemarksAndPlaySummaryWithStampTx(tx *gorm.DB, mids []int64, stampMids map[int64]struct{}, sources []model.FilmSource) error {
+	return refreshSummaryWithOptionsTx(tx, mids, stampMids, sources, false)
+}
+
+// refreshPlaySummaryOnlyTx 仅刷新播放来源摘要（保留已有 remarks）。
+func refreshPlaySummaryOnlyTx(tx *gorm.DB, mids []int64, sources []model.FilmSource) error {
+	return refreshSummaryWithOptionsTx(tx, mids, nil, sources, true)
+}
+
+func refreshSummaryWithOptionsTx(tx *gorm.DB, mids []int64, stampMids map[int64]struct{}, sources []model.FilmSource, preserveRemarks bool) error {
 	ordered := uniqueMIDs(mids)
 	if len(ordered) == 0 {
 		return nil
@@ -99,8 +108,10 @@ func refreshRemarksAndPlaySummaryWithStampTx(tx *gorm.DB, mids []int64, stampMid
 
 	for _, mid := range ordered {
 		lines := byMid[mid]
-		remarksCases = append(remarksCases, "WHEN mid = ? THEN ?")
-		remarksArgs = append(remarksArgs, mid, pickPlaylistRemarks(lines, sources))
+		if !preserveRemarks {
+			remarksCases = append(remarksCases, "WHEN mid = ? THEN ?")
+			remarksArgs = append(remarksArgs, mid, pickPlaylistRemarks(lines, sources))
+		}
 		summaryCases = append(summaryCases, "WHEN mid = ? THEN ?")
 		summaryArgs = append(summaryArgs, mid, snapshot.BuildPlayFromSummaryFromPlaylists(lines, sources))
 		if _, ok := stampMids[mid]; ok {
@@ -109,11 +120,14 @@ func refreshRemarksAndPlaySummaryWithStampTx(tx *gorm.DB, mids []int64, stampMid
 		}
 	}
 
-	setExprs := []string{
-		"remarks = CASE " + strings.Join(remarksCases, " ") + " END",
-		"play_from_summary = CASE " + strings.Join(summaryCases, " ") + " END",
-		"updated_at = ?",
+	setExprs := make([]string, 0, 5)
+	if !preserveRemarks {
+		setExprs = append(setExprs, "remarks = CASE "+strings.Join(remarksCases, " ")+" END")
 	}
+	setExprs = append(setExprs,
+		"play_from_summary = CASE "+strings.Join(summaryCases, " ")+" END",
+		"updated_at = ?",
+	)
 	args := make([]any, 0, len(remarksArgs)+len(summaryArgs)+len(stampArgs)+3)
 	args = append(args, remarksArgs...)
 	args = append(args, summaryArgs...)

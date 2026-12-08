@@ -7,6 +7,7 @@ import {
   getPublicServerErrorMessage,
   isSafeInternalRedirect,
   isServerUnauthorizedError,
+  isServerUnavailableError,
 } from "./server-api-error";
 
 test("识别 HTTP 401 私有访问鉴权失败响应", () => {
@@ -57,4 +58,16 @@ test("登录跳转保留站内路径与参数并拦截非法跳转", () => {
   assert.equal(isSafeInternalRedirect("/\\evil.example"), false);
   assert.equal(isSafeInternalRedirect("/manage\r\nLocation: https://evil.example"), false);
   assert.equal(isSafeInternalRedirect("https://evil.example"), false);
+});
+
+test("识别 502/503/504 与网络断开为后端不可用", () => {
+  assert.equal(
+    isServerUnavailableError(new ServerApiError({ message: "net", status: 0, isNetworkError: true })),
+    true,
+  );
+  assert.equal(isServerUnavailableError(new ServerApiError({ message: "maint", status: 503 })), true);
+  assert.equal(isServerUnavailableError(new ServerApiError({ message: "gw", status: 502 })), true);
+  assert.equal(isServerUnavailableError(new ServerApiError({ message: "timeout", status: 504 })), true);
+  assert.equal(isServerUnavailableError(new ServerApiError({ message: "unauth", status: 401 })), false);
+  assert.equal(isServerUnavailableError(new ServerApiError({ message: "bad", status: 400 })), false);
 });

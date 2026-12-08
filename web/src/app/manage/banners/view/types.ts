@@ -136,6 +136,7 @@ export type BannerFormValues = {
 
 export type FilmOption = {
   id: number;
+  sourceId?: string;
   name?: string;
   cName?: string;
   year?: string | number;
@@ -149,6 +150,8 @@ export type FilmOption = {
   value: number;
   score?: number;
   hits?: number;
+  lineCount?: number;
+  episodeSummary?: string;
 };
 
 export type EditorMode = "create" | "edit";

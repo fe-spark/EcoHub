@@ -1,0 +1,330 @@
+package banner
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"server/internal/film/shared"
+	"server/internal/infra/db"
+	"server/internal/model"
+	"server/internal/model/dto"
+
+	"gorm.io/gorm"
+)
+
+// searchNonPrimaryFilmMids 非主站分层检索：统一返回 mid 降序无总数游标流式结果，不截断已入库数据。
+func searchNonPrimaryFilmMids(
+	ctx context.Context,
+	sourceID, keyword string,
+	cursor int64,
+	page *dto.Page,
+) ([]int64, BannerFilmPaging, error) {
+	conn := db.Mdb.WithContext(ctx)
+	if cursor < 0 {
+		cursor = 0
+	}
+	if keyword == "" {
+		return streamNonPrimaryEmptyKeyword(ctx, conn, sourceID, cursor, page)
+	}
+
+	sourceMids, exceeded, err := probeSmallNonPrimarySourceMids(conn, sourceID)
+	if err != nil {
+		return nil, BannerFilmPaging{}, err
+	}
+	if !exceeded {
+		useFTS := shared.IsFilmNameFTSBackfillReady(conn)
+		allMids, err := matchActiveMidsByNameDesc(conn, sourceMids, keyword, useFTS)
+		if err != nil {
+			return nil, BannerFilmPaging{}, err
+		}
+		mids, paging := sliceStreamMids(allMids, cursor, page)
+		return mids, paging, nil
+	}
+
+	if cached, ok := readCrossSearchCachedMids(sourceID, keyword); ok {
+		mids, paging := sliceStreamMids(cached, cursor, page)
+		return mids, paging, nil
+	}
+
+	dialect := ""
+	if conn.Dialector != nil {
+		dialect = conn.Dialector.Name()
+	}
+	useFTS := shared.IsFilmNameFTSBackfillReady(conn)
+	ftQuery := ""
+	canUseFT := false
+	if dialect == "mysql" && useFTS {
+		ftQuery, canUseFT = buildSafeBooleanFTQuery(keyword)
+	}
+
+	if cursor == 0 && canUseFT {
+		mids, paging, handled, err := searchLargeSourceViaMySQLFTS(ctx, sourceID, keyword, ftQuery, page)
+		if handled || err != nil {
+			return mids, paging, err
+		}
+	}
+
+	return streamCrossSourceSQLCursor(ctx, conn, dialect, sourceID, keyword, ftQuery, useFTS, cursor, page)
+}
+
+func probeSmallNonPrimarySourceMids(conn *gorm.DB, sourceID string) ([]int64, bool, error) {
+	var mids []int64
+	if err := conn.Table(playlistFromWithIndex(conn)).
+		Select("DISTINCT mid").
+		Where("source_id = ? AND line_kind = ?", sourceID, model.LineKindPlay).
+		Limit(crossSourceSmallCap + 1).
+		Scan(&mids).Error; err != nil {
+		return nil, false, err
+	}
+	if len(mids) > crossSourceSmallCap {
+		return nil, true, nil
+	}
+	return mids, false, nil
+}
+
+func searchLargeSourceViaMySQLFTS(
+	ctx context.Context,
+	sourceID, keyword, ftQuery string,
+	page *dto.Page,
+) ([]int64, BannerFilmPaging, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, BannerFilmPaging{}, true, err
+	}
+	needle := escapeBannerLikeNeedle(keyword)
+	sfKey := "fts:" + crossSearchCacheKey(sourceID, keyword)
+	ch := crossSearchSF.DoChan(sfKey, func() (any, error) {
+		if cached, ok := readCrossSearchCachedMids(sourceID, keyword); ok {
+			return cached, nil
+		}
+		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), crossSourceSingleflightWait)
+		defer cancel()
+		sfConn := db.Mdb.WithContext(bgCtx)
+
+		sqlStr := "SELECT f.mid FROM " + model.TableFilmNameFTS + " AS f " +
+			"WHERE MATCH(f.name) AGAINST(? IN BOOLEAN MODE) AND f.name LIKE ? ESCAPE '!' " +
+			"AND EXISTS (SELECT 1 FROM " + model.TableFilmSourcePlaylist + " AS p FORCE INDEX (PRIMARY) " +
+			"WHERE p.mid = f.mid AND p.source_id = ? AND p.line_kind = ?) LIMIT ?"
+		var sfProbe []int64
+		if err := sfConn.Raw(sqlStr, ftQuery, needle, sourceID, model.LineKindPlay, crossSourceRankedProbeLimit+1).
+			Scan(&sfProbe).Error; err != nil {
+			return nil, err
+		}
+		if len(sfProbe) > crossSourceRankedProbeLimit {
+			return nil, nil
+		}
+		midsDesc, err := filterActiveMidsDesc(sfConn, sfProbe)
+		if err != nil {
+			return nil, err
+		}
+		writeCrossSearchCachedMids(sourceID, keyword, midsDesc)
+		return midsDesc, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, BannerFilmPaging{}, true, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, BannerFilmPaging{}, true, res.Err
+		}
+		if midsDesc, ok := res.Val.([]int64); ok && midsDesc != nil {
+			mids, paging := sliceStreamMids(midsDesc, 0, page)
+			return mids, paging, true, nil
+		}
+		return nil, BannerFilmPaging{}, false, nil
+	}
+}
+
+func streamNonPrimaryEmptyKeyword(
+	ctx context.Context,
+	conn *gorm.DB,
+	sourceID string,
+	cursor int64,
+	page *dto.Page,
+) ([]int64, BannerFilmPaging, error) {
+	const maxEmptyScanWindows = 2500
+	queryCtx, cancel := context.WithTimeout(ctx, crossSourceSingleflightWait)
+	defer cancel()
+	qConn := conn.WithContext(queryCtx)
+
+	from := playlistFromWithIndex(qConn)
+	winSize := min(max(page.PageSize*2, 100), crossSourceStreamWindowSize)
+	collected := make([]int64, 0, page.PageSize+1)
+	scanCursor := cursor
+
+	for windows := 0; windows < maxEmptyScanWindows && len(collected) <= page.PageSize; windows++ {
+		if queryCtx.Err() != nil {
+			return nil, BannerFilmPaging{}, queryCtx.Err()
+		}
+		q := qConn.Table(from).
+			Select("DISTINCT mid").
+			Where("source_id = ? AND line_kind = ?", sourceID, model.LineKindPlay)
+		if scanCursor > 0 {
+			q = q.Where("mid < ?", scanCursor)
+		}
+		var windowMids []int64
+		if err := q.Order("mid DESC").Limit(winSize).Scan(&windowMids).Error; err != nil {
+			return nil, BannerFilmPaging{}, err
+		}
+		if len(windowMids) == 0 {
+			break
+		}
+		scanCursor = windowMids[len(windowMids)-1]
+		activeMids, err := filterActiveMidsDesc(qConn, windowMids)
+		if err != nil {
+			return nil, BannerFilmPaging{}, err
+		}
+		collected = append(collected, activeMids...)
+		if len(windowMids) < winSize {
+			break
+		}
+	}
+
+	if queryCtx.Err() != nil {
+		return nil, BannerFilmPaging{}, queryCtx.Err()
+	}
+
+	hasMore := len(collected) > page.PageSize
+	mids := collected
+	if hasMore {
+		mids = collected[:page.PageSize]
+	}
+	var nextCursor int64
+	if hasMore && len(mids) > 0 {
+		nextCursor = mids[len(mids)-1]
+	}
+	page.Total = 0
+	page.PageCount = 0
+	return mids, BannerFilmPaging{
+		Page:       *page,
+		Mode:       "stream",
+		HasMore:    hasMore,
+		NextCursor: nextCursor,
+	}, nil
+}
+
+// streamCrossSourceSQLCursor 对 FTS 超 5000 命中、单字、停用词或未就绪回填，直接按 mid < cursor 游标顺扫一页。
+func streamCrossSourceSQLCursor(
+	ctx context.Context,
+	conn *gorm.DB,
+	dialect, sourceID, keyword, ftQuery string,
+	useFTS bool,
+	cursor int64,
+	page *dto.Page,
+) ([]int64, BannerFilmPaging, error) {
+	queryCtx, cancel := context.WithTimeout(ctx, crossSourceSingleflightWait)
+	defer cancel()
+
+	needle := escapeBannerLikeNeedle(keyword)
+	hint := ""
+	if dialect == "mysql" && ftQuery != "" {
+		hint = " FORCE INDEX (PRIMARY)"
+	}
+	existsSQL := "EXISTS (SELECT 1 FROM " + model.TableFilmSourcePlaylist + " AS p" + hint +
+		" WHERE p.mid = f.mid AND p.source_id = ? AND p.line_kind = ?)"
+
+	var (
+		fromSQL  string
+		whereSQL string
+		args     []any
+	)
+	if useFTS {
+		fromSQL = model.TableFilmNameFTS + " AS f"
+		if ftQuery != "" {
+			whereSQL = "MATCH(f.name) AGAINST(? IN BOOLEAN MODE) AND f.name LIKE ? ESCAPE '!' AND " + existsSQL
+			args = []any{ftQuery, needle, sourceID, model.LineKindPlay}
+		} else {
+			whereSQL = "f.name LIKE ? ESCAPE '!' AND " + existsSQL
+			args = []any{needle, sourceID, model.LineKindPlay}
+		}
+	} else {
+		fromSQL = model.TableFilmIndex + " AS f"
+		whereSQL = "f.deleted_at IS NULL AND f.name LIKE ? ESCAPE '!' AND " + existsSQL
+		args = []any{needle, sourceID, model.LineKindPlay}
+	}
+	if cursor > 0 {
+		whereSQL += " AND f.mid < ?"
+		args = append(args, cursor)
+	}
+	args = append(args, page.PageSize+1)
+
+	var probed []int64
+	if err := conn.WithContext(queryCtx).Raw(
+		"SELECT f.mid FROM "+fromSQL+" WHERE "+whereSQL+" ORDER BY f.mid DESC LIMIT ?",
+		args...,
+	).Scan(&probed).Error; err != nil {
+		return nil, BannerFilmPaging{}, err
+	}
+
+	hasMore := len(probed) > page.PageSize
+	mids := probed
+	if hasMore {
+		mids = probed[:page.PageSize]
+	}
+	if mids == nil {
+		mids = []int64{}
+	}
+	var nextCursor int64
+	if hasMore && len(mids) > 0 {
+		nextCursor = mids[len(mids)-1]
+	}
+	page.Total = 0
+	page.PageCount = 0
+	return mids, BannerFilmPaging{
+		Page:       *page,
+		Mode:       "stream",
+		HasMore:    hasMore,
+		NextCursor: nextCursor,
+	}, nil
+}
+
+func escapeBannerPrefixNeedle(s string) string {
+	s = strings.ReplaceAll(s, "!", "!!")
+	s = strings.ReplaceAll(s, "%", "!%")
+	s = strings.ReplaceAll(s, "_", "!_")
+	return s + "%"
+}
+
+type sourcePlaylistSummary struct {
+	LineCount      int
+	EpisodeSummary string
+}
+
+func loadSourcePlaylistSummaries(ctx context.Context, sourceID string, mids []int64) (map[int64]sourcePlaylistSummary, error) {
+	out := make(map[int64]sourcePlaylistSummary, len(mids))
+	if sourceID == "" || len(mids) == 0 || db.Mdb == nil {
+		return out, nil
+	}
+	type plRow struct {
+		Mid          int64
+		GroupIndex   int
+		EpisodeCount int
+		LastEpisode  string
+	}
+	var rows []plRow
+	if err := db.Mdb.WithContext(ctx).
+		Table(model.TableFilmSourcePlaylist).
+		Select("mid, group_index, episode_count, last_episode").
+		Where("mid IN ? AND source_id = ? AND line_kind = ?", mids, sourceID, model.LineKindPlay).
+		Order("mid ASC, group_index ASC").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	bestEpCount := make(map[int64]int, len(mids))
+	for _, r := range rows {
+		cur := out[r.Mid]
+		cur.LineCount++
+		if r.EpisodeCount > bestEpCount[r.Mid] || (cur.EpisodeSummary == "" && strings.TrimSpace(r.LastEpisode) != "") {
+			bestEpCount[r.Mid] = r.EpisodeCount
+			ep := strings.TrimSpace(r.LastEpisode)
+			if ep == "" && r.EpisodeCount > 0 {
+				ep = fmt.Sprintf("%d集", r.EpisodeCount)
+			}
+			if ep != "" {
+				cur.EpisodeSummary = ep
+			}
+		}
+		out[r.Mid] = cur
+	}
+	return out, nil
+}

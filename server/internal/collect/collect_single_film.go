@@ -7,6 +7,8 @@ import (
 	"log"
 	"server/internal/collect/engine"
 	"server/internal/collect/progress"
+	filmcache "server/internal/film/cache"
+	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/film/writer"
 	"server/internal/infra/db"
 	"server/internal/infra/syslog"
@@ -96,6 +98,7 @@ func collectFilmIDs(ctx context.Context, ids string, s *model.FilmSource, batchC
 	if batchCtx != nil {
 		batchCtx.markSourceFinished(*s)
 		batchCtx.addAffectedMIDs(s, 1, written.Affected)
+		batchCtx.AddSyncedPrimaryMIDs(written.SyncedPrimary)
 		batchCtx.releaseSourceFilmSet(s.Id)
 	}
 	return written, nil
@@ -156,6 +159,30 @@ func collectSingleFilm(ids string) {
 		}
 		targets = append(targets, source)
 		sourceMids[source.Id] = requestID
+	}
+	if len(targets) == 0 {
+		var imp struct {
+			ImportSourceId  string
+			ImportSourceMid int64
+		}
+		if err := db.Mdb.Model(&model.FilmIndex{}).
+			Select("import_source_id, import_source_mid").
+			Where("deleted_at IS NULL AND mid = ?", globalMid).
+			First(&imp).Error; err == nil && strings.TrimSpace(imp.ImportSourceId) != "" && imp.ImportSourceMid > 0 {
+			for _, source := range enabled {
+				if source.Id == strings.TrimSpace(imp.ImportSourceId) {
+					if requestID := resolveSingleCollectSourceMid(imp.ImportSourceMid, source); requestID != "" {
+						targets = append(targets, source)
+						sourceMids[source.Id] = requestID
+					}
+					break
+				}
+			}
+		}
+	}
+	if len(targets) == 0 {
+		log.Printf("[Spider] CollectSingleFilm: 未找到可用的源站映射 mid=%d，跳过", globalMid)
+		return
 	}
 	// 令牌在占用那一刻拿到并交给批次，不在建批次时再现读。
 	targets, tokens := occupyCollectSourcesWithTokens(targets, "单片更新")
@@ -242,4 +269,43 @@ func resolveSingleCollectSourceMid(globalMid int64, source model.FilmSource) str
 
 func saveCollectedFilmForCollect(ctx context.Context, s *model.FilmSource, page int, list []model.MovieDetail) (model.Mids, error) {
 	return writer.SaveCollectedPeerDetails(ctx, s, page, list)
+}
+
+// RefreshOriginSourceFilm 从指定来源站上游实时拉取单片最新详情并入库（供跨站导入手动同步复用）。
+func RefreshOriginSourceFilm(ctx context.Context, sourceID string, upstreamSourceMid int64) error {
+	sourceID = strings.TrimSpace(sourceID)
+	if sourceID == "" || upstreamSourceMid <= 0 {
+		return errors.New("来源站参数无效")
+	}
+	sources, err := GetCollectSourceList()
+	if err != nil {
+		return err
+	}
+	var target *model.FilmSource
+	for i := range sources {
+		if sources[i].Id == sourceID {
+			target = &sources[i]
+			break
+		}
+	}
+	if target == nil || !target.State {
+		return errors.New("来源采集站不存在或已停用")
+	}
+	if err := collectLifecycle.beginSource(target.Id); err != nil {
+		return fmt.Errorf("来源站当前正在采集中: %w", err)
+	}
+	defer collectLifecycle.endSource(target.Id)
+
+	written, err := collectFilmIDs(ctx, strconv.FormatInt(upstreamSourceMid, 10), target, nil)
+	if err != nil {
+		return err
+	}
+	if len(written.SyncedPrimary) > 0 {
+		_, _, _ = filmsnapshot.UpsertActiveSnapshotsByMids(written.SyncedPrimary...)
+		filmsnapshot.FlushSnapshotCacheInvalidation()
+		filmcache.ClearAllSearchTagsCache()
+	} else {
+		filmsnapshot.BumpSearchCacheVersion()
+	}
+	return nil
 }

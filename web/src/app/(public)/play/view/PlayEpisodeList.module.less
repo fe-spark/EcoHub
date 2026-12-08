@@ -371,12 +371,19 @@
 
   .episodeList {
     flex: none;
-    max-height: max(320px, 60vh);
-    max-height: max(320px, 60svh);
+    max-height: clamp(220px, 38vh, 360px);
+    max-height: clamp(220px, 38svh, 360px);
 
     &.gridMode {
       grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
       gap: 8px;
     }
+  }
+}
+
+@media (max-width: 768px) {
+  .episodeList {
+    max-height: clamp(200px, 32vh, 280px);
+    max-height: clamp(200px, 32svh, 280px);
   }
 }

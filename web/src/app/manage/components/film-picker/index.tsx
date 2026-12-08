@@ -1,23 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useState, useMemo } from "react";
-import {
-  Modal,
-  Table,
-  Input,
-  Select,
-  Button,
-  Tag,
-  Typography,
-  Flex,
-  Space,
-  Image as AntImage,
-} from "antd";
-import type { ColumnsType } from "antd/es/table";
-import { VideoCameraOutlined } from "@ant-design/icons";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Modal, Input, Select, Button, Tag, Typography, Space, Table } from "antd";
+import { SearchOutlined, VideoCameraOutlined } from "@ant-design/icons";
+import axios from "axios";
 import { ApiGet } from "@/lib/client-api";
-import { FALLBACK_IMG } from "@/lib/fallbackImg";
-import { FilmOption } from "@/app/manage/banners/view/types";
+import { useAppMessage } from "@/lib/useAppMessage";
+import { usePrimarySource } from "@/lib/manage-primary";
+import { BannerSourceOption, FilmOption } from "@/app/manage/banners/view/types";
+import type { CrossSourcePaging } from "@/app/manage/components/cross-import-modal/types";
+import { buildFilmPickerColumns } from "./columns";
+import { mapFilmOptions } from "./helpers";
 import styles from "./index.module.less";
 
 const { Text } = Typography;
@@ -26,8 +19,16 @@ interface FilmPickerProps {
   open: boolean;
   title?: string;
   selectedMid?: number;
-  /** 当前选片所属采集站 ID。 */
+  /** 默认选片采集站 ID。 */
   sourceId?: string;
+  /** 目标站点 ID（跨站投放首页时区分“搜索站”与“目标站”）。 */
+  targetSourceId?: string;
+  /** 是否允许在弹窗内切换已启用采集站。 */
+  allowSourceSwitch?: boolean;
+  /** 可选由外层传入站点列表。 */
+  sourceOptions?: BannerSourceOption[];
+  /** 需要排除的站点 ID（如新建导入时默认排除当前主站）。 */
+  excludeSourceId?: string;
   onCancel: () => void;
   onSelect: (film: FilmOption) => void;
 }
@@ -37,196 +38,287 @@ export default function FilmPicker({
   title = "选择影片",
   selectedMid,
   sourceId,
+  targetSourceId,
+  allowSourceSwitch = false,
+  sourceOptions,
+  excludeSourceId,
   onCancel,
   onSelect,
 }: FilmPickerProps) {
+  const { message } = useAppMessage();
+  const { primary } = usePrimarySource();
+  const primaryId = primary?.id || "";
+
+  const [fetchedSources, setFetchedSources] = useState<BannerSourceOption[]>([]);
+  const [activeSourceId, setActiveSourceId] = useState<string>(sourceId || "");
   const [list, setList] = useState<FilmOption[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [selectedFilm, setSelectedFilm] = useState<FilmOption | null>(null);
   const [keyword, setKeyword] = useState("");
   const [inputValue, setInputValue] = useState("");
-  const [sortField, setSortField] = useState<string>("");
-  const [page, setPage] = useState({ current: 1, pageSize: 10, total: 0 });
+  const [keywordHint, setKeywordHint] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState(0);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const availableSources = useMemo(() => {
+    const raw = sourceOptions?.length ? sourceOptions : fetchedSources;
+    return raw.filter(
+      (s) => s.state !== false && (!excludeSourceId || s.id !== excludeSourceId),
+    );
+  }, [sourceOptions, fetchedSources, excludeSourceId]);
+
+  const effectiveTargetId = targetSourceId || sourceId || "";
+  const activeId = selectedFilm?.id ?? selectedMid;
+
+  useEffect(() => {
+    if (!open || !allowSourceSwitch || (sourceOptions && sourceOptions.length > 0)) {
+      return;
+    }
+    const controller = new AbortController();
+    ApiGet<Array<{ id: string; name: string }>>(
+      "/manage/collect/options",
+      undefined,
+      undefined,
+      { signal: controller.signal },
+    )
+      .then((resp) => {
+        if (resp?.code === 0 && Array.isArray(resp.data)) {
+          setFetchedSources(
+            resp.data.map((item) => ({ id: item.id, name: item.name, state: true })),
+          );
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open, allowSourceSwitch, sourceOptions]);
+
+  const clearPendingRequests = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
+  const resetPaging = useCallback(() => {
+    setCurrentPage(1);
+    setHasMore(false);
+    setNextCursor(0);
+  }, []);
 
   const fetchList = useCallback(
-    async (current = 1, query = "", sort = "") => {
-      setLoading(true);
+    async (
+      targetSrc: string,
+      current = 1,
+      query = "",
+      cursor = 0,
+      append = false,
+    ) => {
+      clearPendingRequests();
       const trimmed = query.trim();
-      try {
-        let rawList: any[] = [];
-        let total = 0;
-        let curPage = current;
-        const pSize = 10;
 
-        if (!sourceId) {
-          setList([]);
-          setPage({ current: 1, pageSize: pSize, total: 0 });
-          return;
+      if (!trimmed || !targetSrc) {
+        setList([]);
+        setHasSearched(false);
+        setSearchError("");
+        resetPaging();
+        setLoading(false);
+        setLoadingMore(false);
+        return;
+      }
+      setKeywordHint("");
+
+      const seq = ++reqSeqRef.current;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setHasSearched(true);
+        setSearchError("");
+        const body = tableWrapRef.current?.querySelector<HTMLElement>(".ant-table-body");
+        if (body) {
+          body.scrollTop = 0;
         }
+      }
+      const pSize = 20;
 
-        // 按指定采集站直查片库，确保非主站选片与轮播站点一致。
-        const resp = await ApiGet("/manage/banners/films", {
-          name: trimmed || undefined,
-          sourceId,
-          current,
-          pageSize: pSize,
-          sort: sort || undefined,
-        });
+      try {
+        const resp = await ApiGet<{
+          sourceId?: string;
+          list?: any[];
+          params?: { paging?: CrossSourcePaging };
+        }>(
+          "/manage/banners/films",
+          {
+            name: trimmed,
+            sourceId: targetSrc,
+            current,
+            pageSize: pSize,
+            cursor: cursor > 0 ? cursor : undefined,
+          },
+          undefined,
+          { signal: controller.signal },
+        );
+        if (seq !== reqSeqRef.current) return;
+
         if (resp?.code === 0 && resp.data) {
-          rawList = resp.data.list || [];
-          if (resp.data.params?.paging) {
-            curPage = resp.data.params.paging.current || current;
-            total = resp.data.params.paging.total || 0;
+          const mapped = mapFilmOptions(resp.data.list || [], targetSrc);
+          const paging = resp.data.params?.paging;
+          const curPage = paging?.current || current;
+
+          if (append) {
+            setList((prev) => {
+              const seen = new Set(prev.map((item) => item.id));
+              return [...prev, ...mapped.filter((item) => !seen.has(item.id))];
+            });
+          } else {
+            setList(mapped);
+          }
+          setSearchError("");
+          setCurrentPage(curPage);
+          setHasMore(Boolean(paging?.hasMore));
+          setNextCursor(Number(paging?.nextCursor) || 0);
+        } else {
+          const errMsg = resp?.msg || "获取影片失败";
+          message.error(errMsg);
+          if (!append) {
+            setList([]);
+            resetPaging();
+            setSearchError(errMsg);
           }
         }
-
-        setList(
-          rawList.map((item: any) => ({
-            id: Number(item.mid || item.ID || item.id || 0),
-            name: item.name || "",
-            cName: item.cName || "",
-            year: item.year && Number(item.year) > 0 ? String(item.year) : (item.year || ""),
-            remarks: item.remarks || "",
-            picture: item.picture || "",
-            pictureSlide: item.pictureSlide || "",
-            area: item.area || "",
-            director: item.director || "",
-            actor: item.actor || "",
-            score: Number(item.score) || 0,
-            hits: Number(item.hits) || 0,
-            label: item.name || "",
-            value: Number(item.mid || item.ID || item.id || 0),
-          })),
-        );
-        setPage({ current: curPage, pageSize: pSize, total });
-      } catch {
-        setList([]);
-        setPage((p) => ({ ...p, total: 0 }));
+      } catch (err) {
+        if (axios.isCancel(err) || controller.signal.aborted || seq !== reqSeqRef.current) {
+          return;
+        }
+        if (!append) {
+          setList([]);
+          resetPaging();
+          setSearchError("获取影片失败");
+        }
       } finally {
-        setLoading(false);
+        if (seq === reqSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [sourceId],
+    [clearPendingRequests, message, resetPaging],
   );
 
   useEffect(() => {
-    if (open) {
-      setSelectedFilm(null);
-      setInputValue("");
-      setKeyword("");
-      setSortField("");
-      setList([]);
-      fetchList(1, "", "");
+    if (!open) {
+      clearPendingRequests();
+      return;
     }
-  }, [open, fetchList]);
+    const preferred =
+      sourceId && (!excludeSourceId || sourceId !== excludeSourceId)
+        ? sourceId
+        : availableSources[0]?.id || "";
+    setActiveSourceId(preferred);
+    setSelectedFilm(null);
+    setInputValue("");
+    setKeyword("");
+    setKeywordHint("");
+    setList([]);
+    setHasSearched(false);
+    setSearchError("");
+    resetPaging();
+    setLoading(false);
+    setLoadingMore(false);
+    return () => {
+      clearPendingRequests();
+    };
+  }, [open, sourceId, excludeSourceId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!open || activeSourceId || availableSources.length === 0) return;
+    setActiveSourceId(availableSources[0].id);
+  }, [open, activeSourceId, availableSources]);
 
   useEffect(() => {
     if (selectedMid && list.length > 0 && !selectedFilm) {
-      const match = list.find((item) => Number(item.id) === Number(selectedMid));
+      const match = list.find(
+        (item) => Number(item.id) === Number(selectedMid) && (!item.sourceId || item.sourceId === activeSourceId),
+      );
       if (match) {
         setSelectedFilm(match);
       }
     }
-  }, [selectedMid, list, selectedFilm]);
+  }, [selectedMid, list, selectedFilm, activeSourceId]);
 
-  const handleSearch = (value: string) => {
-    const kw = value.trim();
-    setKeyword(kw);
-    setInputValue(value);
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || nextCursor <= 0 || loading || loadingMore) return;
+    void fetchList(activeSourceId, currentPage + 1, keyword, nextCursor, true);
+  }, [hasMore, nextCursor, loading, loadingMore, fetchList, activeSourceId, currentPage, keyword]);
+
+  const handleSourceSwitch = (nextSrc: string) => {
+    clearPendingRequests();
+    reqSeqRef.current += 1;
+    setActiveSourceId(nextSrc);
+    setSelectedFilm(null);
     setList([]);
-    fetchList(1, kw, sortField);
+    setSearchError("");
+    resetPaging();
+    setLoading(false);
+    setLoadingMore(false);
+
+    const kw = inputValue.trim();
+    if (!kw) {
+      setKeyword("");
+      setHasSearched(false);
+      return;
+    }
+    setKeywordHint("");
+    setKeyword(kw);
+    void fetchList(nextSrc, 1, kw, 0, false);
   };
 
-  const handleSortChange = (newSort: string) => {
-    setSortField(newSort);
-    fetchList(1, keyword, newSort);
+  const handleSearchSubmit = () => {
+    const kw = inputValue.trim();
+    if (!kw) {
+      setKeywordHint("请输入片名");
+      return;
+    }
+    setKeywordHint("");
+    setKeyword(kw);
+    setSelectedFilm(null);
+    setList([]);
+    setSearchError("");
+    resetPaging();
+    void fetchList(activeSourceId, 1, kw, 0, false);
   };
 
-  const handleConfirm = () => {
-    if (selectedFilm) {
-      onSelect(selectedFilm);
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setInputValue(e.target.value);
+    if (keywordHint) {
+      setKeywordHint("");
     }
   };
 
-  const columns = useMemo<ColumnsType<FilmOption>>(
-    () => [
-      {
-        title: "影片",
-        key: "info",
-        ellipsis: true,
-        render: (_, record) => (
-          <Flex gap={12} align="center">
-            <AntImage
-              src={record.picture || FALLBACK_IMG}
-              width={38}
-              height={52}
-              style={{ objectFit: "cover", borderRadius: 6, background: "var(--public-surface-3)" }}
-              fallback={FALLBACK_IMG}
-              preview={false}
-            />
-            <Space orientation="vertical" size={2} style={{ minWidth: 0, flex: 1 }}>
-              <Flex align="center" gap={6}>
-                <Text strong ellipsis={{ tooltip: record.name }} style={{ maxWidth: 210, fontSize: 13 }}>
-                  {record.name}
-                </Text>
-              </Flex>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {[record.cName, record.year, record.area].filter(Boolean).join(" · ")}
-              </Text>
-            </Space>
-          </Flex>
-        ),
-      },
-      {
-        title: "状态",
-        dataIndex: "remarks",
-        key: "remarks",
-        width: 130,
-        render: (v) => <Text type="secondary" ellipsis={{ tooltip: v || "正片" }}>{v || "正片"}</Text>,
-      },
-      {
-        title: "演职员",
-        key: "crew",
-        width: 160,
-        render: (_, r) => {
-          const info = [r.director ? `导: ${r.director}` : "", r.actor ? `演: ${r.actor}` : ""].filter(Boolean).join(" | ");
-          return <Text type="secondary" ellipsis={{ tooltip: info || "暂无" }}>{info || "暂无"}</Text>;
-        },
-      },
-      {
-        title: "评分",
-        dataIndex: "score",
-        key: "score",
-        width: 75,
-        align: "center",
-        render: (v) => (
-          <Text strong style={{ color: "var(--ant-color-primary)", fontSize: 13 }}>
-            {Number(v) > 0 ? Number(v).toFixed(1) : "-"}
-          </Text>
-        ),
-      },
-      {
-        title: "操作",
-        key: "action",
-        width: 75,
-        align: "center",
-        render: (_, record) => (
-          <Button
-            type={selectedFilm?.id === record.id ? "primary" : "default"}
-            size="small"
-            onClick={(e) => {
-              e.stopPropagation();
-              setSelectedFilm(record);
-              onSelect(record);
-            }}
-          >
-            {selectedFilm?.id === record.id ? "已选" : "选择"}
-          </Button>
-        ),
-      },
-    ],
-    [selectedFilm, onSelect],
+  const targetSourceName = useMemo(() => {
+    if (!effectiveTargetId) return "";
+    const found = (sourceOptions || fetchedSources).find((s) => s.id === effectiveTargetId);
+    return found?.name || (effectiveTargetId === primaryId ? primary?.name : "") || effectiveTargetId;
+  }, [effectiveTargetId, sourceOptions, fetchedSources, primaryId, primary?.name]);
+
+  const sourceSelectOptions = useMemo(
+    () =>
+      availableSources.map((s) => ({
+        label: s.id === primaryId ? `${s.name}（主站）` : s.name,
+        value: s.id,
+      })),
+    [availableSources, primaryId],
   );
+
+  const columns = useMemo(() => buildFilmPickerColumns(), []);
 
   return (
     <Modal
@@ -235,92 +327,100 @@ export default function FilmPicker({
         <Space size={8}>
           <VideoCameraOutlined style={{ color: "var(--ant-color-primary)" }} />
           <span>{title}</span>
+          {allowSourceSwitch && targetSourceId && activeSourceId && targetSourceId !== activeSourceId ? (
+            <Tag color="blue" style={{ margin: 0 }}>
+              目标：{targetSourceName}
+            </Tag>
+          ) : null}
         </Space>
       }
       onCancel={onCancel}
-      width={820}
+      width={840}
       centered
       styles={{ body: { paddingTop: 10, paddingBottom: 10 } }}
       footer={
         <div className={styles.footerContainer}>
           <div style={{ minWidth: 0 }}>
-            {selectedFilm ? (
-              <Flex align="center" gap={6}>
-                <Text type="secondary" style={{ fontSize: 13, flexShrink: 0 }}>已选：</Text>
-                <Tag color="orange" style={{ margin: 0, fontSize: 12 }}>
-                  {selectedFilm.name} ({[selectedFilm.cName, selectedFilm.year].filter(Boolean).join(" · ")})
-                </Tag>
-              </Flex>
+            {keywordHint ? (
+              <Text type="warning" style={{ fontSize: 12 }}>{keywordHint}</Text>
             ) : null}
           </div>
-          <Space size={8}>
-            <Button onClick={onCancel}>取消</Button>
-            <Button type="primary" disabled={!selectedFilm} onClick={handleConfirm}>
-              确定选择
-            </Button>
-          </Space>
+          <Button onClick={onCancel}>取消</Button>
         </div>
       }
       destroyOnHidden
     >
-      <div className={styles.toolbar}>
-        <Input.Search
-          placeholder="搜索片名、演职员..."
-          allowClear
-          value={inputValue}
-          onChange={(e) => {
-            setInputValue(e.target.value);
-            if (!e.target.value.trim() && keyword) {
-              handleSearch("");
-            }
-          }}
-          onSearch={handleSearch}
-          style={{ width: 280 }}
-        />
-
-        <Select
-          value={sortField}
-          onChange={handleSortChange}
-          style={{ width: 110 }}
-          options={[
-            { label: "综合排序", value: "" },
-            { label: "最新更新", value: "update_stamp" },
-            { label: "播放热度", value: "hits" },
-            { label: "豆瓣评分", value: "score" },
-            { label: "上映年份", value: "year" },
-          ]}
-        />
+      <div className={styles.searchBar}>
+        <Space.Compact style={{ width: "100%" }}>
+          {allowSourceSwitch ? (
+            <Select
+              value={activeSourceId || undefined}
+              onChange={handleSourceSwitch}
+              placeholder="采集站"
+              style={{ width: 164, flexShrink: 0 }}
+              options={sourceSelectOptions}
+            />
+          ) : null}
+          <Input
+            placeholder="输入片名"
+            allowClear
+            value={inputValue}
+            onChange={handleInputChange}
+            onPressEnter={handleSearchSubmit}
+            style={{ flex: 1 }}
+          />
+          <Button
+            type="primary"
+            icon={<SearchOutlined />}
+            loading={loading}
+            onClick={handleSearchSubmit}
+          >
+            搜索
+          </Button>
+        </Space.Compact>
       </div>
 
-      <div className={styles.tableWrapper}>
+      <div ref={tableWrapRef}>
         <Table<FilmOption>
           rowKey="id"
-          size="middle"
+          size="small"
+          tableLayout="fixed"
           columns={columns}
           dataSource={list}
           loading={loading}
-          scroll={{ y: 460 }}
-          rowSelection={{
-            type: "radio",
-            selectedRowKeys: selectedFilm ? [selectedFilm.id] : (selectedMid ? [selectedMid] : []),
-            onSelect: (record) => setSelectedFilm(record),
-          }}
+          scroll={{ y: 380 }}
+          locale={{ emptyText: searchError || (hasSearched ? "未找到相关影片" : "输入片名点击搜索") }}
+          rowClassName={(record) => (Number(activeId) === Number(record.id) ? styles.selectedRow : "")}
           onRow={(record) => ({
-            onClick: () => setSelectedFilm(record),
-            onDoubleClick: () => {
-              setSelectedFilm(record);
-              onSelect(record);
+            onClick: () => {
+              const chosen = { ...record, sourceId: record.sourceId || activeSourceId };
+              setSelectedFilm(chosen);
+              onSelect(chosen);
             },
+            style: { cursor: "pointer" },
           })}
-          pagination={{
-            current: page.current,
-            pageSize: page.pageSize,
-            total: page.total,
-            size: "small",
-            showSizeChanger: false,
-            showTotal: (total) => `共 ${total} 部`,
-            onChange: (p) => fetchList(p, keyword, sortField),
-          }}
+          summary={
+            hasSearched && !loading && (list.length > 0 || (hasMore && nextCursor > 0) || loadingMore)
+              ? () => (
+                  <Table.Summary>
+                    <Table.Summary.Row>
+                      <Table.Summary.Cell index={0} colSpan={columns.length} className={styles.summaryCell}>
+                        <div className={styles.tableFooterMore}>
+                          {(hasMore && nextCursor > 0) || loadingMore ? (
+                            <Button size="small" loading={loadingMore} onClick={handleLoadMore}>
+                              {loadingMore ? "加载中" : "加载更多"}
+                            </Button>
+                          ) : (
+                            <Text type="secondary" className={styles.tableEndText}>已到底部</Text>
+                          )}
+                        </div>
+                      </Table.Summary.Cell>
+                    </Table.Summary.Row>
+                  </Table.Summary>
+                )
+              : undefined
+          }
+          pagination={false}
         />
       </div>
     </Modal>

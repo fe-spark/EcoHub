@@ -8,6 +8,7 @@ import (
 	"server/internal/collect/engine"
 	"server/internal/collect/ledger"
 	"server/internal/film/catalog"
+	"server/internal/film/writer"
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/repobase"
@@ -194,6 +195,7 @@ func DelCollectResourceWithProgress(id string, onProgress func(deletedFilms int)
 	if err != nil {
 		return orphanMids, err
 	}
+	writer.ClearPendingCrossSyncBySource(id)
 	var tvboxChangedIDs []string
 	err = PauseActiveBatchRecords(id, func() error {
 		return db.Mdb.Transaction(func(tx *gorm.DB) error {
@@ -283,7 +285,11 @@ func UpdateCollectSourceReplacingData(source model.FilmSource, clearCategories b
 
 // CleanCollectSourceData 清空该站已采集数据（保留采集站配置本身）。
 func CleanCollectSourceData(id string) ([]int64, error) {
-	return catalog.CascadeCleanSourceData(id)
+	orphanMids, err := catalog.CascadeCleanSourceData(id)
+	if err == nil {
+		writer.ClearPendingCrossSyncBySource(id)
+	}
+	return orphanMids, err
 }
 
 // AddCollectSource 添加采集站信息

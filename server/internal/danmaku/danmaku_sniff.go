@@ -251,7 +251,13 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 	case r := <-ch:
 		return r.Val.(sniffResult)
 	case <-reqCtx.Done():
-		return sniffResult{Status: networkError, Reason: "请求已取消"}
+		// 调用方已断开时，共享嗅探仍在后台跑。结果若已就绪就返回它，避免把「请求已取消」写进还能被读到的响应。
+		select {
+		case r := <-ch:
+			return r.Val.(sniffResult)
+		default:
+			return sniffResult{Status: networkError, Reason: "请求已取消"}
+		}
 	}
 }
 

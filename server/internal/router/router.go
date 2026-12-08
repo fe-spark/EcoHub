@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"server/internal/admin"
+	"server/internal/admin/upgrade"
 	"server/internal/analytics"
 	"server/internal/config"
 	"server/internal/film"
@@ -61,6 +63,8 @@ func SetupRouter() *gin.Engine {
 
 	api := r.Group("/api")
 
+	api.GET(`/health`, healthCheckHandler)
+	api.HEAD(`/health`, healthCheckHandler)
 	api.GET(`/config/basic`, admin.ManageHd.SiteBasicConfig)
 	api.POST(`/login`, user.UserHd.Login)
 	api.POST(`/logout`, middleware.AuthToken(), user.UserHd.Logout)
@@ -246,6 +250,9 @@ func SetupRouter() *gin.Engine {
 		{
 			filmRoute.GET(`/detail`, film.FilmHd.FilmDetail)
 			filmRoute.POST(`/save`, film.FilmHd.FilmSave)
+			filmRoute.GET(`/import/preview`, film.FilmHd.FilmImportPreview)
+			filmRoute.POST(`/import`, film.FilmHd.FilmImport)
+			filmRoute.POST(`/import/sync`, film.FilmHd.FilmImportSync)
 			filmRoute.POST(`/refresh`, film.FilmHd.FilmRefresh)
 			filmRoute.GET(`/search/list`, film.FilmHd.FilmSearchPage)
 			filmRoute.GET(`/search/options`, film.FilmHd.FilmSearchOptions)
@@ -327,13 +334,11 @@ func httpPolicyMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if !isSSERoutePath(path) {
-			rc := http.NewResponseController(c.Writer)
 			readTimeout := 15 * time.Second
 			if hasDedicatedBodyLimitPath(path) {
 				readTimeout = 120 * time.Second
 			}
-			_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
-			_ = rc.SetWriteDeadline(time.Now().Add(60 * time.Second))
+			applyRequestDeadlines(c.Writer, c.Request, readTimeout, 60*time.Second)
 		}
 		if c.Request.Body != nil &&
 			c.Request.Method != http.MethodGet &&
@@ -346,13 +351,121 @@ func httpPolicyMiddleware() gin.HandlerFunc {
 	}
 }
 
+// applyRequestDeadlines 为当前请求设置读写截止时间。
+// 读截止仅用于可能继续读取请求体的请求：对于 GET 等无请求体的请求，net/http 在进入处理器前已启动后台 Read 探测断连；
+// 若再设置 15 秒读截止，长耗时请求（如 26–35 秒的弹幕嗅探）会在 15 秒时触发后台 Read 超时并取消整条连接的 conn.cancelCtx，
+// 导致当前请求及后续复用同一 Keep-Alive 连接的请求一进入处理器就被判为「请求已取消」。
+func applyRequestDeadlines(w http.ResponseWriter, r *http.Request, readTimeout, writeTimeout time.Duration) {
+	if r == nil || r.URL == nil || isSSERoutePath(r.URL.Path) {
+		return
+	}
+	rc := http.NewResponseController(w)
+	if requestCarriesBody(r) && readTimeout > 0 {
+		_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
+	}
+	if writeTimeout > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	}
+}
+
+// requestCarriesBody 判断当前请求是否还可能继续读取请求体。
+func requestCarriesBody(r *http.Request) bool {
+	if r == nil || r.Body == nil || r.Body == http.NoBody {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return false
+	}
+	return r.ContentLength != 0
+}
+
+var (
+	serverNotReady atomic.Bool
+	serverStopping atomic.Bool
+)
+
+// MarkServerStarting 标记服务正处于启动初始化阶段（未就绪前由健康接口与维护中间件统一返回 503）。
+func MarkServerStarting() {
+	serverStopping.Store(false)
+	serverNotReady.Store(true)
+}
+
+// MarkServerReady 标记服务初始化与检索索引构建完毕，正式放行业务流量。
+func MarkServerReady() {
+	serverStopping.Store(false)
+	serverNotReady.Store(false)
+}
+
+// MarkServerStopping 标记服务正在优雅停机或重启切换中。
+func MarkServerStopping() {
+	serverStopping.Store(true)
+}
+
+// IsServerReady 返回服务进程是否已完成初始化且未处于停机阶段。
+func IsServerReady() bool {
+	return !serverNotReady.Load() && !serverStopping.Load()
+}
+
+func currentMaintenancePhase() string {
+	if serverStopping.Load() {
+		return "stopping"
+	}
+	if serverNotReady.Load() {
+		return "starting"
+	}
+	if upgrade.CurrentUpgradePhase() == "recreating" {
+		return "upgrading"
+	}
+	if siteops.ResetSvc.SiteMaintenanceActive() {
+		return "maintenance"
+	}
+	return "ready"
+}
+
+func healthCheckHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	phase := currentMaintenancePhase()
+	if phase != "ready" {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"code":        1,
+			"status":      "maintenance",
+			"ready":       false,
+			"maintenance": true,
+			"phase":       phase,
+			"msg":         "系统维护中，请稍后再试",
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"code":        0,
+		"status":      "ok",
+		"ready":       true,
+		"maintenance": false,
+		"phase":       "ready",
+		"msg":         "ok",
+	})
+}
+
 func maintenanceGuardMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		if path == "/api/health" {
+			c.Next()
+			return
+		}
+		if !IsServerReady() {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"code":  1,
+				"phase": currentMaintenancePhase(),
+				"msg":   "系统维护中，请稍后再试",
+			})
+			return
+		}
 		if !siteops.ResetSvc.SiteMaintenanceActive() {
 			c.Next()
 			return
 		}
-		path := c.Request.URL.Path
 		if path == "/api/config/basic" ||
 			path == "/api/manage/spider/clear" ||
 			path == "/api/manage/spider/clear/progress" ||
@@ -361,8 +474,9 @@ func maintenanceGuardMiddleware() gin.HandlerFunc {
 			return
 		}
 		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-			"code": 1,
-			"msg":  "系统维护中，请稍后再试",
+			"code":  1,
+			"phase": currentMaintenancePhase(),
+			"msg":   "系统维护中，请稍后再试",
 		})
 	}
 }

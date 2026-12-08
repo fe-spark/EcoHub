@@ -1,3 +1,22 @@
+Release **v3.2.16**, image `ghcr.io/fe-spark/ecohub:v3.2.16` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.2.16 changes
+
+- **Cross-source import**: search enabled peer sources, preview lines and metadata, deduplicate against the primary source, and import directly from picker rows.
+- **Auto-follow & manual sync**: follow upstream updates across primary switches, auto-disable on manual line edits, sync on demand, and clean tracking fields in batches on source removal.
+- **Streamed search & non-blocking DDL**: add `film_name_fts` with version-keyed cache invalidation, cursor fallback, `ALGORITHM=INSTANT`, serialized online indexing, and throttled backfill.
+- **Health gate & maintenance fallback**: bind HTTP before initialization, expose 503 readiness on `/api/health` for Compose probes, and poll for recovery on 502/503/504 or network outages.
+- **Player & danmaku fixes**: apply read deadlines only to body requests with `no-store` danmaku responses, and refine episode list and daily-update button layouts.
+
+---
+
 Release **v3.2.15**, image `ghcr.io/fe-spark/ecohub:v3.2.15` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
