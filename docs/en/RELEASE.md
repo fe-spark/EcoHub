@@ -1,24 +1,19 @@
-Pre-release **v3.2.16-beta.7**, image `ghcr.io/fe-spark/ecohub:v3.2.16-beta.7`. Hyphenated pre-release tags never move `:latest`; the latest formal release remains v3.2.15 below.
+Release **v3.2.16**, image `ghcr.io/fe-spark/ecohub:v3.2.16` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
 
 ### Upgrade notes
 
-- Testing install: set `ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.16-beta.7` in your install directory, then run `docker compose pull && docker compose up -d`.
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
 - v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
 
-### v3.2.16-beta.7 changes
+### v3.2.16 changes
 
-- **Cross-source film import**: allow searching enabled peer sources from the admin film drawer, previewing source-specific lines and metadata, checking duplicates on the target primary source, and importing without mutating origin records.
-- **Auto-follow sync & manual sync**: optionally follow upstream collection updates for selected lines and remarks, auto-disable auto-sync when lines are manually edited, and support on-demand upstream sync in the editor.
-- **Streamed search & non-blocking migration**: add `film_name_fts` with background throttled backfill and cursor-stream search, using `ALGORITHM=INSTANT` and asynchronous index creation on startup.
-- **Deferred sync replay & search cleanup**: queue and replay skipped auto-sync origins once the MySQL origin index finishes building, propagate primary-state DB errors across collect/sync checks, and merge duplicate non-primary search paths and wrappers.
-- **Playback episode list UX**: refine short episode label detection for grid/list layout switching and constrain episode list max height in theater and mobile views.
-- **Danmaku cancellation fix**: apply request read deadlines only to requests carrying a body to prevent long-running requests from canceling Keep-Alive connection contexts, and mark danmaku responses no-store.
-- **Non-blocking index & FTS backfill**: serialize online index creation with throttled FTS backfill, cap DDL metadata lock wait timeout, and run post-index sync replay on a long-timeout session.
-- **Real-time streamed picker & UX alignment**: key cross-source search cache by global write version for immediate invalidation, remove truncation caps on SQL cursor fallback, support in-memory single-ASCII matching on primary source, unify `FilmPicker` to search-first with manual load-more, and adjust the daily updates play button layout.
-- **Cross-source sync & picker interaction**: keep auto-sync following the original owning source across primary switches, clean cross-import tracking fields in batches when deleting or wiping an origin source (with unindexed primary-cursor fallback), reject refresh requests without active sources, disable unavailable list refresh buttons, and make `FilmPicker` rows trigger selection directly while preserving list state on modal cancel.
-- **Health gate & maintenance fallback**: start the HTTP listener before initialization and search index warmup, add `GET/HEAD /api/health` returning 503 during startup, upgrade, maintenance, or shutdown, switch Compose healthchecks to `/api/health`, and prevent SSR/manage auth from redirecting to login on 502/503/504 or network outages while polling `/api/health` for auto-reload.
+- **Cross-source import**: search enabled peer sources, preview lines and metadata, deduplicate against the primary source, and import directly from picker rows.
+- **Auto-follow & manual sync**: follow upstream updates across primary switches, auto-disable on manual line edits, sync on demand, and clean tracking fields in batches on source removal.
+- **Streamed search & non-blocking DDL**: add `film_name_fts` with version-keyed cache invalidation, cursor fallback, `ALGORITHM=INSTANT`, serialized online indexing, and throttled backfill.
+- **Health gate & maintenance fallback**: bind HTTP before initialization, expose 503 readiness on `/api/health` for Compose probes, and poll for recovery on 502/503/504 or network outages.
+- **Player & danmaku fixes**: apply read deadlines only to body requests with `no-store` danmaku responses, and refine episode list and daily-update button layouts.
 
 ---
 
