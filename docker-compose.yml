@@ -101,7 +101,7 @@ services:
       - "host.docker.internal:host-gateway"
     healthcheck:
       test:
-        ["CMD-SHELL", "wget -q -O /dev/null http://localhost:$${PORT:-8080}/api/config/basic"]
+        ["CMD-SHELL", "wget -q -O /dev/null http://localhost:$${PORT:-8080}/api/health"]
       interval: 10s
       timeout: 5s
       retries: 5

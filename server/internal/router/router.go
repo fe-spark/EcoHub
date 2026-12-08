@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"server/internal/admin"
+	"server/internal/admin/upgrade"
 	"server/internal/analytics"
 	"server/internal/config"
 	"server/internal/film"
@@ -61,6 +63,8 @@ func SetupRouter() *gin.Engine {
 
 	api := r.Group("/api")
 
+	api.GET(`/health`, healthCheckHandler)
+	api.HEAD(`/health`, healthCheckHandler)
 	api.GET(`/config/basic`, admin.ManageHd.SiteBasicConfig)
 	api.POST(`/login`, user.UserHd.Login)
 	api.POST(`/logout`, middleware.AuthToken(), user.UserHd.Logout)
@@ -376,13 +380,92 @@ func requestCarriesBody(r *http.Request) bool {
 	return r.ContentLength != 0
 }
 
+var (
+	serverNotReady atomic.Bool
+	serverStopping atomic.Bool
+)
+
+// MarkServerStarting 标记服务正处于启动初始化阶段（未就绪前由健康接口与维护中间件统一返回 503）。
+func MarkServerStarting() {
+	serverStopping.Store(false)
+	serverNotReady.Store(true)
+}
+
+// MarkServerReady 标记服务初始化与检索索引构建完毕，正式放行业务流量。
+func MarkServerReady() {
+	serverStopping.Store(false)
+	serverNotReady.Store(false)
+}
+
+// MarkServerStopping 标记服务正在优雅停机或重启切换中。
+func MarkServerStopping() {
+	serverStopping.Store(true)
+}
+
+// IsServerReady 返回服务进程是否已完成初始化且未处于停机阶段。
+func IsServerReady() bool {
+	return !serverNotReady.Load() && !serverStopping.Load()
+}
+
+func currentMaintenancePhase() string {
+	if serverStopping.Load() {
+		return "stopping"
+	}
+	if serverNotReady.Load() {
+		return "starting"
+	}
+	if upgrade.CurrentUpgradePhase() == "recreating" {
+		return "upgrading"
+	}
+	if siteops.ResetSvc.SiteMaintenanceActive() {
+		return "maintenance"
+	}
+	return "ready"
+}
+
+func healthCheckHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	phase := currentMaintenancePhase()
+	if phase != "ready" {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"code":        1,
+			"status":      "maintenance",
+			"ready":       false,
+			"maintenance": true,
+			"phase":       phase,
+			"msg":         "系统维护中，请稍后再试",
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"code":        0,
+		"status":      "ok",
+		"ready":       true,
+		"maintenance": false,
+		"phase":       "ready",
+		"msg":         "ok",
+	})
+}
+
 func maintenanceGuardMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		if path == "/api/health" {
+			c.Next()
+			return
+		}
+		if !IsServerReady() {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"code":  1,
+				"phase": currentMaintenancePhase(),
+				"msg":   "系统维护中，请稍后再试",
+			})
+			return
+		}
 		if !siteops.ResetSvc.SiteMaintenanceActive() {
 			c.Next()
 			return
 		}
-		path := c.Request.URL.Path
 		if path == "/api/config/basic" ||
 			path == "/api/manage/spider/clear" ||
 			path == "/api/manage/spider/clear/progress" ||
@@ -391,8 +474,9 @@ func maintenanceGuardMiddleware() gin.HandlerFunc {
 			return
 		}
 		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-			"code": 1,
-			"msg":  "系统维护中，请稍后再试",
+			"code":  1,
+			"phase": currentMaintenancePhase(),
+			"msg":   "系统维护中，请稍后再试",
 		})
 	}
 }

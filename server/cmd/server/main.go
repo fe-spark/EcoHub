@@ -99,19 +99,11 @@ func main() {
 
 func start() {
 	log.Printf("[Init] EcoHub server version=%s", config.Version)
+	router.MarkServerStarting()
 	bootstrap.Wire()
 
 	db.StartRedisHealthCheck()
 	db.StartMysqlHealthCheck()
-
-	if err := bootstrap.InitSvc.DefaultDataInit(); err != nil {
-		log.Fatalf("[Init] 初始化失败: %v", err)
-	}
-	if err := sourcecatalog.RefreshCollectSourceCatalog(); err != nil {
-		log.Fatalf("[Init] 采集站目录加载失败: %v", err)
-	}
-	upgrade.StartReleasePoller()
-	analytics.Start()
 
 	r := router.SetupRouter()
 	srv := &http.Server{
@@ -121,7 +113,30 @@ func start() {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		log.Fatalf("[Init] HTTP 监听失败: %v", err)
+	}
+	log.Printf("[Init] EcoHub HTTP server listening on :%s (initializing)", config.ListenerPort)
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("[Shutdown] HTTP 服务异常退出: %v", err)
+		}
+	}()
+
+	if err := bootstrap.InitSvc.DefaultDataInit(); err != nil {
+		log.Fatalf("[Init] 初始化失败: %v", err)
+	}
+	if err := sourcecatalog.RefreshCollectSourceCatalog(); err != nil {
+		log.Fatalf("[Init] 采集站目录加载失败: %v", err)
+	}
 	filmsnapshot.WaitActiveFilmSearchIndexBuilt()
+	router.MarkServerReady()
+	log.Printf("[Init] EcoHub server ready")
+
+	upgrade.StartReleasePoller()
+	analytics.Start()
+
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -135,24 +150,15 @@ func start() {
 			}
 		}
 	}()
-	ln, err := net.Listen("tcp", srv.Addr)
-	if err != nil {
-		log.Fatalf("[Init] HTTP 监听失败: %v", err)
-	}
-	log.Printf("[Init] EcoHub HTTP server listening on :%s", config.ListenerPort)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 	catalog.StartCrossSourceBackgroundTasks(bgCtx, collect.IsCollecting)
-	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("[Shutdown] HTTP 服务异常退出: %v", err)
-		}
-	}()
 
 	// 退出信号
 	stopCh := make(chan os.Signal, 1)
 	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
 	<-stopCh
+	router.MarkServerStopping()
 	bgCancel()
 	log.Printf("[Shutdown] 收到退出信号，开始快速退出")
 

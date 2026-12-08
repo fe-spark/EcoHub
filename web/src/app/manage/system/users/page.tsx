@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { serverGet } from "@/lib/server-api";
+import { isServerUnavailableError, serverGet } from "@/lib/server-api";
 import UsersPageView from "./view";
 
 export default async function UsersPage() {
@@ -11,7 +11,10 @@ export default async function UsersPage() {
       Cookie: cookieStore.toString(),
     });
     isAdmin = response.code === 0 && Boolean(response.data?.isAdmin);
-  } catch {
+  } catch (error) {
+    if (isServerUnavailableError(error)) {
+      return <UsersPageView />;
+    }
     isAdmin = false;
   }
   if (!isAdmin) {

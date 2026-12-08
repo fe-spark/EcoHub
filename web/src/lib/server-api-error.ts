@@ -32,6 +32,12 @@ export function isServerUnauthorizedError(error: unknown): boolean {
   return error.status === 403 && Boolean(error.payload?.private_access);
 }
 
+export function isServerUnavailableError(error: unknown): boolean {
+  if (!(error instanceof ServerApiError)) return false;
+  if (error.isNetworkError) return true;
+  return error.status === 502 || error.status === 503 || error.status === 504;
+}
+
 export function buildHttpServerApiError(
   status: number,
   statusText: string,

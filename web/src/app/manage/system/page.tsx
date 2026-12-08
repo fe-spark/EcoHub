@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { serverGet } from "@/lib/server-api";
+import { isServerUnavailableError, serverGet } from "@/lib/server-api";
 
 interface SystemRedirectPageProps {
   searchParams?: Promise<{ tab?: string }>;
@@ -16,7 +16,10 @@ export default async function SystemRedirectPage({ searchParams }: SystemRedirec
       Cookie: cookieStore.toString(),
     });
     isAdmin = response.code === 0 && Boolean(response.data?.isAdmin);
-  } catch {
+  } catch (error) {
+    if (isServerUnavailableError(error)) {
+      return null;
+    }
     isAdmin = false;
   }
 

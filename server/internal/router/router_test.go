@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"server/internal/config"
 	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/siteops"
 	"server/internal/user"
 	"server/internal/utils"
 
@@ -277,4 +279,62 @@ func TestGETWithoutBodySurvivesReadDeadline(t *testing.T) {
 	// 首次慢 GET 超过 readTimeout 不触发取消，且后续复用同一 Keep-Alive 连接也不受影响
 	assertOK(srv.URL + "/api/film/danmaku")
 	assertOK(srv.URL + "/api/film/danmaku?fast=1")
+}
+
+func TestRouterHealthAndMaintenanceGate(t *testing.T) {
+	t.Cleanup(func() { MarkServerReady() })
+
+	r := SetupRouter()
+	doReq := func(method, path string) (*httptest.ResponseRecorder, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var payload map[string]any
+		if w.Body.Len() > 0 {
+			_ = json.Unmarshal(w.Body.Bytes(), &payload)
+		}
+		return w, payload
+	}
+
+	// 1. 启动初始化未完成前，/api/health 与所有业务路由均返回 503
+	MarkServerStarting()
+	wHealth, bodyHealth := doReq(http.MethodGet, "/api/health")
+	if wHealth.Code != http.StatusServiceUnavailable || bodyHealth["phase"] != "starting" || bodyHealth["ready"] != false {
+		t.Fatalf("starting /api/health got status=%d body=%v", wHealth.Code, bodyHealth)
+	}
+	if wBasic, _ := doReq(http.MethodGet, "/api/config/basic"); wBasic.Code != http.StatusServiceUnavailable {
+		t.Fatalf("starting /api/config/basic should return 503, got %d", wBasic.Code)
+	}
+
+	// 2. 初始化就绪后，GET/HEAD /api/health 返回 200
+	MarkServerReady()
+	wReady, bodyReady := doReq(http.MethodGet, "/api/health")
+	if wReady.Code != http.StatusOK || bodyReady["phase"] != "ready" || bodyReady["ready"] != true {
+		t.Fatalf("ready /api/health got status=%d body=%v", wReady.Code, bodyReady)
+	}
+	if wHead, _ := doReq(http.MethodHead, "/api/health"); wHead.Code != http.StatusOK {
+		t.Fatalf("ready HEAD /api/health want 200, got %d", wHead.Code)
+	}
+
+	// 3. 运行期维护锁激活时，/api/health 返回 503 maintenance 且拦截业务路由
+	unlock, ok := siteops.TryLockSiteMaintenance()
+	if !ok {
+		t.Fatal("failed to lock site maintenance")
+	}
+	wMaint, bodyMaint := doReq(http.MethodGet, "/api/health")
+	if wMaint.Code != http.StatusServiceUnavailable || bodyMaint["phase"] != "maintenance" {
+		t.Fatalf("maintenance /api/health got status=%d body=%v", wMaint.Code, bodyMaint)
+	}
+	if wHome, _ := doReq(http.MethodGet, "/api/home"); wHome.Code != http.StatusServiceUnavailable {
+		t.Fatalf("maintenance /api/home should return 503, got %d", wHome.Code)
+	}
+	unlock()
+
+	// 4. 优雅退出阶段，/api/health 返回 503 stopping
+	MarkServerStopping()
+	wStop, bodyStop := doReq(http.MethodGet, "/api/health")
+	if wStop.Code != http.StatusServiceUnavailable || bodyStop["phase"] != "stopping" {
+		t.Fatalf("stopping /api/health got status=%d body=%v", wStop.Code, bodyStop)
+	}
 }

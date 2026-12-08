@@ -2,8 +2,8 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Result } from "antd";
-import { ApiGet } from "@/lib/client-api";
+import { Result, Spin } from "antd";
+import { ApiGet, SITE_MAINTENANCE_EVENT } from "@/lib/client-api";
 import AppLoading from "@/components/public/Loading";
 import type { TipConfig } from "@/lib/tip";
 import type { NoticeConfig } from "@/lib/notice";
@@ -46,37 +46,84 @@ export default function SiteGuard({
   children,
   initialConfig,
   initialHasAuth = false,
+  initialBackendDown = false,
 }: {
   children: React.ReactNode;
   initialConfig: SiteConfig | null;
   initialHasAuth?: boolean;
+  initialBackendDown?: boolean;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const [config, setConfig] = useState<SiteConfig | null>(initialConfig);
-  const [loading, setLoading] = useState(!initialConfig);
+  const [loading, setLoading] = useState(!initialConfig && !initialBackendDown);
   const [hasAuth, setHasAuth] = useState(initialHasAuth);
+  const [backendDown, setBackendDown] = useState(initialBackendDown);
 
   useEffect(() => {
     setHasAuth(initialHasAuth);
   }, [initialHasAuth]);
+
+  useEffect(() => {
+    if (initialBackendDown) {
+      setBackendDown(true);
+      setLoading(false);
+    }
+  }, [initialBackendDown]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleMaintenance = () => {
+      setBackendDown(true);
+      setLoading(false);
+    };
+    window.addEventListener(SITE_MAINTENANCE_EVENT, handleMaintenance);
+    return () => {
+      window.removeEventListener(SITE_MAINTENANCE_EVENT, handleMaintenance);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!backendDown || typeof window === "undefined") return;
+    let cancelled = false;
+    const probe = async () => {
+      try {
+        const resp = await fetch("/api/health", { cache: "no-store" });
+        if (!cancelled && resp.ok) {
+          window.location.reload();
+        }
+      } catch {
+        // 服务恢复中
+      }
+    };
+    const timer = window.setInterval(() => {
+      void probe();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [backendDown]);
 
   const fetchConfig = async () => {
     try {
       const resp = await ApiGet("/config/basic");
       if (resp.code === 0) {
         setConfig(resp.data);
+        setBackendDown(false);
       }
+    } catch {
+      setBackendDown(true);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!initialConfig) {
+    if (!initialConfig && !initialBackendDown) {
       void fetchConfig();
     }
-  }, [initialConfig]);
+  }, [initialConfig, initialBackendDown]);
 
   // 页面类型判断
   const isManagePage = pathname.startsWith("/manage");
@@ -86,12 +133,24 @@ export default function SiteGuard({
   const isPrivateRequired = Boolean(config?.privateAccess);
 
   useEffect(() => {
-    if (!loading && isPrivateRequired && !hasAuth && !isManagePage && !isLoginPage) {
+    if (!loading && !backendDown && isPrivateRequired && !hasAuth && !isManagePage && !isLoginPage) {
       const query = typeof window !== "undefined" ? window.location.search : "";
       const target = encodeURIComponent(pathname + query);
       router.replace(`/login?redirect=${target}`);
     }
-  }, [loading, isPrivateRequired, hasAuth, isManagePage, isLoginPage, pathname, router]);
+  }, [loading, backendDown, isPrivateRequired, hasAuth, isManagePage, isLoginPage, pathname, router]);
+
+  if (backendDown) {
+    return (
+      <div style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+        <Result
+          status="warning"
+          title="系统维护中"
+          extra={<Spin />}
+        />
+      </div>
+    );
+  }
 
   if (loading || (isPrivateRequired && !hasAuth && !isManagePage && !isLoginPage)) {
     return (
@@ -113,7 +172,7 @@ export default function SiteGuard({
         <Result
           status="warning"
           title="网站维护中"
-          subTitle={config.hint || "由于系统维护工作，本站暂时无法访问，请稍后再试。"}
+          subTitle={config.hint || undefined}
         />
       </div>
     );

@@ -42,6 +42,12 @@ func currentUpgradeState() upgradeState {
 	return upgradeState{Phase: phase, Error: errMsg}
 }
 
+// CurrentUpgradePhase 返回当前在线升级阶段（idle / pulling / recreating / done / failed）。
+func CurrentUpgradePhase() string {
+	phase, _ := upgradePhase.Load().(string)
+	return phase
+}
+
 func setUpgradeState(phase, errMsg string) {
 	upgradePhase.Store(phase)
 	upgradeErr.Store(errMsg)

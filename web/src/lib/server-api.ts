@@ -8,9 +8,15 @@ import {
   buildLoginRedirectTarget,
   getPublicServerErrorMessage,
   isServerUnauthorizedError,
+  isServerUnavailableError,
 } from "@/lib/server-api-error";
 
-export { ServerApiError, getPublicServerErrorMessage, isServerUnauthorizedError };
+export {
+  ServerApiError,
+  getPublicServerErrorMessage,
+  isServerUnauthorizedError,
+  isServerUnavailableError,
+};
 
 export interface ApiResponse<T = any> {
   code: number;
