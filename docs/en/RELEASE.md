@@ -1,13 +1,13 @@
-Pre-release **v3.2.16-beta.4**, image `ghcr.io/fe-spark/ecohub:v3.2.16-beta.4`. Hyphenated pre-release tags never move `:latest`; the latest formal release remains v3.2.15 below.
+Pre-release **v3.2.16-beta.5**, image `ghcr.io/fe-spark/ecohub:v3.2.16-beta.5`. Hyphenated pre-release tags never move `:latest`; the latest formal release remains v3.2.15 below.
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
 
 ### Upgrade notes
 
-- Testing install: set `ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.16-beta.4` in your install directory, then run `docker compose pull && docker compose up -d`.
+- Testing install: set `ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.2.16-beta.5` in your install directory, then run `docker compose pull && docker compose up -d`.
 - v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
 
-### v3.2.16-beta.4 changes
+### v3.2.16-beta.5 changes
 
 - **Cross-source film import**: allow searching enabled peer sources from the admin film drawer, previewing source-specific lines and metadata, checking duplicates on the target primary source, and importing without mutating origin records.
 - **Auto-follow sync & manual sync**: optionally follow upstream collection updates for selected lines and remarks, auto-disable auto-sync when lines are manually edited, and support on-demand upstream sync in the editor.
@@ -16,6 +16,7 @@ Pre-release **v3.2.16-beta.4**, image `ghcr.io/fe-spark/ecohub:v3.2.16-beta.4`. 
 - **Playback episode list UX**: refine short episode label detection for grid/list layout switching and constrain episode list max height in theater and mobile views.
 - **Danmaku cancellation fix**: apply request read deadlines only to requests carrying a body to prevent long-running requests from canceling Keep-Alive connection contexts, and mark danmaku responses no-store.
 - **Non-blocking index & FTS backfill**: serialize online index creation with throttled FTS backfill, cap DDL metadata lock wait timeout, and run post-index sync replay on a long-timeout session.
+- **Real-time streamed picker & UX alignment**: key cross-source search cache by global write version for immediate invalidation, remove truncation caps on SQL cursor fallback, support in-memory single-ASCII matching on primary source, unify `FilmPicker` to search-first with manual load-more, and adjust the daily updates play button layout.
 
 ---
 
