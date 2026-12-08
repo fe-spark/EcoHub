@@ -646,3 +646,22 @@ func TestReplayPendingCrossImportedFilms_ReplaysSkippedOrigins(t *testing.T) {
 		t.Fatalf("expected 2 episodes / 第2集, got %+v", pl)
 	}
 }
+
+func TestClearPendingCrossSyncBySource_DropsQueuedOrigins(t *testing.T) {
+	t.Cleanup(func() { drainPendingCrossSync() })
+	drainPendingCrossSync()
+
+	enqueuePendingCrossSyncMap(map[string][]int64{
+		"src2": {888, 889},
+		"src3": {999},
+	})
+	ClearPendingCrossSyncBySource("src2")
+
+	left := drainPendingCrossSync()
+	if _, exists := left["src2"]; exists {
+		t.Fatalf("expected src2 cleared from pending cross sync, got %v", left)
+	}
+	if len(left["src3"]) != 1 || left["src3"][0] != 999 {
+		t.Fatalf("expected src3 preserved in pending cross sync, got %v", left)
+	}
+}

@@ -180,6 +180,10 @@ func collectSingleFilm(ids string) {
 			}
 		}
 	}
+	if len(targets) == 0 {
+		log.Printf("[Spider] CollectSingleFilm: 未找到可用的源站映射 mid=%d，跳过", globalMid)
+		return
+	}
 	// 令牌在占用那一刻拿到并交给批次，不在建批次时再现读。
 	targets, tokens := occupyCollectSourcesWithTokens(targets, "单片更新")
 	if len(targets) == 0 {

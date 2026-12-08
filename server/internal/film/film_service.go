@@ -289,16 +289,40 @@ func (s *FilmService) DeletePrimaryFilms(ids []int64, sourceID string) error {
 
 // RefreshPrimaryFilms 校验影片属于当前主站后异步启动采集更新。校验与派发在同一互斥锁内完成，消除切主 TOCTOU。
 func (s *FilmService) RefreshPrimaryFilms(ids []int64, sourceID string) error {
-	return snapshot.WithPrimaryMutation(func(_ bool) error {
+	_, _, err := s.RefreshPrimaryFilmsWithFilter(ids, sourceID)
+	return err
+}
+
+// RefreshPrimaryFilmsWithFilter 校验影片属于当前主站且具备可用采集来源后异步派发采集更新。
+func (s *FilmService) RefreshPrimaryFilmsWithFilter(ids []int64, sourceID string) (int, int, error) {
+	var refreshedCount, skippedCount int
+	err := snapshot.WithPrimaryMutation(func(_ bool) error {
 		if _, err := validatePrimaryFilmIDs(ids, sourceID); err != nil {
 			return err
 		}
 		if OnRefreshFilms == nil {
 			return errors.New("采集刷新钩子未初始化")
 		}
-		OnRefreshFilms(ids)
+		clean := snapshot.NormalizeSnapshotMIDs(ids)
+		refreshableMap, err := snapshot.ResolveRefreshableMIDs(clean)
+		if err != nil {
+			return err
+		}
+		refreshableIDs := make([]int64, 0, len(clean))
+		for _, id := range clean {
+			if refreshableMap[id] {
+				refreshableIDs = append(refreshableIDs, id)
+			}
+		}
+		if len(refreshableIDs) == 0 {
+			return errors.New("无可用采集来源")
+		}
+		refreshedCount = len(refreshableIDs)
+		skippedCount = len(clean) - refreshedCount
+		OnRefreshFilms(refreshableIDs)
 		return nil
 	})
+	return refreshedCount, skippedCount, err
 }
 
 // ClassTreeScope 分类管理的树和站点选项。

@@ -260,21 +260,32 @@ func (h *FilmHandler) FilmRefresh(c *gin.Context) {
 		return
 	}
 	cleanIds := make([]int64, 0, len(req.Ids))
+	seenIds := make(map[int64]struct{}, len(req.Ids))
 	for _, id := range req.Ids {
-		if id > 0 {
-			cleanIds = append(cleanIds, id)
+		if id <= 0 {
+			continue
 		}
+		if _, ok := seenIds[id]; ok {
+			continue
+		}
+		seenIds[id] = struct{}{}
+		cleanIds = append(cleanIds, id)
 	}
 	if len(cleanIds) == 0 {
 		dto.Failed("缺少影片 ID", c)
 		return
 	}
-	if err := FilmSvc.RefreshPrimaryFilms(cleanIds, req.SourceId); err != nil {
+	refreshedCount, skippedCount, err := FilmSvc.RefreshPrimaryFilmsWithFilter(cleanIds, req.SourceId)
+	if err != nil {
 		if errors.Is(err, sourcecatalog.ErrPrimaryMismatch) {
 			dto.PrimaryMismatch(c)
 			return
 		}
 		dto.Failed(err.Error(), c)
+		return
+	}
+	if skippedCount > 0 {
+		dto.SuccessOnlyMsg(fmt.Sprintf("已开启 %d 部更新（跳过 %d 部无来源）", refreshedCount, skippedCount), c)
 		return
 	}
 	dto.SuccessOnlyMsg("更新任务已开启", c)

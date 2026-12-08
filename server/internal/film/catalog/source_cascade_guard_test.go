@@ -89,6 +89,27 @@ func TestAssertSourceDataCleanedTx_CatchesRemainingData(t *testing.T) {
 	}
 	gdb.Delete(mapping)
 
+	// 4.5. 残留跨站导入追随绑定时阻断
+	imported := &model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{
+			Mid:             904,
+			FirstSourceId:   "other_primary",
+			ImportSourceId:  srcID,
+			ImportSourceMid: 901,
+		},
+		FilmIndexContent: model.FilmIndexContent{Name: "跨站导入片"},
+	}
+	if err := gdb.Create(imported).Error; err != nil {
+		t.Fatal(err)
+	}
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		return AssertSourceDataCleanedTx(tx, srcID)
+	})
+	if err == nil || !contains(err.Error(), "跨站导入追随数据未清理完毕") {
+		t.Fatalf("expected cross-import tracking guard error, got %v", err)
+	}
+	gdb.Unscoped().Delete(imported)
+
 	// 5. 清理完毕后通过
 	if err := gdb.Transaction(func(tx *gorm.DB) error {
 		return AssertSourceDataCleanedTx(tx, srcID)

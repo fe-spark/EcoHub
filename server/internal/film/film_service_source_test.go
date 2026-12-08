@@ -600,6 +600,16 @@ func TestFilmService_RefreshPrimaryFilms_HookGuard(t *testing.T) {
 		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 601, FirstSourceId: "src1"},
 		FilmIndexContent:  model.FilmIndexContent{Name: "测试影片"},
 	})
+	gdb.Create(&model.MovieSourceMapping{
+		GlobalMid: 601, SourceId: "src1", SourceMid: 60101,
+	})
+	gdb.Create(&model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 602, FirstSourceId: "src1"},
+		FilmIndexContent:  model.FilmIndexContent{Name: "纯自建无来源影片"},
+	})
+	gdb.Create(&model.MovieSourceMapping{
+		GlobalMid: 602, SourceId: "src1", SourceMid: -602,
+	})
 	_ = sourcecatalog.RefreshCollectSourceCatalog()
 
 	prev := OnRefreshFilms
@@ -618,5 +628,20 @@ func TestFilmService_RefreshPrimaryFilms_HookGuard(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != 601 {
 		t.Fatalf("expected hook called with [601], got %+v", got)
+	}
+
+	// 纯自建或已失去源站的影片不可触发刷新
+	got = nil
+	if err := srv.RefreshPrimaryFilms([]int64{602}, "src1"); err == nil {
+		t.Fatal("expected RefreshPrimaryFilms to reject manual/sourceless film 602")
+	}
+	if len(got) != 0 {
+		t.Fatalf("hook should not be called for sourceless film, got %+v", got)
+	}
+
+	// 混合批量仅派发可用采集源的影片，跳过无来源影片
+	refreshed, skipped, err := srv.RefreshPrimaryFilmsWithFilter([]int64{601, 602}, "src1")
+	if err != nil || refreshed != 1 || skipped != 1 || len(got) != 1 || got[0] != 601 {
+		t.Fatalf("unexpected mixed refresh result: refreshed=%d skipped=%d got=%v err=%v", refreshed, skipped, got, err)
 	}
 }

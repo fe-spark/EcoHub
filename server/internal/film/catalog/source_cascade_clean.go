@@ -222,6 +222,9 @@ func CleanSourceDataBatchedWithProgress(id string, onProgress func(deletedFilms 
 		}
 	}
 	flushProgress()
+	if err := clearCrossImportBindingsBySource(session, id); err != nil {
+		return allOwned, wrapPartialCleanErr(len(allOwned), err)
+	}
 	if err := deleteBySourceWithSession(session, &model.FilmSourcePlaylist{}, model.TableFilmSourcePlaylist, "source_id", id); err != nil {
 		return allOwned, wrapPartialCleanErr(len(allOwned), err)
 	}
@@ -275,6 +278,23 @@ func AssertSourceDataCleanedTx(tx *gorm.DB, sourceID string) error {
 	if count > 0 {
 		return fmt.Errorf("采集站影片映射未清理完毕（剩余 %d 条），保留站点以供重试", count)
 	}
+	if tx.Migrator().HasColumn(&model.FilmIndex{}, "import_source_id") {
+		isMySQL := tx.Dialector != nil && tx.Dialector.Name() == "mysql"
+		if !isMySQL || hasImportOriginPrefixIndex(tx) {
+			tableRef := model.TableFilmIndex
+			if isMySQL {
+				tableRef += " USE INDEX (`" + model.FilmIndexImportOriginIndex + "`)"
+			}
+			if err := tx.Table(tableRef).Where("import_source_id = ?", sourceID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return fmt.Errorf("跨站导入追随数据未清理完毕（剩余 %d 条），保留站点以供重试", count)
+			}
+		} else {
+			log.Printf("[Spider] 索引 %s 尚未以 import_source_id 就绪，跳过删站终态事务 COUNT(*) 防全表阻塞 source_id=%s", model.FilmIndexImportOriginIndex, sourceID)
+		}
+	}
 	return nil
 }
 
@@ -285,6 +305,123 @@ func DeleteBySourceBatched(modelPtr any, tableName, col, sourceID string) error 
 	session := newLongCleanSession()
 	defer session.close()
 	return deleteBySourceWithSession(session, modelPtr, tableName, col, sourceID)
+}
+
+func hasImportOriginPrefixIndex(conn *gorm.DB) bool {
+	if conn == nil || conn.Dialector == nil || conn.Dialector.Name() != "mysql" {
+		return false
+	}
+	col, err := mysqlIndexFirstCol(conn, model.TableFilmIndex, model.FilmIndexImportOriginIndex)
+	return err == nil && col == "import_source_id"
+}
+
+var clearCrossImportFieldMap = map[string]any{
+	"import_source_id":  "",
+	"import_source_mid": 0,
+	"import_auto_sync":  false,
+	"import_sync_lines": "",
+}
+
+func clearCrossImportBindingsBySource(session *longCleanSession, sourceID string) error {
+	sourceID = strings.TrimSpace(sourceID)
+	if session == nil || session.db == nil || sourceID == "" {
+		return nil
+	}
+	if !session.db.Migrator().HasTable(&model.FilmIndex{}) ||
+		!session.db.Migrator().HasColumn(&model.FilmIndex{}, "import_source_id") {
+		return nil
+	}
+	if session.db.Dialector == nil || session.db.Dialector.Name() != "mysql" {
+		return session.db.Unscoped().Model(&model.FilmIndex{}).
+			Where("import_source_id = ?", sourceID).
+			Updates(clearCrossImportFieldMap).Error
+	}
+	if !hasImportOriginPrefixIndex(session.db) {
+		return clearCrossImportBindingsByPrimaryCursor(session, sourceID)
+	}
+	batchCtrl := newAdaptiveBatchControl(sourceCleanRowBatch, sourceCleanRowMinBatch, 500, 50)
+	query := "UPDATE " + model.TableFilmIndex +
+		" USE INDEX (`" + model.FilmIndexImportOriginIndex + "`)" +
+		" SET import_source_id = '', import_source_mid = 0, import_auto_sync = 0, import_sync_lines = ''" +
+		" WHERE import_source_id = ? LIMIT ?"
+	totalCleared := int64(0)
+	for {
+		res := session.db.Exec(query, sourceID, batchCtrl.size)
+		err := res.Error
+		rowsAffected := res.RowsAffected
+		if err != nil {
+			if batchCtrl.handleRetryableErr(batchCtrl.size, err, session.reopen, func(oldSize, newSize int) {
+				log.Printf("[Spider] 分批解绑跨站追随数据触发降批重试: 原批次=%d 新批次=%d (source_id=%s, err=%v)", oldSize, newSize, sourceID, err)
+			}) {
+				continue
+			}
+			return err
+		}
+		totalCleared += rowsAffected
+		if rowsAffected < int64(batchCtrl.size) {
+			break
+		}
+		batchCtrl.recordSuccess()
+	}
+	if totalCleared > 0 {
+		log.Printf("[Spider] 分批解绑跨站追随数据完成 source_id=%s 共清理 %d 条", sourceID, totalCleared)
+	}
+	return nil
+}
+
+// clearCrossImportBindingsByPrimaryCursor 当 idx_film_index_import_origin 尚未就绪时，按主键只读分窗筛选并用 mid 点更新，避免全表加锁阻塞写入。
+func clearCrossImportBindingsByPrimaryCursor(session *longCleanSession, sourceID string) error {
+	scanCtrl := newAdaptiveBatchControl(sourceCleanPluckWindow, 200, 2000, 200)
+	var cursor int64
+	totalCleared := int64(0)
+	for {
+		var rows []struct {
+			Mid            int64
+			ImportSourceId string
+		}
+		err := session.db.Unscoped().Model(&model.FilmIndex{}).
+			Select("mid, import_source_id").
+			Where("mid > ?", cursor).
+			Order("mid ASC").
+			Limit(scanCtrl.size).
+			Find(&rows).Error
+		if err != nil {
+			if scanCtrl.handleRetryableErr(scanCtrl.size, err, session.reopen, func(oldSize, newSize int) {
+				log.Printf("[Spider] 游标扫描跨站追随数据降窗重试: 原窗口=%d 新窗口=%d (source_id=%s, err=%v)", oldSize, newSize, sourceID, err)
+			}) {
+				continue
+			}
+			return err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		cursor = rows[len(rows)-1].Mid
+		scanCtrl.recordSuccess()
+
+		matched := make([]int64, 0)
+		for _, r := range rows {
+			if strings.TrimSpace(r.ImportSourceId) == sourceID {
+				matched = append(matched, r.Mid)
+			}
+		}
+		for i := 0; i < len(matched); i += 200 {
+			chunk := matched[i:min(i+200, len(matched))]
+			if upErr := session.db.Unscoped().Model(&model.FilmIndex{}).
+				Where("mid IN ? AND import_source_id = ?", chunk, sourceID).
+				Updates(clearCrossImportFieldMap).Error; upErr != nil {
+				return upErr
+			}
+			totalCleared += int64(len(chunk))
+		}
+		if len(rows) < scanCtrl.size {
+			break
+		}
+	}
+	if totalCleared > 0 {
+		log.Printf("[Spider] 主键游标解绑跨站追随数据完成 source_id=%s 共清理 %d 条", sourceID, totalCleared)
+	}
+	return nil
 }
 
 func deleteBySourceWithSession(session *longCleanSession, modelPtr any, tableName, col, sourceID string) error {

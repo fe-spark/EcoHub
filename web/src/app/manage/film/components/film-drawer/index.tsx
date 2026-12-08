@@ -763,8 +763,11 @@ export default function FilmDrawer({
         allowSourceSwitch
         excludeSourceId={primaryId}
         targetSourceId={primaryId}
-        confirmText="下一步"
-        onCancel={() => setImportPickerOpen(false)}
+        onCancel={() => {
+          if (!importModalOpen) {
+            setImportPickerOpen(false);
+          }
+        }}
         onSelect={(film) => void handleSelectCrossFilm(film)}
       />
 

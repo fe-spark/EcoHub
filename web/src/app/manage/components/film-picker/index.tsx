@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Input, Select, Button, Tag, Typography, Flex, Space, Table } from "antd";
+import { Modal, Input, Select, Button, Tag, Typography, Space, Table } from "antd";
 import { SearchOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import axios from "axios";
 import { ApiGet } from "@/lib/client-api";
@@ -29,7 +29,6 @@ interface FilmPickerProps {
   sourceOptions?: BannerSourceOption[];
   /** 需要排除的站点 ID（如新建导入时默认排除当前主站）。 */
   excludeSourceId?: string;
-  confirmText?: string;
   onCancel: () => void;
   onSelect: (film: FilmOption) => void;
 }
@@ -43,7 +42,6 @@ export default function FilmPicker({
   allowSourceSwitch = false,
   sourceOptions,
   excludeSourceId,
-  confirmText = "确定选择",
   onCancel,
   onSelect,
 }: FilmPickerProps) {
@@ -305,12 +303,6 @@ export default function FilmPicker({
     }
   };
 
-  const handleConfirm = () => {
-    if (selectedFilm) {
-      onSelect({ ...selectedFilm, sourceId: selectedFilm.sourceId || activeSourceId });
-    }
-  };
-
   const targetSourceName = useMemo(() => {
     if (!effectiveTargetId) return "";
     const found = (sourceOptions || fetchedSources).find((s) => s.id === effectiveTargetId);
@@ -326,18 +318,7 @@ export default function FilmPicker({
     [availableSources, primaryId],
   );
 
-  const columns = useMemo(
-    () =>
-      buildFilmPickerColumns({
-        activeId,
-        activeSourceId,
-        onChoose: (chosen) => {
-          setSelectedFilm(chosen);
-          onSelect(chosen);
-        },
-      }),
-    [activeId, activeSourceId, onSelect],
-  );
+  const columns = useMemo(() => buildFilmPickerColumns(), []);
 
   return (
     <Modal
@@ -360,23 +341,11 @@ export default function FilmPicker({
       footer={
         <div className={styles.footerContainer}>
           <div style={{ minWidth: 0 }}>
-            {selectedFilm ? (
-              <Flex align="center" gap={6}>
-                <Text type="secondary" style={{ fontSize: 13, flexShrink: 0 }}>已选：</Text>
-                <Tag color="orange" style={{ margin: 0, fontSize: 12 }}>
-                  {selectedFilm.name} ({[selectedFilm.cName, selectedFilm.year].filter(Boolean).join(" · ")})
-                </Tag>
-              </Flex>
-            ) : keywordHint ? (
+            {keywordHint ? (
               <Text type="warning" style={{ fontSize: 12 }}>{keywordHint}</Text>
             ) : null}
           </div>
-          <Space size={8}>
-            <Button onClick={onCancel}>取消</Button>
-            <Button type="primary" disabled={!selectedFilm} onClick={handleConfirm}>
-              {confirmText}
-            </Button>
-          </Space>
+          <Button onClick={onCancel}>取消</Button>
         </div>
       }
       destroyOnHidden
@@ -421,18 +390,13 @@ export default function FilmPicker({
           loading={loading}
           scroll={{ y: 380 }}
           locale={{ emptyText: searchError || (hasSearched ? "未找到相关影片" : "输入片名点击搜索") }}
-          rowSelection={{
-            type: "radio",
-            selectedRowKeys: activeId ? [activeId] : [],
-            onChange: (_keys, rows) => {
-              if (rows[0]) {
-                setSelectedFilm({ ...rows[0], sourceId: rows[0].sourceId || activeSourceId });
-              }
-            },
-          }}
+          rowClassName={(record) => (Number(activeId) === Number(record.id) ? styles.selectedRow : "")}
           onRow={(record) => ({
-            onClick: () => setSelectedFilm({ ...record, sourceId: record.sourceId || activeSourceId }),
-            onDoubleClick: () => onSelect({ ...record, sourceId: record.sourceId || activeSourceId }),
+            onClick: () => {
+              const chosen = { ...record, sourceId: record.sourceId || activeSourceId };
+              setSelectedFilm(chosen);
+              onSelect(chosen);
+            },
             style: { cursor: "pointer" },
           })}
           summary={
@@ -440,7 +404,7 @@ export default function FilmPicker({
               ? () => (
                   <Table.Summary>
                     <Table.Summary.Row>
-                      <Table.Summary.Cell index={0} colSpan={columns.length + 1} className={styles.summaryCell}>
+                      <Table.Summary.Cell index={0} colSpan={columns.length} className={styles.summaryCell}>
                         <div className={styles.tableFooterMore}>
                           {(hasMore && nextCursor > 0) || loadingMore ? (
                             <Button size="small" loading={loadingMore} onClick={handleLoadMore}>

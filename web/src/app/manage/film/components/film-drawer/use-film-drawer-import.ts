@@ -70,7 +70,6 @@ export function useFilmDrawerImport({
     async (film: FilmOption) => {
       const srcId = String(film.sourceId || "").trim();
       if (!srcId || !film.id) return;
-      setImportPickerOpen(false);
       setImportPreview(null);
       setImportModalOpen(true);
       setImportLoading(true);
@@ -176,6 +175,7 @@ export function useFilmDrawerImport({
         sourceId: primaryId,
       });
       setImportModalOpen(false);
+      setImportPickerOpen(false);
       message.success(suggested ? "已带入表单" : "已带入表单，请选择分类");
     },
     [
@@ -196,6 +196,7 @@ export function useFilmDrawerImport({
   const handleUseDuplicate = useCallback(
     (dup: FilmImportDuplicate) => {
       setImportModalOpen(false);
+      setImportPickerOpen(false);
       if (dup.mid > 0 && onEditExistingFilm) {
         onEditExistingFilm(dup.mid);
       }

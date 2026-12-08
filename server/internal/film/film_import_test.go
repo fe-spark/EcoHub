@@ -14,6 +14,8 @@ import (
 	"server/internal/model"
 	"server/internal/sourcecatalog"
 	"server/internal/taxonomy"
+
+	"gorm.io/gorm"
 )
 
 func seedCrossImportEnv(t *testing.T) {
@@ -836,5 +838,188 @@ func TestPreviewFilmImport_MissingYearNameMatchIsConflict(t *testing.T) {
 	}
 	if len(previewD.Duplicates) != 1 || previewD.Duplicates[0].Mid != 2007 || previewD.Duplicates[0].MatchLevel != "exact" {
 		t.Fatalf("expected matching db_id without year to remain exact, got %+v", previewD.Duplicates)
+	}
+}
+
+func TestCrossImportedFilm_AutoSyncSurvivesPrimarySwitch(t *testing.T) {
+	seedCrossImportEnv(t)
+	srv := new(FilmService)
+	ctx := context.Background()
+
+	t.Cleanup(func() {
+		snapshot.ClearActiveFilmReadModel()
+	})
+
+	if err := db.Mdb.Create(&model.FilmSource{
+		Id: "src4", Name: "新主站四", Uri: "http://src4.test", State: true, Sort: 3,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := sourcecatalog.RefreshCollectSourceCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sourcecatalog.SetPrimarySourceID("src1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Mdb.Create(&model.MovieSourceMapping{GlobalMid: 888, SourceId: "src2", SourceMid: 50888}).Error; err != nil {
+		t.Fatal(err)
+	}
+	res, err := srv.ImportFilm(ctx, FilmImportReq{
+		ExpectedPrimaryId:    "src1",
+		SourceId:             "src2",
+		SourceMid:            888,
+		SelectedGroupIndices: []int{0},
+		SyncLineNames:        []string{"量子线"},
+		Cid:                  11,
+	})
+	if err != nil || !res.Imported || res.Mid <= 0 {
+		t.Fatalf("ImportFilm failed: res=%+v err=%v", res, err)
+	}
+
+	// 1. 切换主站到第三方站点 src4 后，src2 采集更新仍应追更旧主站 src1 名下的导入影片
+	if err := sourcecatalog.SetPrimarySourceID("src4"); err != nil {
+		t.Fatalf("switch primary to src4 failed: %v", err)
+	}
+	src2 := sourcecatalog.FindCollectSourceById("src2")
+	midsOut, err := writer.SaveCollectedPeerDetails(ctx, src2, 1, []model.MovieDetail{
+		{
+			Id:       50888,
+			Cid:      21,
+			Name:     "跨站动作大片",
+			PlayFrom: []string{"量子线"},
+			PlayList: [][]model.MovieUrlInfo{{
+				{Episode: "第1集", Link: "https://old.cdn.test/888-1.m3u8"},
+				{Episode: "第2集", Link: "https://old.cdn.test/888-2.m3u8"},
+			}},
+			MovieDescriptor: model.MovieDescriptor{UpdateTime: "2026-12-08 10:00:00"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("peer collect after switch to src4 failed: %v", err)
+	}
+	if len(midsOut.SyncedPrimary) != 1 || midsOut.SyncedPrimary[0] != res.Mid {
+		t.Fatalf("expected imported mid=%d synced after switch to src4, got %v", res.Mid, midsOut.SyncedPrimary)
+	}
+	var pl model.FilmSourcePlaylist
+	if err := db.Mdb.Where("mid = ? AND source_id = ? AND line_kind = ?", res.Mid, "src1", model.LineKindPlay).First(&pl).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pl.EpisodeCount != 2 || pl.LastEpisode != "第2集" {
+		t.Fatalf("expected 2 episodes on original primary src1, got %+v", pl)
+	}
+
+	// 2. 即使把源站 src2 本身切为当前主站，src2 更新时仍应追更旧主站 src1 的导入档案
+	if err := sourcecatalog.SetPrimarySourceID("src2"); err != nil {
+		t.Fatalf("switch primary to src2 failed: %v", err)
+	}
+	midsOut2, err := writer.SaveCollectedPeerDetails(ctx, src2, 1, []model.MovieDetail{
+		{
+			Id:       50888,
+			Cid:      21,
+			Name:     "跨站动作大片",
+			PlayFrom: []string{"量子线"},
+			PlayList: [][]model.MovieUrlInfo{{
+				{Episode: "第1集", Link: "https://old.cdn.test/888-1.m3u8"},
+				{Episode: "第2集", Link: "https://old.cdn.test/888-2.m3u8"},
+				{Episode: "第3集", Link: "https://old.cdn.test/888-3.m3u8"},
+			}},
+			MovieDescriptor: model.MovieDescriptor{UpdateTime: "2026-12-08 11:00:00"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("peer collect after switch to origin src2 failed: %v", err)
+	}
+	if len(midsOut2.SyncedPrimary) != 1 || midsOut2.SyncedPrimary[0] != res.Mid {
+		t.Fatalf("expected imported mid=%d synced when origin became primary, got %v", res.Mid, midsOut2.SyncedPrimary)
+	}
+	var idxRow model.FilmIndex
+	if err := db.Mdb.Where("mid = ?", res.Mid).First(&idxRow).Error; err != nil {
+		t.Fatal(err)
+	}
+	if idxRow.Remarks != "第3集" || idxRow.UpdateReason != "来源追更" {
+		t.Fatalf("expected Remarks=第3集 and UpdateReason=来源追更 on src1 film, got %+v", idxRow)
+	}
+}
+
+func TestCrossImportedFilm_OriginDeleteClearsTrackingButKeepsFilm(t *testing.T) {
+	seedCrossImportEnv(t)
+	srv := new(FilmService)
+	ctx := context.Background()
+
+	t.Cleanup(func() {
+		snapshot.ClearActiveFilmReadModel()
+	})
+
+	if err := sourcecatalog.SetPrimarySourceID("src1"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := srv.ImportFilm(ctx, FilmImportReq{
+		ExpectedPrimaryId:    "src1",
+		SourceId:             "src2",
+		SourceMid:            888,
+		SelectedGroupIndices: []int{0},
+		SyncLineNames:        []string{"量子线"},
+		Cid:                  11,
+	})
+	if err != nil || !res.Imported || res.Mid <= 0 {
+		t.Fatalf("ImportFilm failed: res=%+v err=%v", res, err)
+	}
+
+	if _, err := catalog.CleanSourceDataBatched("src2"); err != nil {
+		t.Fatalf("CleanSourceDataBatched src2 failed: %v", err)
+	}
+	if err := db.Mdb.Transaction(func(tx *gorm.DB) error {
+		return catalog.AssertSourceDataCleanedTx(tx, "src2")
+	}); err != nil {
+		t.Fatalf("AssertSourceDataCleanedTx should pass after clean, got %v", err)
+	}
+
+	// src2 原片已清理，但 src1 上导入的档案与播放线路完整保留，且追随字段已被重置
+	var originCount int64
+	db.Mdb.Unscoped().Model(&model.FilmIndex{}).Where("mid = ?", 888).Count(&originCount)
+	if originCount != 0 {
+		t.Fatalf("expected origin film mid=888 deleted, count=%d", originCount)
+	}
+
+	imported, err := FindFilmIndex(res.Mid)
+	if err != nil {
+		t.Fatalf("expected imported film mid=%d preserved on src1, got err=%v", res.Mid, err)
+	}
+	if imported.ImportSourceId != "" || imported.ImportSourceMid != 0 || imported.ImportAutoSync || imported.ImportSyncLines != "" {
+		t.Fatalf("expected cross-import tracking fields cleared, got %+v", imported)
+	}
+
+	var plCount int64
+	db.Mdb.Model(&model.FilmSourcePlaylist{}).Where("mid = ? AND source_id = ?", res.Mid, "src1").Count(&plCount)
+	if plCount == 0 {
+		t.Fatalf("expected imported film playlists preserved on src1")
+	}
+
+	detailVo, _, err := srv.GetStoredFilmDetail(int(res.Mid))
+	if err != nil {
+		t.Fatalf("GetStoredFilmDetail failed: %v", err)
+	}
+	if detailVo.ImportSourceId != "" || detailVo.ImportSourceAvailable || detailVo.ImportAutoSync {
+		t.Fatalf("expected detail response to drop deleted origin tracking, got %+v", detailVo)
+	}
+
+	// 验证删除来源站后：列表态 CanRefresh=false，且点击更新返回明确错误而不是悄然成功
+	refreshMap, err := snapshot.ResolveRefreshableMIDs([]int64{res.Mid})
+	if err != nil {
+		t.Fatalf("ResolveRefreshableMIDs failed: %v", err)
+	}
+	if refreshMap[res.Mid] {
+		t.Fatalf("expected CanRefresh=false after origin source deleted, got %v", refreshMap)
+	}
+	prevRefresh := OnRefreshFilms
+	t.Cleanup(func() { OnRefreshFilms = prevRefresh })
+	called := false
+	OnRefreshFilms = func(_ []int64) { called = true }
+	if err := srv.RefreshPrimaryFilms([]int64{res.Mid}, "src1"); err == nil {
+		t.Fatalf("expected RefreshPrimaryFilms to reject film whose origin source was deleted")
+	}
+	if called {
+		t.Fatalf("OnRefreshFilms must not fire when film has no available source")
 	}
 }

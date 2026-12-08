@@ -129,6 +129,17 @@ func drainPendingCrossSync() map[string][]int64 {
 	return out
 }
 
+// ClearPendingCrossSyncBySource 移除指定来源站待补追队列中的暂存记录（用于删站或清库）。
+func ClearPendingCrossSyncBySource(sourceID string) {
+	sourceID = strings.TrimSpace(sourceID)
+	if sourceID == "" {
+		return
+	}
+	pendingCrossSyncMu.Lock()
+	delete(pendingCrossSyncOrigins, sourceID)
+	pendingCrossSyncMu.Unlock()
+}
+
 func notePendingCrossSyncInContext(tx *gorm.DB, sourceID string, mids []int64) {
 	if tx == nil || tx.Statement == nil || tx.Statement.Context == nil {
 		return

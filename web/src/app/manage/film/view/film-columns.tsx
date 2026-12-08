@@ -25,6 +25,7 @@ const { Text } = Typography;
 export interface FilmItem {
   mid: number;
   sourceMid?: number;
+  canRefresh?: boolean;
   ID: number;
   name: string;
   cName: string;
@@ -161,18 +162,22 @@ export function useFilmColumns({
                 }
               />
             </Tooltip>
-            <Tooltip title="更新">
+            <Tooltip title={record.canRefresh === false ? "无可用来源" : "更新"}>
               <Button
                 type="primary"
                 shape="circle"
                 size="small"
-                style={{ background: "#52c41a", borderColor: "#52c41a" }}
+                style={
+                  canWrite && record.canRefresh !== false
+                    ? { background: "#52c41a", borderColor: "#52c41a" }
+                    : undefined
+                }
                 icon={
                   <ReloadOutlined
                     className={`${styles.syncIcon} ${syncingIds.includes(record.mid) ? styles.syncing : ""}`}
                   />
                 }
-                disabled={!canWrite}
+                disabled={!canWrite || record.canRefresh === false}
                 onClick={() => handleUpdateSingle(record.mid)}
               />
             </Tooltip>

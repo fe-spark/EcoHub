@@ -81,7 +81,7 @@ func buildSyncedPlaylists(mid int64, ownerSourceID string, lines []shared.Cleane
 	return buildPlaylistsFromDetail(mid, ownerSourceID, detail)
 }
 
-// syncCrossImportedFilmsTx 在原采集站批量/单片写库事务内，联动追更开启了 import_auto_sync 的主站导入影片线路与备注。
+// syncCrossImportedFilmsTx 在原采集站批量/单片写库事务内，联动追更所有归属站点上开启了 import_auto_sync 的导入影片线路与备注（不受主站切换影响）。
 func syncCrossImportedFilmsTx(
 	tx *gorm.DB,
 	originSource *model.FilmSource,
@@ -91,16 +91,16 @@ func syncCrossImportedFilmsTx(
 	if tx == nil || originSource == nil || strings.TrimSpace(originSource.Id) == "" || len(originMids) == 0 {
 		return nil, nil, nil
 	}
-	primaryID, err := primaryCollectSourceID(tx, sources)
-	if err != nil {
-		return nil, nil, err
-	}
-	if primaryID == "" || primaryID == originSource.Id {
-		return nil, nil, nil
-	}
 	cleanOrigins := uniqueMIDs(originMids)
 	if len(cleanOrigins) == 0 {
 		return nil, nil, nil
+	}
+
+	knownSources := make(map[string]struct{}, len(sources))
+	for _, s := range sources {
+		if id := strings.TrimSpace(s.Id); id != "" {
+			knownSources[id] = struct{}{}
+		}
 	}
 
 	filmFrom := model.TableFilmIndex
@@ -122,8 +122,8 @@ func syncCrossImportedFilmsTx(
 		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Select("mid, first_source_id, import_source_id, import_source_mid, import_auto_sync, import_sync_lines").
 		Where(
-			"deleted_at IS NULL AND import_source_id = ? AND import_source_mid IN ? AND first_source_id = ? AND import_auto_sync = ?",
-			originSource.Id, cleanOrigins, primaryID, true,
+			"deleted_at IS NULL AND import_source_id = ? AND import_source_mid IN ? AND import_auto_sync = ?",
+			originSource.Id, cleanOrigins, true,
 		).
 		Order("mid ASC").
 		Find(&targets).Error; err != nil {
@@ -146,8 +146,32 @@ func syncCrossImportedFilmsTx(
 
 	changedMids := make([]int64, 0, len(targets))
 	stampMids := make(map[int64]struct{}, len(targets))
+	missingSources := make(map[string]struct{})
 	for _, target := range targets {
-		if target.Mid <= 0 || !IsManualSourceFilm(tx, target.Mid, primaryID, target.FirstSourceId) {
+		ownerSourceID := strings.TrimSpace(target.FirstSourceId)
+		if target.Mid <= 0 || ownerSourceID == "" || ownerSourceID == originSource.Id {
+			continue
+		}
+		if ownerSourceID != "manual" {
+			if sourcecatalog.IsSourceDeleting(ownerSourceID) {
+				continue
+			}
+			if _, dead := missingSources[ownerSourceID]; dead {
+				continue
+			}
+			if _, ok := knownSources[ownerSourceID]; !ok {
+				var exists int64
+				if qErr := tx.Model(&model.FilmSource{}).Where("id = ?", ownerSourceID).Limit(1).Count(&exists).Error; qErr != nil {
+					return nil, nil, qErr
+				}
+				if exists == 0 {
+					missingSources[ownerSourceID] = struct{}{}
+					continue
+				}
+				knownSources[ownerSourceID] = struct{}{}
+			}
+		}
+		if !IsManualSourceFilm(tx, target.Mid, ownerSourceID, target.FirstSourceId) {
 			continue
 		}
 		cleaned := shared.CleanSourcePlayRows(originSource, rowsByOrigin[target.ImportSourceMid])
@@ -155,8 +179,8 @@ func syncCrossImportedFilmsTx(
 		if len(filtered) == 0 {
 			continue
 		}
-		newLines := buildSyncedPlaylists(target.Mid, primaryID, filtered)
-		linesChanged, playChanged, saveErr := saveStationPlaylistsTx(tx, target.Mid, primaryID, newLines)
+		newLines := buildSyncedPlaylists(target.Mid, ownerSourceID, filtered)
+		linesChanged, playChanged, saveErr := saveStationPlaylistsTx(tx, target.Mid, ownerSourceID, newLines)
 		if saveErr != nil {
 			return nil, nil, saveErr
 		}

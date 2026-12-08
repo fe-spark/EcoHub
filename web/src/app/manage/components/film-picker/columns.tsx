@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Button, Image as AntImage, Tag, Tooltip, Typography } from "antd";
+import { Image as AntImage, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { FALLBACK_IMG } from "@/lib/fallbackImg";
 import type { FilmOption } from "@/app/manage/banners/view/types";
@@ -9,17 +9,7 @@ import styles from "./index.module.less";
 
 const { Text } = Typography;
 
-interface BuildColumnsParams {
-  activeId?: number;
-  activeSourceId: string;
-  onChoose: (film: FilmOption) => void;
-}
-
-export function buildFilmPickerColumns({
-  activeId,
-  activeSourceId,
-  onChoose,
-}: BuildColumnsParams): ColumnsType<FilmOption> {
+export function buildFilmPickerColumns(): ColumnsType<FilmOption> {
   return [
     {
       title: "影片",
@@ -113,31 +103,6 @@ export function buildFilmPickerColumns({
         ) : (
           <Text type="secondary">-</Text>
         ),
-    },
-    {
-      title: "操作",
-      key: "action",
-      width: 76,
-      align: "center",
-      render: (_val, record) => {
-        const isSelected = Number(activeId) === Number(record.id);
-        const chosen: FilmOption = {
-          ...record,
-          sourceId: record.sourceId || activeSourceId,
-        };
-        return (
-          <Button
-            type={isSelected ? "primary" : "default"}
-            size="small"
-            onClick={(e) => {
-              e.stopPropagation();
-              onChoose(chosen);
-            }}
-          >
-            {isSelected ? "已选" : "选择"}
-          </Button>
-        );
-      },
     },
   ];
 }

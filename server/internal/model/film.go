@@ -234,6 +234,7 @@ type FilmIndex struct {
 	IsScraped         bool  `json:"isScraped" gorm:"-"`           // 是否已启用 TMDB 刮削（动态合成，不落库）
 	TmdbID            int64 `json:"tmdbId" gorm:"-"`              // TMDB 词条 ID（动态合成，不落库）
 	SourceMid         int64 `json:"sourceMid,omitempty" gorm:"-"` // 当前列表来源的源站 vod_id，只用于展示
+	CanRefresh        bool  `json:"canRefresh" gorm:"-"`          // 是否存在可用的采集来源可触发更新（动态合成，不落库）
 }
 
 func (FilmIndex) TableName() string {
