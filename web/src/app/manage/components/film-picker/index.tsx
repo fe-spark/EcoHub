@@ -233,6 +233,8 @@ export default function FilmPicker({
     setHasSearched(false);
     setSearchError("");
     resetPaging();
+    setLoading(false);
+    setLoadingMore(false);
     return () => {
       clearPendingRequests();
     };

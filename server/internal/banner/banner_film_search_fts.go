@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	"server/internal/film/shared"
 	"server/internal/film/snapshot"
 	"server/internal/infra/db"
 	"server/internal/model"
@@ -21,20 +20,19 @@ import (
 )
 
 const (
-	crossSourceRankedProbeLimit = 5000
-	crossSourceMaxPageSize      = 20
+	crossSourceMaxPageSize      = 50
 	crossSourceBatchChunkSize   = 1000
 	crossSourceCacheTTL         = 8 * time.Minute
 	crossSourceSingleflightWait = 20 * time.Second
 )
 
 var (
+	crossSourceRankedProbeLimit = 5000
 	crossSourceSmallCap         = 2000
-	crossSourceStreamWindowSize = 500
-	crossSourceStreamMaxWindows = 20
+	crossSourceStreamWindowSize = 2000
 )
 
-// BannerFilmPaging 跨站与轮播选片分页元数据（向下兼容 dto.Page 字段）。
+// BannerFilmPaging 跨站与轮播选片游标分页元数据（向下兼容 dto.Page 字段）。
 type BannerFilmPaging struct {
 	dto.Page
 	Mode       string `json:"mode"`
@@ -103,7 +101,7 @@ func buildSafeBooleanFTQuery(keyword string) (string, bool) {
 
 func crossSearchCacheKey(sourceID, keyword string) string {
 	sum := sha1.Sum([]byte(keyword))
-	return fmt.Sprintf("ecohub:cs:mids:v2:%s:%s", sourceID, hex.EncodeToString(sum[:8]))
+	return fmt.Sprintf("ecohub:cs:mids:v5:%s:%s:%s", sourceID, snapshot.GetSearchCacheVersion(), hex.EncodeToString(sum[:8]))
 }
 
 func readCrossSearchCachedMids(sourceID, keyword string) ([]int64, bool) {
@@ -115,7 +113,7 @@ func readCrossSearchCachedMids(sourceID, keyword string) ([]int64, bool) {
 		return nil, false
 	}
 	var mids []int64
-	if err := json.Unmarshal(raw, &mids); err != nil {
+	if err := json.Unmarshal(raw, &mids); err != nil || mids == nil {
 		return nil, false
 	}
 	return mids, true
@@ -173,12 +171,31 @@ func sliceStreamMids(allMidsDesc []int64, cursor int64, page *dto.Page) ([]int64
 	}
 }
 
-func filterNameMatchedMids(conn *gorm.DB, candidateMids []int64, keyword string) ([]int64, error) {
+func dedupeMidsDesc(mids []int64) []int64 {
+	if len(mids) == 0 {
+		return []int64{}
+	}
+	out := make([]int64, 0, len(mids))
+	seen := make(map[int64]struct{}, len(mids))
+	for _, id := range mids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i] > out[j]
+	})
+	return out
+}
+
+// matchActiveMidsByNameDesc 在候选 mid 中按片名过滤并校验未软删，按 mid 降序去重返回。
+func matchActiveMidsByNameDesc(conn *gorm.DB, candidateMids []int64, keyword string, useFTS bool) ([]int64, error) {
 	if len(candidateMids) == 0 {
-		return nil, nil
+		return []int64{}, nil
 	}
 	needle := escapeBannerLikeNeedle(keyword)
-	useFTS := shared.HasFilmNameFTSTable(conn) && shared.IsFilmNameFTSBackfillReady(conn)
 	matched := make([]int64, 0, len(candidateMids))
 	for start := 0; start < len(candidateMids); start += crossSourceBatchChunkSize {
 		end := min(start+crossSourceBatchChunkSize, len(candidateMids))
@@ -198,7 +215,10 @@ func filterNameMatchedMids(conn *gorm.DB, candidateMids []int64, keyword string)
 		}
 		matched = append(matched, chunkHits...)
 	}
-	return matched, nil
+	if useFTS {
+		return filterActiveMidsDesc(conn, matched)
+	}
+	return dedupeMidsDesc(matched), nil
 }
 
 // filterActiveMidsDesc 过滤未软删的影片 mid 并按 mid 降序去重返回。
@@ -206,8 +226,7 @@ func filterActiveMidsDesc(conn *gorm.DB, mids []int64) ([]int64, error) {
 	if len(mids) == 0 {
 		return []int64{}, nil
 	}
-	out := make([]int64, 0, len(mids))
-	seen := make(map[int64]struct{}, len(mids))
+	raw := make([]int64, 0, len(mids))
 	for start := 0; start < len(mids); start += crossSourceBatchChunkSize {
 		end := min(start+crossSourceBatchChunkSize, len(mids))
 		var chunk []int64
@@ -216,16 +235,7 @@ func filterActiveMidsDesc(conn *gorm.DB, mids []int64) ([]int64, error) {
 			Pluck("mid", &chunk).Error; err != nil {
 			return nil, err
 		}
-		for _, id := range chunk {
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, id)
-		}
+		raw = append(raw, chunk...)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i] > out[j]
-	})
-	return out, nil
+	return dedupeMidsDesc(raw), nil
 }

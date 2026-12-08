@@ -28,7 +28,7 @@ func (s *BannerService) Categories(sourceID string) ([]*model.CategoryTree, erro
 	return tree.Children, nil
 }
 
-// SearchFilmsWithCursor 支持流式游标分页的采集站影片检索（缺省取当前主站）。
+// SearchFilmsWithCursor 支持游标流式分页的采集站影片检索（缺省取当前主站）。
 func (s *BannerService) SearchFilmsWithCursor(ctx context.Context, sourceID, keyword string, cursor int64, page *dto.Page) ([]BannerFilmOption, BannerFilmPaging, string, error) {
 	src, _, _, err := resolveBannerSource(sourceID, false)
 	if err != nil {

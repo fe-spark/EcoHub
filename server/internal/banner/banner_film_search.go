@@ -58,15 +58,8 @@ func SearchBannerFilmOptionsWithCursor(
 	if page.PageSize <= 0 {
 		page.PageSize = 10
 	}
-
-	primary := sourcecatalog.CurrentPrimarySource()
-	isPrimarySource := primary != nil && strings.TrimSpace(primary.Id) == sourceID
-	maxSize := 50
-	if !isPrimarySource {
-		maxSize = crossSourceMaxPageSize
-	}
-	if page.PageSize > maxSize {
-		page.PageSize = maxSize
+	if page.PageSize > crossSourceMaxPageSize {
+		page.PageSize = crossSourceMaxPageSize
 	}
 
 	if sourceID == "" || db.Mdb == nil {
@@ -77,6 +70,9 @@ func SearchBannerFilmOptionsWithCursor(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
+	primary := sourcecatalog.CurrentPrimarySource()
+	isPrimarySource := primary != nil && strings.TrimSpace(primary.Id) == sourceID
 
 	var (
 		mids   []int64

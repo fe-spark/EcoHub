@@ -381,17 +381,7 @@ export default function DailyUpdates() {
               <div className={styles.leadSide}>
                 <div className={styles.leadInfo}>
                   <div className={styles.leadCopy} key={filmId(shown)}>
-                    <div className={styles.leadTitleRow}>
-                      <h3 className={styles.leadTitle}>{shownName}</h3>
-                      <button
-                        type="button"
-                        className={styles.leadPlayBtn}
-                        onClick={() => goPlay(shown)}
-                      >
-                        <PlayCircleFilled />
-                        <span>播放</span>
-                      </button>
-                    </div>
+                    <h3 className={styles.leadTitle}>{shownName}</h3>
                     {tags.length > 0 ? (
                       <div className={styles.tags}>
                         {tags.map((tag, idx) => (
@@ -405,6 +395,14 @@ export default function DailyUpdates() {
                   <p className={styles.blurb} key={`blurb-${filmId(shown)}`}>
                     {shown.blurb || "近 24 小时最新更新内容，点击即可观看最新进度。"}
                   </p>
+                  <button
+                    type="button"
+                    className={styles.leadPlayBtn}
+                    onClick={() => goPlay(shown)}
+                  >
+                    <PlayCircleFilled />
+                    <span>播放</span>
+                  </button>
                 </div>
 
                 <DailyUpdateRail rail={rail} onPlay={goPlay} />

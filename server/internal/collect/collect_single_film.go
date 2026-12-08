@@ -300,6 +300,8 @@ func RefreshOriginSourceFilm(ctx context.Context, sourceID string, upstreamSourc
 		_, _, _ = filmsnapshot.UpsertActiveSnapshotsByMids(written.SyncedPrimary...)
 		filmsnapshot.FlushSnapshotCacheInvalidation()
 		filmcache.ClearAllSearchTagsCache()
+	} else {
+		filmsnapshot.BumpSearchCacheVersion()
 	}
 	return nil
 }

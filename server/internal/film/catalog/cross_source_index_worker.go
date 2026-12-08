@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	defaultFTSBackfillBatchSize = 1000
-	defaultFTSBatchPause        = 200 * time.Millisecond
+	defaultFTSBackfillBatchSize = 3000
+	defaultFTSBatchPause        = 50 * time.Millisecond
 	collectingFTSYieldPause     = 500 * time.Millisecond
 	ddlMaxAttempts              = 3
 )

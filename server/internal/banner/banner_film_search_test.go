@@ -118,4 +118,26 @@ func TestSearchBannerFilmOptions_MemoryAndFallbackPaths(t *testing.T) {
 	if endPaging.Mode != "stream" || endPaging.HasMore || len(gotEnd) != 0 {
 		t.Fatalf("cursor tail mismatch: paging=%+v got=%+v", endPaging, gotEnd)
 	}
+
+	// 单 ASCII 字符检索不退化为前缀匹配，新入库片名末尾带 "A" 也必须立即可搜
+	if err := gdb.Create(&model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 104, FirstSourceId: "src1"},
+		FilmIndexCategory: model.FilmIndexCategory{Pid: 1, Cid: 11, CName: "电影"},
+		FilmIndexContent:  model.FilmIndexContent{Name: "阿凡达A", Hits: 10, Score: 8.0, Year: 2025, UpdateStamp: 400},
+	}).Error; err != nil {
+		t.Fatalf("seed mid 104: %v", err)
+	}
+	if err := gdb.Create(&model.FilmSourcePlaylist{
+		Mid: 104, SourceId: "src1", LineKind: model.LineKindPlay, GroupIndex: 0, GroupName: "线路",
+	}).Error; err != nil {
+		t.Fatalf("seed line 104: %v", err)
+	}
+	if _, _, err := snapshot.UpsertActiveSnapshotsByMids(104); err != nil {
+		t.Fatalf("upsert mid 104: %v", err)
+	}
+	asciiP := &dto.Page{Current: 1, PageSize: 10}
+	asciiList, asciiPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src1", "a", 0, asciiP)
+	if err != nil || len(asciiList) != 1 || asciiList[0].Mid != 104 || asciiPaging.HasMore {
+		t.Fatalf("expected single ASCII infix/suffix match mid=104, got err=%v list=%+v paging=%+v", err, asciiList, asciiPaging)
+	}
 }

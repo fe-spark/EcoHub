@@ -16,6 +16,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"server/internal/film/snapshot"
 )
 
 func setupBannerRedisForTest(t *testing.T) *miniredis.Miniredis {
@@ -128,30 +129,33 @@ func TestSearchBannerFilmOptions_NonPrimaryStreamAndRankedCache(t *testing.T) {
 		t.Fatalf("expected 1-char non-primary stream matches: err=%v len=%d paging=%+v", err, len(shortList), shortPaging)
 	}
 
-	// 3. Infix keyword matches on small source also use stream mode and pageSize clamp <= 20
+	// 3. Infix keyword matches on small source also use stream mode
 	kwP := &dto.Page{Current: 1, PageSize: 50}
 	kwList, kwPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "大剧第1", 0, kwP)
 	if err != nil {
 		t.Fatalf("infix small-source search failed: %v", err)
 	}
-	if kwPaging.Mode != "stream" || kwPaging.PageSize != 20 || kwPaging.HasMore || kwPaging.Total != 0 || len(kwList) != 10 {
+	if kwPaging.Mode != "stream" || kwPaging.PageSize != 50 || kwPaging.HasMore || kwPaging.Total != 0 || len(kwList) != 10 {
 		t.Fatalf("unexpected small-source stream result: paging=%+v len=%d", kwPaging, len(kwList))
 	}
 	if kwList[0].Mid != 219 || kwList[9].Mid != 210 {
 		t.Fatalf("expected descending mids 219..210, got %d..%d", kwList[0].Mid, kwList[9].Mid)
 	}
 
-	// 4. Redis cache hit and no cache poison on cancelled context
+	// 4. Redis cache hit and version invalidation on BumpSearchCacheVersion
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, _, err := SearchBannerFilmOptionsWithCursor(cancelCtx, "src2", "", 0, &dto.Page{Current: 1, PageSize: 10}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context canceled error, got %v", err)
 	}
-	// Redis roundtrip stores descending []mid
 	writeCrossSearchCachedMids("src2", "测试缓存", []int64{225, 224})
 	cachedMids, ok := readCrossSearchCachedMids("src2", "测试缓存")
 	if !ok || len(cachedMids) != 2 || cachedMids[0] != 225 {
-		t.Fatalf("expected Redis stream []mid roundtrip, got ok=%v mids=%v", ok, cachedMids)
+		t.Fatalf("expected Redis []mid roundtrip, got ok=%v mids=%v", ok, cachedMids)
+	}
+	snapshot.BumpSearchCacheVersion()
+	if _, stillCached := readCrossSearchCachedMids("src2", "测试缓存"); stillCached {
+		t.Fatalf("expected BumpSearchCacheVersion to invalidate cross-search mids cache immediately")
 	}
 
 	// Verify singleflight cancel isolation helper behavior (detaches inner context)
@@ -175,15 +179,14 @@ func TestSearchBannerFilmOptions_NonPrimaryStreamAndRankedCache(t *testing.T) {
 		t.Fatalf("timed out waiting for singleflight result")
 	}
 
-	// 5. Large-source windowed scan & Redis cache hit path (override thresholds)
-	origCap, origWin, origMaxWin := crossSourceSmallCap, crossSourceStreamWindowSize, crossSourceStreamMaxWindows
+	// 5. Large-source SQL cursor & Redis cache path (override thresholds)
+	origCap, origWin, origLimit := crossSourceSmallCap, crossSourceStreamWindowSize, crossSourceRankedProbeLimit
 	crossSourceSmallCap = 10
 	crossSourceStreamWindowSize = 5
-	crossSourceStreamMaxWindows = 2
 	t.Cleanup(func() {
 		crossSourceSmallCap = origCap
 		crossSourceStreamWindowSize = origWin
-		crossSourceStreamMaxWindows = origMaxWin
+		crossSourceRankedProbeLimit = origLimit
 	})
 
 	// Redis cache hit serves sliced cursor pages on large source without DB scan
@@ -192,56 +195,55 @@ func TestSearchBannerFilmOptions_NonPrimaryStreamAndRankedCache(t *testing.T) {
 	if err != nil || len(c1) != 2 || !c1Paging.HasMore || c1Paging.NextCursor != 224 || c1[0].Mid != 225 {
 		t.Fatalf("expected Redis cache slice page 1: err=%v len=%d paging=%+v", err, len(c1), c1Paging)
 	}
+	c2, c2Paging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "大剧", c1Paging.NextCursor, &dto.Page{Current: 2, PageSize: 2})
+	if err != nil || len(c2) != 1 || c2Paging.HasMore || c2[0].Mid != 223 {
+		t.Fatalf("expected Redis cache slice page 2: err=%v len=%d paging=%+v", err, len(c2), c2Paging)
+	}
 
-	// Windowed scan with sparse keyword where first 2 windows (10 rows) have 0 hits should keep hasMore=true & advance cursor
+	// Sparse keyword at tail (mid=201) MUST be returned directly with hasMore=false
 	sparseList, sparsePaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "第01部", 0, &dto.Page{Current: 1, PageSize: 5})
-	if err != nil {
-		t.Fatalf("large-source sparse window search failed: %v", err)
-	}
-	if len(sparseList) != 0 || !sparsePaging.HasMore || sparsePaging.NextCursor <= 0 {
-		t.Fatalf("expected hasMore=true with advanced cursor after empty scan window, got len=%d paging=%+v", len(sparseList), sparsePaging)
-	}
-	// Continuing from nextCursor reaches mid=201
-	sparseList2, sparsePaging2, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "第01部", sparsePaging.NextCursor, &dto.Page{Current: 2, PageSize: 5})
-	if err != nil {
-		t.Fatalf("large-source sparse window page 2 failed: %v", err)
-	}
-	if len(sparseList2) != 0 || !sparsePaging2.HasMore {
-		t.Fatalf("expected page 2 to continue scanning toward 201, got len=%d paging=%+v", len(sparseList2), sparsePaging2)
-	}
-	sparseList3, sparsePaging3, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "第01部", sparsePaging2.NextCursor, &dto.Page{Current: 3, PageSize: 5})
-	if err != nil || len(sparseList3) != 1 || sparseList3[0].Mid != 201 || sparsePaging3.HasMore {
-		t.Fatalf("expected page 3 to find mid=201 and reach end, got err=%v list=%+v paging=%+v", err, sparseList3, sparsePaging3)
+	if err != nil || len(sparseList) != 1 || sparseList[0].Mid != 201 || sparsePaging.HasMore || sparsePaging.NextCursor != 0 {
+		t.Fatalf("expected sparse keyword mid=201 on page 1 without hasMore, got err=%v list=%+v paging=%+v", err, sparseList, sparsePaging)
 	}
 
-	// Sparse hit in window 1 (mid=225) followed by empty window 2 (down to 216) must advance nextCursor to scanCursor=216 instead of rewinding to 225
-	headHit, headPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "第25部", 0, &dto.Page{Current: 1, PageSize: 5})
-	if err != nil {
-		t.Fatalf("head-hit sparse window search failed: %v", err)
-	}
-	if len(headHit) != 1 || headHit[0].Mid != 225 || !headPaging.HasMore || headPaging.NextCursor != 216 {
-		t.Fatalf("expected head hit mid=225 with nextCursor=216 (scanCursor), got len=%d paging=%+v", len(headHit), headPaging)
-	}
-}
-
-func TestFinalizeStreamWindowPage_AdvancesScanCursorWhenUntruncated(t *testing.T) {
-	page := &dto.Page{Current: 1, PageSize: 5}
-
-	// Case 1: untruncated and not exhausted -> must advance to scanCursor, not last hit
-	mids, paging := finalizeStreamWindowPage([]int64{999}, false, 900, page)
-	if len(mids) != 1 || mids[0] != 999 || !paging.HasMore || paging.NextCursor != 900 {
-		t.Fatalf("expected nextCursor=900, got mids=%v paging=%+v", mids, paging)
+	// Non-existent keyword must return 0 items with hasMore=false (no fake load-more)
+	missList, missPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "不存在的影片", 0, &dto.Page{Current: 1, PageSize: 5})
+	if err != nil || len(missList) != 0 || missPaging.HasMore || missPaging.NextCursor != 0 {
+		t.Fatalf("expected empty non-existent search without hasMore, got err=%v list=%+v paging=%+v", err, missList, missPaging)
 	}
 
-	// Case 2: truncated (> pageSize) -> must use last returned mid to avoid skipping remaining collected hits
-	mids, paging = finalizeStreamWindowPage([]int64{999, 998, 997, 996, 995, 994}, false, 900, page)
-	if len(mids) != 5 || mids[4] != 995 || !paging.HasMore || paging.NextCursor != 995 {
-		t.Fatalf("expected truncated nextCursor=995, got mids=%v paging=%+v", mids, paging)
+	// Newly ingested film matching previously missed keyword must be searchable right after BumpSearchCacheVersion
+	seedBannerFilm(t, gdb, 299, "src2", 10, "不存在的影片新片", 999)
+	if err := shared.UpsertFilmNameFTSTx(gdb, []model.FilmNameFTS{{Mid: 299, Name: "不存在的影片新片"}}); err != nil {
+		t.Fatalf("upsert fts 299: %v", err)
+	}
+	snapshot.BumpSearchCacheVersion()
+	afterIngestList, afterIngestPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "不存在的影片", 0, &dto.Page{Current: 1, PageSize: 5})
+	if err != nil || len(afterIngestList) != 1 || afterIngestList[0].Mid != 299 || afterIngestPaging.HasMore {
+		t.Fatalf("expected newly ingested mid=299 immediately after version bump, got err=%v list=%+v paging=%+v", err, afterIngestList, afterIngestPaging)
 	}
 
-	// Case 3: exhausted and untruncated -> hasMore=false, nextCursor=0
-	mids, paging = finalizeStreamWindowPage([]int64{999}, true, 900, page)
-	if len(mids) != 1 || paging.HasMore || paging.NextCursor != 0 {
-		t.Fatalf("expected exhausted end, got mids=%v paging=%+v", mids, paging)
+	// FTS backfill not ready yet on large source must scan film_index and return tail match directly
+	if err := shared.SaveFilmNameFTSBackfillState(gdb, 0, false); err != nil {
+		t.Fatalf("reset fts backfill state: %v", err)
+	}
+	notReadyList, notReadyPaging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "第02部", 0, &dto.Page{Current: 1, PageSize: 5})
+	if err != nil || len(notReadyList) != 1 || notReadyList[0].Mid != 202 || notReadyPaging.HasMore {
+		t.Fatalf("expected tail match mid=202 when FTS not ready, got err=%v list=%+v paging=%+v", err, notReadyList, notReadyPaging)
+	}
+
+	// Large-source SQL cursor path must NEVER truncate across cursor pages (returns all 25 films)
+	crossSourceRankedProbeLimit = 7
+	s1, s1Paging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "跨站大剧", 0, &dto.Page{Current: 1, PageSize: 10})
+	if err != nil || len(s1) != 10 || s1[0].Mid != 225 || s1[9].Mid != 216 || !s1Paging.HasMore || s1Paging.NextCursor != 216 {
+		t.Fatalf("expected uncapped stream page 1 225..216, got err=%v list=%+v paging=%+v", err, s1, s1Paging)
+	}
+	s2, s2Paging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "跨站大剧", s1Paging.NextCursor, &dto.Page{Current: 2, PageSize: 10})
+	if err != nil || len(s2) != 10 || s2[0].Mid != 215 || s2[9].Mid != 206 || !s2Paging.HasMore || s2Paging.NextCursor != 206 {
+		t.Fatalf("expected uncapped stream page 2 215..206, got err=%v list=%+v paging=%+v", err, s2, s2Paging)
+	}
+	s3, s3Paging, err := SearchBannerFilmOptionsWithCursor(context.Background(), "src2", "跨站大剧", s2Paging.NextCursor, &dto.Page{Current: 3, PageSize: 10})
+	if err != nil || len(s3) != 5 || s3[0].Mid != 205 || s3[4].Mid != 201 || s3Paging.HasMore || s3Paging.NextCursor != 0 {
+		t.Fatalf("expected uncapped stream page 3 205..201 with hasMore=false, got err=%v list=%+v paging=%+v", err, s3, s3Paging)
 	}
 }

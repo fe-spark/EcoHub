@@ -133,33 +133,41 @@ func StreamPrimarySourceFilmMids(sourceID, keyword string, cursor int64, limit i
 			top = pushBoundedTopMeta(top, meta, need, byMidDesc)
 		}
 	} else {
-		if idx.SearchPosts == nil {
-			return nil, false, 0, false
-		}
 		q := utils.BuildQueryContext(keyword)
 		if q.CleanKey == "" {
 			return nil, false, 0, false
 		}
-		positions, narrowed := idx.SearchPosts.lookup(q)
-		if !narrowed {
-			return nil, false, 0, false
+		var (
+			positions []int32
+			narrowed  bool
+		)
+		if idx.SearchPosts != nil {
+			positions, narrowed = idx.SearchPosts.lookup(q)
 		}
-		for _, pos := range positions {
-			p := int(pos)
-			if p < 0 || p >= len(idx.Items) {
-				continue
-			}
-			meta := idx.Items[p]
+		matchAndPush := func(meta *FilmSearchMeta) {
 			if meta == nil || meta.Mid <= 0 || !meta.HasPlaySource(sourceID) {
-				continue
+				return
 			}
 			if cursor > 0 && meta.Mid >= cursor {
-				continue
+				return
 			}
 			if utils.ScoreFilmMatch(meta.Item, q) <= 0 {
-				continue
+				return
 			}
 			top = pushBoundedTopMeta(top, meta, need, byMidDesc)
+		}
+		if narrowed {
+			for _, pos := range positions {
+				p := int(pos)
+				if p >= 0 && p < len(idx.Items) {
+					matchAndPush(idx.Items[p])
+				}
+			}
+		} else {
+			// 单 ASCII 字符等未窄化场景直接遍历内存索引全匹配，避免退回 SQL 前缀匹配漏召回。
+			for _, meta := range idx.Items {
+				matchAndPush(meta)
+			}
 		}
 	}
 
