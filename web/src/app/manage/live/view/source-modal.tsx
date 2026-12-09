@@ -39,16 +39,15 @@ interface SourceModalProps {
   onSubmit: (values: LiveSourceFormValues) => Promise<void>;
 }
 
-export default function SourceModal({
-  open,
-  saving,
-  globalProxyReady,
-  editing,
-  onCancel,
-  onSubmit,
-}: SourceModalProps) {
-  const [form] = Form.useForm<LiveSourceFormValues>();
-  const kind = Form.useWatch("kind", form) ?? "m3u";
+interface SourceModalFormProps {
+  open: boolean;
+  form: ReturnType<typeof Form.useForm<LiveSourceFormValues>>[0];
+  globalProxyReady: boolean;
+  editing: LiveSourceRecord | null;
+}
+
+function SourceModalForm({ open, form, globalProxyReady, editing }: SourceModalFormProps) {
+  const kind = Form.useWatch("kind", form) ?? editing?.kind ?? "m3u";
 
   useEffect(() => {
     if (!open) return;
@@ -77,6 +76,92 @@ export default function SourceModal({
     }
   }, [editing, form, open]);
 
+  return (
+    <Form form={form} layout="vertical" clearOnDestroy>
+      <Form.Item
+        name="name"
+        label="名称"
+        rules={[{ required: true, message: "请输入名称" }]}
+      >
+        <Input maxLength={64} placeholder="卫视频道源" />
+      </Form.Item>
+
+      <Form.Item
+        name="kind"
+        label="类型"
+        rules={[{ required: true, message: "请选择类型" }]}
+      >
+        <Select
+          options={[
+            { label: "M3U 订阅", value: "m3u" },
+            { label: "TXT 订阅", value: "txt" },
+            { label: "手动输入", value: "manual" },
+          ]}
+        />
+      </Form.Item>
+
+      {kind === "manual" ? (
+        <Form.Item
+          name="content"
+          label="频道内容"
+          rules={[{ required: true, message: "请输入频道内容" }]}
+        >
+          <Input.TextArea
+            rows={8}
+            placeholder={"卫视频道,#genre#\n湖南卫视,https://example.com/hn.m3u8"}
+          />
+        </Form.Item>
+      ) : (
+        <>
+          <Form.Item
+            name="uri"
+            label="订阅地址"
+            rules={[{ required: true, message: "请输入订阅地址" }]}
+          >
+            <Input maxLength={512} placeholder="https://example.com/live.m3u" />
+          </Form.Item>
+          <Form.Item
+            name="useProxy"
+            label={
+              <Space size={6}>
+                <span>出站代理</span>
+                {!globalProxyReady && (
+                  <Typography.Text type="secondary">（全局代理未开启）</Typography.Text>
+                )}
+              </Space>
+            }
+            valuePropName="checked"
+          >
+            <Switch
+              checkedChildren="开启"
+              unCheckedChildren="直连"
+              disabled={!globalProxyReady}
+            />
+          </Form.Item>
+        </>
+      )}
+
+      <Form.Item name="sort" label="排序">
+        <InputNumber min={0} max={9999} style={{ width: "100%" }} />
+      </Form.Item>
+
+      <Form.Item name="enabled" label="启用" valuePropName="checked">
+        <Switch />
+      </Form.Item>
+    </Form>
+  );
+}
+
+export default function SourceModal({
+  open,
+  saving,
+  globalProxyReady,
+  editing,
+  onCancel,
+  onSubmit,
+}: SourceModalProps) {
+  const [form] = Form.useForm<LiveSourceFormValues>();
+
   const handleOk = async () => {
     const values = await form.validateFields();
     await onSubmit({
@@ -97,78 +182,12 @@ export default function SourceModal({
       destroyOnHidden
       width={600}
     >
-      <Form form={form} layout="vertical">
-        <Form.Item
-          name="name"
-          label="名称"
-          rules={[{ required: true, message: "请输入名称" }]}
-        >
-          <Input maxLength={64} placeholder="卫视频道源" />
-        </Form.Item>
-
-        <Form.Item
-          name="kind"
-          label="类型"
-          rules={[{ required: true, message: "请选择类型" }]}
-        >
-          <Select
-            options={[
-              { label: "M3U 订阅", value: "m3u" },
-              { label: "TXT 订阅", value: "txt" },
-              { label: "手动输入", value: "manual" },
-            ]}
-          />
-        </Form.Item>
-
-        {kind === "manual" ? (
-          <Form.Item
-            name="content"
-            label="频道内容"
-            rules={[{ required: true, message: "请输入频道内容" }]}
-          >
-            <Input.TextArea
-              rows={8}
-              placeholder={"卫视频道,#genre#\n湖南卫视,https://example.com/hn.m3u8"}
-            />
-          </Form.Item>
-        ) : (
-          <>
-            <Form.Item
-              name="uri"
-              label="订阅地址"
-              rules={[{ required: true, message: "请输入订阅地址" }]}
-            >
-              <Input maxLength={512} placeholder="https://example.com/live.m3u" />
-            </Form.Item>
-            <Form.Item
-              name="useProxy"
-              label={
-                <Space size={6}>
-                  <span>出站代理</span>
-                  {!globalProxyReady && (
-                    <Typography.Text type="secondary">（全局代理未开启）</Typography.Text>
-                  )}
-                </Space>
-              }
-              valuePropName="checked"
-            >
-              <Switch
-                checkedChildren="开启"
-                unCheckedChildren="直连"
-                disabled={!globalProxyReady}
-              />
-            </Form.Item>
-          </>
-        )}
-
-        <Form.Item name="sort" label="排序">
-          <InputNumber min={0} max={9999} style={{ width: "100%" }} />
-        </Form.Item>
-
-        <Form.Item name="enabled" label="启用" valuePropName="checked">
-          <Switch />
-        </Form.Item>
-      </Form>
+      <SourceModalForm
+        open={open}
+        form={form}
+        globalProxyReady={globalProxyReady}
+        editing={editing}
+      />
     </Modal>
   );
 }

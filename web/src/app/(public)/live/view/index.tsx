@@ -91,7 +91,7 @@ export default function LivePageView() {
 
   const startChannelProbe = useCallback(
     (streams: LiveProbeStream[], forceAutoSelect = false) => {
-      if (streams.length <= 1) return;
+      if (!streams.some((s) => !isMixedHttpStream(s.url))) return;
       void runProbe(streams, {
         getCurrentIndex: () => streamIndexRef.current,
         forceAutoSelect,
@@ -191,7 +191,7 @@ export default function LivePageView() {
     if (!preferReady || !ch) return;
     failedStreamsRef.current.clear();
     resetForChannel();
-    if (preferEnabled && ch.streams.length > 1) {
+    if (preferEnabled && ch.streams.length > 0) {
       startChannelProbe(ch.streams, false);
     }
   }, [activeChannelKey, preferEnabled, preferReady, resetForChannel, startChannelProbe]);
@@ -224,7 +224,7 @@ export default function LivePageView() {
 
   const handleTogglePrefer = (next: boolean) => {
     togglePrefer(next);
-    if (next && activeChannel && activeChannel.streams.length > 1) {
+    if (next && activeChannel && activeChannel.streams.length > 0) {
       startChannelProbe(activeChannel.streams, true);
     }
   };
@@ -346,7 +346,7 @@ export default function LivePageView() {
                 ) : (
                   <div className={styles.playerFallback}>
                     <VideoCameraOutlined className={styles.fallbackIcon} />
-                    <span>{mixedBlocked ? "HTTP 协议流" : "未选择频道"}</span>
+                    <span>{mixedBlocked ? "HTTP 协议流不支持" : "未选择频道"}</span>
                   </div>
                 )}
               </div>
@@ -376,7 +376,7 @@ export default function LivePageView() {
                         <span>自动优选</span>
                         <Switch size="small" checked={preferEnabled} onChange={handleTogglePrefer} />
                       </label>
-                      {activeChannel.streams.length > 1 && (
+                      {activeChannel.streams.some((s) => !isMixedHttpStream(s.url)) && (
                         <button
                           type="button"
                           className={styles.toolBtn}
@@ -406,7 +406,10 @@ export default function LivePageView() {
                       const testing = probingIndexes.includes(idx) && !probe;
                       const mixed = isMixedHttpStream(st.url);
                       const probeLabel = mixed ? "HTTP" : formatProbeLabel(probe, testing);
-                      const isBest = bestIndex === idx && probe?.status === "ok";
+                      const isBest =
+                        activeChannel.streams.length > 1 &&
+                        bestIndex === idx &&
+                        probe?.status === "ok";
                       const badgeToneClass = mixed
                         ? styles.badgeBad
                         : isBest

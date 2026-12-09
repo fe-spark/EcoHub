@@ -401,3 +401,60 @@ func TestLiveService_ParserEdgeCasesTXTSanitizeCursorAndMediaProxy(t *testing.T)
 		t.Fatalf("expected M3U logo to use updated media proxy")
 	}
 }
+
+func TestLiveService_SaveSourceEnabledToggle(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	// 1. 新建时关闭启用开关（Enabled=false）必须保留为 false，不能被 gorm default:true 覆盖
+	createdDisabled, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
+		Name:    "新建停用源",
+		Kind:    model.LiveSourceKindManual,
+		Content: "央视频道,#genre#\nCCTV1,https://a.example/cctv1.m3u8",
+		Enabled: false,
+		Sort:    1,
+	})
+	if err != nil || warn != "" {
+		t.Fatalf("SaveSource create disabled failed: err=%v warn=%s", err, warn)
+	}
+	var reloaded model.LiveSource
+	if err := db.Mdb.First(&reloaded, createdDisabled.ID).Error; err != nil {
+		t.Fatalf("reload created source: %v", err)
+	}
+	if reloaded.Enabled {
+		t.Fatalf("expected newly created disabled source to stay false in DB, got true")
+	}
+
+	// 2. 编辑时开启（false -> true）与再次关闭（true -> false）均须生效
+	editedEnabled, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
+		ID:      createdDisabled.ID,
+		Name:    "新建停用源",
+		Kind:    model.LiveSourceKindManual,
+		Content: "央视频道,#genre#\nCCTV1,https://a.example/cctv1.m3u8",
+		Enabled: true,
+		Sort:    1,
+	})
+	if err != nil || warn != "" {
+		t.Fatalf("SaveSource edit enable failed: err=%v warn=%s", err, warn)
+	}
+	if !editedEnabled.Enabled {
+		t.Fatalf("expected edited source to be enabled")
+	}
+
+	editedDisabled, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
+		ID:      createdDisabled.ID,
+		Name:    "新建停用源",
+		Kind:    model.LiveSourceKindManual,
+		Content: "央视频道,#genre#\nCCTV1,https://a.example/cctv1.m3u8",
+		Enabled: false,
+		Sort:    1,
+	})
+	if err != nil || warn != "" {
+		t.Fatalf("SaveSource edit disable failed: err=%v warn=%s", err, warn)
+	}
+	if err := db.Mdb.First(&reloaded, editedDisabled.ID).Error; err != nil {
+		t.Fatalf("reload edited source: %v", err)
+	}
+	if reloaded.Enabled {
+		t.Fatalf("expected edited disabled source to stay false in DB, got true")
+	}
+}

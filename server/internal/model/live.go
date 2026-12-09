@@ -16,7 +16,7 @@ type LiveSource struct {
 	URI          string    `gorm:"size:512" json:"uri"`
 	Content      string    `gorm:"type:mediumtext" json:"content,omitempty"`
 	UseProxy     bool      `gorm:"default:false" json:"useProxy"`
-	Enabled      bool      `gorm:"default:true" json:"enabled"`
+	Enabled      bool      `json:"enabled"`
 	Sort         int       `gorm:"default:0" json:"sort"`
 	ChannelCount int       `gorm:"default:0" json:"channelCount"`
 	LastSyncAt   int64     `gorm:"default:0" json:"lastSyncAt"`
