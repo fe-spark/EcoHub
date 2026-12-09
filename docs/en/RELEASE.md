@@ -1,3 +1,21 @@
+Release **v3.3.0**, image `ghcr.io/fe-spark/ecohub:v3.3.0` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.3.0 changes
+
+- **Live TV & TVBox integration**: add `/manage/live` for M3U/TXT remote sync and manual live sources with outbound proxy control, plus the `/live` channel hall with stream probing, live URL export, and TVBox `lives` integration.
+- **Live-only playback & horizontal rails**: disable live pause controls after playback starts, and extract a shared horizontal rail hook for wheel scrolling, arrow paging, and centered active tabs on both `/live` groups and `/play` episode ranges.
+- **Manage sidebar & permissions**: reorganize manage navigation (promote Website Config to top-level, move Network Proxy under System Ops), open `/manage/subscribe` to normal users, and simplify the System Logs console.
+- **Player & responsive polish**: add explicit source-switch indicators on `/play`, refine the sidebar to `360px` with 3-column episode grid spacing, and fix small-screen error scrollbars, mobile edge bleed, and narrow Header truncation.
+
+---
+
 Release **v3.2.16**, image `ghcr.io/fe-spark/ecohub:v3.2.16` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
