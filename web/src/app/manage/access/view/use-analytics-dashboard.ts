@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import axios from "axios";
 import { ApiGet } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import type { AnalyticsModule, AppPlatform, DashboardPayload, LogPageResult } from "./types";
@@ -23,6 +24,7 @@ export function useAnalyticsDashboard({
   messageRef.current = message;
 
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [availableDays, setAvailableDays] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [logs, setLogs] = useState<DashboardPayload["logs"]>([]);
@@ -37,9 +39,11 @@ export function useAnalyticsDashboard({
   const isFirstMount = useRef(true);
   const reqSeqRef = useRef(0);
   const inFlightRef = useRef(false);
+  const dashboardAbortRef = useRef<AbortController | null>(null);
 
   // 独立流水查询序列号，避免慢响应覆盖最新筛选/翻页结果
   const logsReqSeqRef = useRef(0);
+  const logsAbortRef = useRef<AbortController | null>(null);
   const logFilterRef = useRef({ logPage, logPageSize, logAction, logKeyword });
   logFilterRef.current = { logPage, logPageSize, logAction, logKeyword };
   const logEffectInitRef = useRef(true);
@@ -47,6 +51,11 @@ export function useAnalyticsDashboard({
   const fetchDashboard = useCallback(
     async (silent = false) => {
       if (silent && inFlightRef.current) return;
+      if (!silent) {
+        dashboardAbortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      dashboardAbortRef.current = controller;
       inFlightRef.current = true;
       const seq = ++reqSeqRef.current;
       if (!silent) setLoading(true);
@@ -56,10 +65,18 @@ export function useAnalyticsDashboard({
           module,
           platform: module === "app" ? platform : "all",
         });
-        const res = await ApiGet<DashboardPayload>(`/manage/analytics/dashboard?${params.toString()}`);
+        const res = await ApiGet<DashboardPayload>(
+          `/manage/analytics/dashboard?${params.toString()}`,
+          undefined,
+          undefined,
+          { signal: controller.signal },
+        );
         if (seq !== reqSeqRef.current) return;
         if (res.code === 0 && res.data) {
           setData(res.data);
+          if (Array.isArray(res.data.availableDays)) {
+            setAvailableDays(res.data.availableDays);
+          }
           // 仅当流水处于默认首页无筛选状态时直接复用聚合首屏流水
           const cur = logFilterRef.current;
           if (cur.logPage === 1 && cur.logPageSize === 10 && cur.logAction === "all" && !cur.logKeyword.trim()) {
@@ -74,7 +91,10 @@ export function useAnalyticsDashboard({
         } else if (!silent) {
           messageRef.current.error(res.msg || "数据分析加载失败");
         }
-      } catch {
+      } catch (error) {
+        if (axios.isCancel(error) || controller.signal.aborted) {
+          return;
+        }
         // 保持已有视图数据，HTTP 异常由请求拦截器统一提示
       } finally {
         if (seq === reqSeqRef.current) {
@@ -88,6 +108,11 @@ export function useAnalyticsDashboard({
 
   const fetchLogs = useCallback(
     async (silent = false) => {
+      if (!silent) {
+        logsAbortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      logsAbortRef.current = controller;
       const seq = ++logsReqSeqRef.current;
       if (!silent) setLogsLoading(true);
       try {
@@ -100,7 +125,12 @@ export function useAnalyticsDashboard({
           page: String(logPage),
           pageSize: String(logPageSize),
         });
-        const res = await ApiGet<LogPageResult>(`/manage/analytics/logs?${params.toString()}`);
+        const res = await ApiGet<LogPageResult>(
+          `/manage/analytics/logs?${params.toString()}`,
+          undefined,
+          undefined,
+          { signal: controller.signal },
+        );
         if (seq !== logsReqSeqRef.current) return;
         if (res.code === 0 && res.data) {
           setLogs(
@@ -113,7 +143,10 @@ export function useAnalyticsDashboard({
         } else if (!silent) {
           messageRef.current.error(res.msg || "访问流水加载失败");
         }
-      } catch {
+      } catch (error) {
+        if (axios.isCancel(error) || controller.signal.aborted) {
+          return;
+        }
         // HTTP 异常由请求拦截器统一提示
       } finally {
         if (seq === logsReqSeqRef.current && !silent) {
@@ -132,6 +165,12 @@ export function useAnalyticsDashboard({
     lastParamsRef.current = { dayStr, module, platform };
     const showLoading = isFirstMount.current || changed;
     isFirstMount.current = false;
+    if (changed) {
+      // 切换顶部终端维度或日期时立即清空旧数据，避免继续展示上一页签内容
+      setData(null);
+      setLogs([]);
+      setLogsTotal(0);
+    }
     void fetchDashboard(!showLoading);
 
     // 若当前流水存在自定义筛选或非首页，手动/自动刷新时同步静默刷新流水
@@ -144,6 +183,13 @@ export function useAnalyticsDashboard({
     // 仅在日期、终端维度或刷新信号变化时触发看板全量请求，不监听流水筛选状态
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchDashboard, refreshKey, dayStr, module, platform]);
+
+  useEffect(() => {
+    return () => {
+      dashboardAbortRef.current?.abort();
+      logsAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (logEffectInitRef.current) {
@@ -166,6 +212,7 @@ export function useAnalyticsDashboard({
 
   return {
     data,
+    availableDays,
     loading,
     logs,
     logsTotal,

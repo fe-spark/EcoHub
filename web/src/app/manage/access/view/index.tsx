@@ -60,6 +60,7 @@ export default function AccessPageView() {
 
   const {
     data,
+    availableDays,
     loading,
     logs,
     logsTotal,
@@ -83,8 +84,8 @@ export default function AccessPageView() {
   }, [isToday, autoRefresh, refreshInterval]);
 
   const availableDaySet = useMemo(
-    () => new Set(data?.availableDays || []),
-    [data?.availableDays],
+    () => new Set(availableDays),
+    [availableDays],
   );
 
   const triggerManualRefresh = () => {
