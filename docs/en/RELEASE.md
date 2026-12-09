@@ -9,11 +9,9 @@ Pre-release **v3.3.0-beta.0**, image `ghcr.io/fe-spark/ecohub:v3.3.0-beta.0`. Hy
 
 ### v3.3.0-beta.0 changes
 
-- **Live TV & TVBox integration**: add `/manage/live` for M3U/TXT remote sync and manual live sources with outbound proxy control, plus the `/live` channel hall with virtualized pagination, stream probing, failed-stream loop prevention, and lightweight TVBox `redirect` `lives` export.
-- **Live parser & aggregation stability**: fix cache writeback races and DB column truncation, compress Redis payloads, preserve `$` in M3U stream URLs, tolerate spaces/casing in TXT `#genre#`, escape commas in TXT export, and apply media proxy wrapping dynamically.
-- **Live-only playback & horizontal rails**: disable live pause controls after playback starts, and extract a shared horizontal rail hook for wheel scrolling, arrow paging, and centered active tabs on both `/live` groups and `/play` episode ranges.
-- **Manage sidebar & permissions**: reorganize manage navigation (promote Website Config to top-level, move Network Proxy under System Ops), open `/manage/subscribe` to normal users, and simplify the System Logs console.
-- **Player & responsive polish**: add explicit source-switch indicators on `/play`, refine the sidebar to `360px` with 3-column episode grid spacing, and fix small-screen error scrollbars, mobile edge bleed, and narrow Header truncation.
+- **Live TV**: add live source management, multi-line playback with speed probing, and TVBox live integration.
+- **Parsing & caching**: fix playlist parsing, field truncation, and cache races, with paginated list rendering.
+- **Player & layout**: refine live playback controls, horizontal rail scrolling, and responsive layouts.
 
 ---
 
