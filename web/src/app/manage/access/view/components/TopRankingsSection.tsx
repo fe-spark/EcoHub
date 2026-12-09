@@ -174,7 +174,7 @@ export default function TopRankingsSection({
             className={styles.fullHeightCard}
             styles={{ body: CARD_BODY_FLEX_STYLE }}
             title={
-              <Space size={8} wrap>
+              <Space size={8}>
                 {primaryKind === "play" ? (
                   <VideoCameraOutlined style={{ color: "#fa8c16" }} />
                 ) : (
@@ -183,6 +183,10 @@ export default function TopRankingsSection({
                 <span>
                   {primaryKind === "play" ? "热门点播 TOP 10" : "热门直播 TOP 10"}
                 </span>
+              </Space>
+            }
+            extra={
+              <Space size={8}>
                 <Segmented
                   size="small"
                   value={primaryKind}
@@ -192,12 +196,10 @@ export default function TopRankingsSection({
                   ]}
                   onChange={(val) => setPrimaryKind(val as "play" | "live")}
                 />
+                <Button type="link" size="small" onClick={() => openModal(primaryKind)}>
+                  查看完整榜
+                </Button>
               </Space>
-            }
-            extra={
-              <Button type="link" size="small" onClick={() => openModal(primaryKind)}>
-                查看完整榜
-              </Button>
             }
           >
             {primaryKind === "play"
@@ -237,7 +239,7 @@ export default function TopRankingsSection({
             className={styles.fullHeightCard}
             styles={{ body: CARD_BODY_FLEX_STYLE }}
             title={
-              <Space size={8} wrap>
+              <Space size={8}>
                 {activeSecondaryKind === "classify" ? (
                   <AppstoreOutlined style={{ color: "#52c41a" }} />
                 ) : (
@@ -246,6 +248,10 @@ export default function TopRankingsSection({
                 <span>
                   {activeSecondaryKind === "classify" ? "高频分类 TOP 10" : "热门页面 TOP 10"}
                 </span>
+              </Space>
+            }
+            extra={
+              <Space size={8}>
                 {module !== "tvbox" && (
                   <Segmented
                     size="small"
@@ -257,16 +263,14 @@ export default function TopRankingsSection({
                     onChange={(val) => setSecondaryKind(val as "classify" | "page")}
                   />
                 )}
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => openModal(activeSecondaryKind)}
+                >
+                  查看完整榜
+                </Button>
               </Space>
-            }
-            extra={
-              <Button
-                type="link"
-                size="small"
-                onClick={() => openModal(activeSecondaryKind)}
-              >
-                查看完整榜
-              </Button>
             }
           >
             {activeSecondaryKind === "classify"

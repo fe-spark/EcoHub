@@ -31,16 +31,16 @@ type LogsQuery struct {
 
 // QueryLogsPage 查询分端访问流水（支持行为筛选、关键字过滤与分页）
 func QueryLogsPage(params LogsQuery) (types.LogPageResult, error) {
-	if db.Rdb == nil {
-		if !config.IsEnabled() {
-			return types.LogPageResult{List: []types.Event{}, Total: 0}, nil
-		}
-		return types.LogPageResult{}, fmt.Errorf("redis unavailable")
-	}
 	now := time.Now().In(time.Local)
 	target, err := store.ParseDay(params.Day, now)
 	if err != nil {
 		return types.LogPageResult{}, err
+	}
+	if db.Rdb == nil {
+		if !config.IsEnabled() || !store.IsLocalToday(target, now) {
+			return types.LogPageResult{List: []types.Event{}, Total: 0}, nil
+		}
+		return types.LogPageResult{}, fmt.Errorf("redis unavailable")
 	}
 	dayKey := target.Format("20060102")
 	module := normalizeModule(params.Module)
@@ -52,9 +52,15 @@ func QueryLogsPage(params LogsQuery) (types.LogPageResult, error) {
 	if fetch < 1 {
 		fetch = store.RecentKeepLimit
 	}
-	raw, err := loadRecentLogLines(recentKeysForModule(module, dayKey), fetch)
+	raw, err := loadRecentLogLines(recentKeysForModule(module, platform, dayKey), fetch)
 	if err != nil {
 		return types.LogPageResult{}, err
+	}
+	if len(raw) == 0 && module == types.ModuleApp && platform != "" && platform != "all" {
+		raw, err = loadRecentLogLines([]string{store.AppRecentDayKey(dayKey)}, fetch)
+		if err != nil {
+			return types.LogPageResult{}, err
+		}
 	}
 	events := parseRecentEvents(raw)
 	sort.SliceStable(events, func(i, j int) bool {
@@ -107,11 +113,14 @@ func QueryLogsPage(params LogsQuery) (types.LogPageResult, error) {
 	return types.LogPageResult{List: paged, Total: total}, nil
 }
 
-func recentKeysForModule(module, dayKey string) []string {
+func recentKeysForModule(module, platform, dayKey string) []string {
 	switch module {
 	case types.ModuleWeb:
 		return []string{store.WebRecentDayKey(dayKey)}
 	case types.ModuleApp:
+		if platform != "" && platform != "all" {
+			return []string{store.AppPlatformRecentDayKey(platform, dayKey)}
+		}
 		return []string{store.AppRecentDayKey(dayKey)}
 	case types.ModuleTvbox:
 		return []string{store.TvboxRecentDayKey(dayKey)}

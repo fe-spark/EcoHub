@@ -39,15 +39,19 @@ func QuerySourceCalls(day string) ([]types.SourceCallRow, error) {
 		return nil, err
 	}
 
-	var counts map[string]int64
+	var (
+		counts       map[string]int64
+		loadedFromDB bool
+	)
 	if !store.IsLocalToday(target, now) {
 		if row, ok, loadErr := rollup.LoadDailyStats(target.Format("2006-01-02")); loadErr != nil {
 			return nil, loadErr
 		} else if ok {
 			counts = store.UnmarshalIntMap(row.SourceCallsJSON)
+			loadedFromDB = true
 		}
 	}
-	if len(counts) == 0 {
+	if !loadedFromDB {
 		counts, err = loadCollectSourceCounts(target.Format("20060102"))
 		if err != nil {
 			return nil, err

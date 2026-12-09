@@ -79,7 +79,7 @@ export default function ClearAccessDataCard({ onCleanComplete }: ClearAccessData
     };
   }, [fetchStatus]);
 
-  const hasData = Boolean(status?.hasData && (status?.totalRows ?? 0) > 0);
+  const hasData = Boolean(status?.hasData);
 
   const handleToggleEnabled = async (checked: boolean) => {
     if (!canWrite || !isAdmin) return;
@@ -210,10 +210,12 @@ export default function ClearAccessDataCard({ onCleanComplete }: ClearAccessData
               <Typography.Text strong>清理历史统计数据</Typography.Text>
               <Typography.Text type="secondary">
                 {loading
-                  ? "正在检测历史统计数据..."
-                  : hasData
-                    ? `清空站点访问流量与统计数据，当前已累计保存 ${status?.totalRows} 条历史数据，支持全部清空或按天数保留（需管理密码）。`
-                    : "当前暂无历史统计数据，无需清理。"}
+                  ? "正在检测统计数据..."
+                  : (status?.totalRows ?? 0) > 0
+                    ? `当前已归档 ${status?.totalRows} 天历史数据，支持全量清空或按天数保留。`
+                    : hasData
+                      ? "当前存在实时缓存统计数据，支持全量清空或按天数保留。"
+                      : "当前暂无统计数据。"}
               </Typography.Text>
             </div>
             <Tooltip
