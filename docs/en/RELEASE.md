@@ -1,15 +1,16 @@
-Release **v3.3.0**, image `ghcr.io/fe-spark/ecohub:v3.3.0` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+Pre-release **v3.3.0-beta.0**, image `ghcr.io/fe-spark/ecohub:v3.3.0-beta.0`. Hyphenated pre-release tags never move `:latest`; the latest formal release remains v3.2.16 below.
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
 
 ### Upgrade notes
 
-- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- Testing install: set `ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.3.0-beta.0` in your install directory, then run `docker compose pull && docker compose up -d`.
 - v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
 
-### v3.3.0 changes
+### v3.3.0-beta.0 changes
 
-- **Live TV & TVBox integration**: add `/manage/live` for M3U/TXT remote sync and manual live sources with outbound proxy control, plus the `/live` channel hall with stream probing, live URL export, and TVBox `lives` integration.
+- **Live TV & TVBox integration**: add `/manage/live` for M3U/TXT remote sync and manual live sources with outbound proxy control, plus the `/live` channel hall with virtualized pagination, stream probing, failed-stream loop prevention, and lightweight TVBox `redirect` `lives` export.
+- **Live parser & aggregation stability**: fix cache writeback races and DB column truncation, compress Redis payloads, preserve `$` in M3U stream URLs, tolerate spaces/casing in TXT `#genre#`, escape commas in TXT export, and apply media proxy wrapping dynamically.
 - **Live-only playback & horizontal rails**: disable live pause controls after playback starts, and extract a shared horizontal rail hook for wheel scrolling, arrow paging, and centered active tabs on both `/live` groups and `/play` episode ranges.
 - **Manage sidebar & permissions**: reorganize manage navigation (promote Website Config to top-level, move Network Proxy under System Ops), open `/manage/subscribe` to normal users, and simplify the System Logs console.
 - **Player & responsive polish**: add explicit source-switch indicators on `/play`, refine the sidebar to `360px` with 3-column episode grid spacing, and fix small-screen error scrollbars, mobile edge bleed, and narrow Header truncation.

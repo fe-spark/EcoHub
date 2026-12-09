@@ -1,15 +1,16 @@
-正式版 **v3.3.0**，镜像 `ghcr.io/fe-spark/ecohub:v3.3.0`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+测试版 **v3.3.0-beta.0**，镜像 `ghcr.io/fe-spark/ecohub:v3.3.0-beta.0`。带连字符的预发布标签不会把 `:latest` 指到此版本。正式版仍是下方的 v3.2.16。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
 
 ### 升级说明
 
-- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- 测试安装：在安装目录把 `ECOHUB_IMAGE` 设为 `ghcr.io/fe-spark/ecohub:v3.3.0-beta.0`，然后执行 `docker compose pull && docker compose up -d`。
 - v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
 
-### v3.3.0 更新内容
+### v3.3.0-beta.0 更新内容
 
-- **电视直播与 TVBox 集成**：新增直播源管理（`/manage/live`，支持 M3U/TXT 远程同步与手动文本录入、出站代理联动）及前台直播大厅（`/live`，支持频道虚拟列表、线路测速优选与 TVBox `lives` 订阅导出）。
+- **电视直播与 TVBox 集成**：新增直播源管理（`/manage/live`，支持 M3U/TXT 远程同步与手动文本录入、出站代理联动）及前台直播大厅（`/live`，支持频道虚拟列表、线路测速优选、失败线路防回跳与 TVBox `redirect` 直播订阅导出）。
+- **直播解析与聚合健壮性**：修复构建写回竞态与超长字段入库截断，支持 Redis 压缩缓存与分页拉取，修复 M3U URL `$` 截断、TXT `#genre#` 大小写空格与导出逗号转义问题，并支持台标反代动态生效。
 - **纯直播播放与横向交互**：`isLive` 模式移除暂停控件并拦截起播后误暂停；抽取横向轨道 Hook 统一支持直播分组与长剧集分段的鼠标滚轮横向滚动、左右翻页及自动居中聚焦。
 - **后台导航与权限精简**：重组管理侧栏层级（将 `网站配置` 提至顶级、`网络代理` 归入 `系统运维`），开放 `/manage/subscribe` 给普通用户管理，并精简 `运行日志` 控制台交互。
 - **播放页与响应式优化**：强化播放源「切换」视觉提示与状态展示，右侧栏收窄至 `360px`（网格 3 列并放宽间距），修复小屏播放器报错层滚动条、移动端横滑裁断与窄屏 Header 适配问题。
