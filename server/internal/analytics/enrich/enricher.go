@@ -139,7 +139,7 @@ func SnapshotEvent(evt *types.Event) {
 	}
 }
 
-// TakePlayTops 补齐热播榜片名/海报/分类并截断到 limit
+// TakePlayTops 补齐热播榜片名/海报/分类，按主站分类规则规范化分类标签并截断到 limit
 func TakePlayTops(items []types.TopItem, limit int) ([]types.TopItem, error) {
 	ids := make([]int64, 0, len(items))
 	for _, it := range items {
@@ -154,6 +154,7 @@ func TakePlayTops(items []types.TopItem, limit int) ([]types.TopItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	navIdx := LoadCategoryNavIndex()
 	valid := make([]types.TopItem, 0, len(items))
 	for _, it := range items {
 		id, ok := ParseFilmID(it.Key)
@@ -171,6 +172,9 @@ func TakePlayTops(items []types.TopItem, limit int) ([]types.TopItem, error) {
 		}
 		if it.Title == "" {
 			continue
+		}
+		if it.Category != "" {
+			it.Category = navIdx.NormalizeDisplayCategory(it.Category)
 		}
 		valid = append(valid, it)
 	}
@@ -323,7 +327,7 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 	}
 	var navIdx *CategoryNavIndex
 	for i := range events {
-		if events[i].Action == types.ActionClassify {
+		if events[i].Action == types.ActionClassify || IsPlayEvent(&events[i]) {
 			navIdx = LoadCategoryNavIndex()
 			break
 		}
@@ -341,6 +345,9 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 						it.ResourceCat = meta.Category
 					}
 				}
+			}
+			if it.ResourceCat != "" {
+				it.ResourceCat = navIdx.NormalizeDisplayCategory(it.ResourceCat)
 			}
 		} else if it.Action == types.ActionClassify {
 			if id, ok := ParseFilmID(res); ok {

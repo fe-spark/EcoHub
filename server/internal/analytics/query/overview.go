@@ -172,13 +172,14 @@ func queryOverviewScopeFresh(target, now time.Time, module, platform string) (*t
 		osCmd = pipe.HGetAll(ctx, store.WebOSKey(dayKey))
 		actionCmd = pipe.HGetAll(ctx, store.WebActionKey(dayKey))
 	case types.ModuleApp:
-		modelsCmd = pipe.HGetAll(ctx, store.AppModelsKey(dayKey))
 		if platform != "" && platform != "all" {
+			modelsCmd = pipe.HGetAll(ctx, store.AppPlatformModelsKey(platform, dayKey))
 			uvCmd = pipe.PFCount(ctx, store.AppUVKey(platform, dayKey))
 			pvCmd = pipe.Get(ctx, store.AppPVKey(platform, dayKey))
 			verCmd = pipe.HGetAll(ctx, store.AppVersionKey(platform, dayKey))
 			actionCmd = pipe.HGetAll(ctx, store.AppPlatformActionKey(platform, dayKey))
 		} else {
+			modelsCmd = pipe.HGetAll(ctx, store.AppModelsKey(dayKey))
 			uvCmd = pipe.PFCount(ctx, store.AppAllUVKey(dayKey))
 			pvCmd = pipe.Get(ctx, store.AppAllPVKey(dayKey))
 			platCmd = pipe.HGetAll(ctx, store.AppPlatformsKey(dayKey))
@@ -324,6 +325,12 @@ func overviewFromDailyScope(row model.AccessDailyStats, module, platform string)
 				out.Action = act
 			} else {
 				out.Action = map[string]int64{}
+			}
+			platModels := store.UnmarshalNestedIntMap(row.PlatformModelsJSON)
+			if m := platModels[platform]; len(m) > 0 {
+				out.Models = m
+			} else {
+				out.Models = map[string]int64{}
 			}
 		} else {
 			out.PV = row.AppPV

@@ -33,7 +33,7 @@ func QueryDashboard(day, module, platform, logAction, logQ string) (types.Dashbo
 		}
 	}
 
-	sources, err := QuerySourceCalls(dayStr)
+	sources, err := QuerySourceCalls(dayStr, normModule, normPlatform)
 	if err != nil {
 		return types.DashboardPayload{}, err
 	}

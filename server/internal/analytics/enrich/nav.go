@@ -195,3 +195,24 @@ func (idx *CategoryNavIndex) LookupByNameWithRules(name string) (CategoryNavTarg
 	}
 	return CategoryNavTarget{}, false
 }
+
+// NormalizeDisplayCategory 按当前主站可见分类树与分类规则规范化展示用分类名称
+func (idx *CategoryNavIndex) NormalizeDisplayCategory(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || idx == nil {
+		return trimmed
+	}
+	if target, ok := idx.LookupByNameWithRules(trimmed); ok && target.Name != "" {
+		return target.Name
+	}
+	if idx.primarySourceID == "" {
+		return trimmed
+	}
+	if normSub := strings.TrimSpace(taxonomy.NormalizeSubCategoryName(idx.primarySourceID, trimmed)); normSub != "" && normSub != trimmed {
+		return normSub
+	}
+	if normRoot := strings.TrimSpace(taxonomy.NormalizeRootCategoryName(idx.primarySourceID, trimmed)); normRoot != "" && normRoot != trimmed {
+		return normRoot
+	}
+	return trimmed
+}

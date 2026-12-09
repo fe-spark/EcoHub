@@ -110,8 +110,11 @@ func TestDaysToRollAndSnapshotWithScopedActionsAndSources(t *testing.T) {
 	}
 	webAct := store.UnmarshalIntMap(row.WebActionJSON)
 	srcCalls := store.UnmarshalIntMap(row.SourceCallsJSON)
-	if webAct[types.ActionPlay] != 1 || webAct[types.ActionLive] != 1 || srcCalls["src1"] != 1 {
-		t.Fatalf("expected persisted web action and source calls, got webAct=%v srcCalls=%v", webAct, srcCalls)
+	webSrcCalls := store.UnmarshalIntMap(row.WebSourceCallsJSON)
+	tvSrcCalls := store.UnmarshalIntMap(row.TvboxSourceCallsJSON)
+	platModels := store.UnmarshalNestedIntMap(row.PlatformModelsJSON)
+	if webAct[types.ActionPlay] != 1 || webAct[types.ActionLive] != 1 || srcCalls["src1"] != 1 || webSrcCalls["src1"] != 1 || len(tvSrcCalls) != 0 || platModels["android"]["Pixel 9"] != 1 {
+		t.Fatalf("expected persisted web action, scoped source calls and platform models, got webAct=%v srcCalls=%v webSrcCalls=%v platModels=%v", webAct, srcCalls, webSrcCalls, platModels)
 	}
 	var liveTopCount int64
 	if err := gdb.Model(&model.AccessDailyTop{}).

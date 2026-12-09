@@ -31,10 +31,15 @@ type AccessDailyStats struct {
 	PlatformUVJSON     string    `json:"-" gorm:"type:text"`
 	VersionJSON        string    `json:"-" gorm:"type:text"`
 	BrowserJSON        string    `json:"-" gorm:"type:text"`
-	OSJSON             string    `json:"-" gorm:"type:text"`
-	ModelsJSON         string    `json:"-" gorm:"type:text"`
-	SourceCallsJSON    string    `json:"-" gorm:"type:text"`
-	RolledAt           time.Time `json:"rolledAt"`
+	OSJSON                  string    `json:"-" gorm:"type:text"`
+	ModelsJSON              string    `json:"-" gorm:"type:text"`
+	PlatformModelsJSON      string    `json:"-" gorm:"type:text"`
+	SourceCallsJSON         string    `json:"-" gorm:"type:text"`
+	WebSourceCallsJSON      string    `json:"-" gorm:"type:text"`
+	AppSourceCallsJSON      string    `json:"-" gorm:"type:text"`
+	PlatformSourceCallsJSON string    `json:"-" gorm:"type:text"`
+	TvboxSourceCallsJSON    string    `json:"-" gorm:"type:text"`
+	RolledAt                time.Time `json:"rolledAt"`
 }
 
 func (AccessDailyStats) TableName() string {

@@ -218,6 +218,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	webClassifyCmd := pipe.ZRevRangeWithScores(ctx, store.WebTopClassifyKey(dayKey), 0, playFetch)
 	webBrowserCmd := pipe.HGetAll(ctx, store.WebBrowsersKey(dayKey))
 	webOSCmd := pipe.HGetAll(ctx, store.WebOSKey(dayKey))
+	webSourceCallsCmd := pipe.HGetAll(ctx, store.WebCollectSourceKey(dayKey))
 
 	// App 快照
 	appPVCmd := pipe.Get(ctx, store.AppAllPVKey(dayKey))
@@ -230,34 +231,40 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	appClassifyCmd := pipe.ZRevRangeWithScores(ctx, store.AppAllTopClassifyKey(dayKey), 0, playFetch)
 	platformsCmd := pipe.HGetAll(ctx, store.AppPlatformsKey(dayKey))
 	appModelsCmd := pipe.HGetAll(ctx, store.AppModelsKey(dayKey))
+	appSourceCallsCmd := pipe.HGetAll(ctx, store.AppAllCollectSourceKey(dayKey))
 
 	type platCmds struct {
-		uv       *redis.IntCmd
-		action   *redis.MapStringStringCmd
-		version  *redis.MapStringStringCmd
-		page     *redis.ZSliceCmd
-		play     *redis.ZSliceCmd
-		live     *redis.ZSliceCmd
-		search   *redis.ZSliceCmd
-		classify *redis.ZSliceCmd
+		uv          *redis.IntCmd
+		action      *redis.MapStringStringCmd
+		version     *redis.MapStringStringCmd
+		models      *redis.MapStringStringCmd
+		sourceCalls *redis.MapStringStringCmd
+		page        *redis.ZSliceCmd
+		play        *redis.ZSliceCmd
+		live        *redis.ZSliceCmd
+		search      *redis.ZSliceCmd
+		classify    *redis.ZSliceCmd
 	}
 	platMap := make(map[string]platCmds, len(types.AppPlatforms))
 	for _, p := range types.AppPlatforms {
 		platMap[p] = platCmds{
-			uv:       pipe.PFCount(ctx, store.AppUVKey(p, dayKey)),
-			action:   pipe.HGetAll(ctx, store.AppPlatformActionKey(p, dayKey)),
-			version:  pipe.HGetAll(ctx, store.AppVersionKey(p, dayKey)),
-			page:     pipe.ZRevRangeWithScores(ctx, store.AppTopPageKey(p, dayKey), 0, topLimit),
-			play:     pipe.ZRevRangeWithScores(ctx, store.AppTopPlayKey(p, dayKey), 0, playFetch),
-			live:     pipe.ZRevRangeWithScores(ctx, store.AppTopLiveKey(p, dayKey), 0, topLimit),
-			search:   pipe.ZRevRangeWithScores(ctx, store.AppTopSearchKey(p, dayKey), 0, topLimit),
-			classify: pipe.ZRevRangeWithScores(ctx, store.AppTopClassifyKey(p, dayKey), 0, playFetch),
+			uv:          pipe.PFCount(ctx, store.AppUVKey(p, dayKey)),
+			action:      pipe.HGetAll(ctx, store.AppPlatformActionKey(p, dayKey)),
+			version:     pipe.HGetAll(ctx, store.AppVersionKey(p, dayKey)),
+			models:      pipe.HGetAll(ctx, store.AppPlatformModelsKey(p, dayKey)),
+			sourceCalls: pipe.HGetAll(ctx, store.AppCollectSourceKey(p, dayKey)),
+			page:        pipe.ZRevRangeWithScores(ctx, store.AppTopPageKey(p, dayKey), 0, topLimit),
+			play:        pipe.ZRevRangeWithScores(ctx, store.AppTopPlayKey(p, dayKey), 0, playFetch),
+			live:        pipe.ZRevRangeWithScores(ctx, store.AppTopLiveKey(p, dayKey), 0, topLimit),
+			search:      pipe.ZRevRangeWithScores(ctx, store.AppTopSearchKey(p, dayKey), 0, topLimit),
+			classify:    pipe.ZRevRangeWithScores(ctx, store.AppTopClassifyKey(p, dayKey), 0, playFetch),
 		}
 	}
 
 	// TVBox 快照
 	tvboxUVCmd := pipe.PFCount(ctx, store.TvboxUVKey(dayKey))
 	tvboxActionCmd := pipe.HGetAll(ctx, store.TvboxActionKey(dayKey))
+	tvboxSourceCallsCmd := pipe.HGetAll(ctx, store.TvboxCollectSourceKey(dayKey))
 	tvboxPlayCmd := pipe.ZRevRangeWithScores(ctx, store.TvboxTopPlayKey(dayKey), 0, playFetch)
 	tvboxLiveCmd := pipe.ZRevRangeWithScores(ctx, store.TvboxTopLiveKey(dayKey), 0, topLimit)
 	tvboxSearchCmd := pipe.ZRevRangeWithScores(ctx, store.TvboxTopSearchKey(dayKey), 0, topLimit)
@@ -276,6 +283,9 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	tvboxActionVals := store.ParseIntMap(tvboxActionCmd.Val())
 	histVals := store.ParseIntMap(histCmd.Val())
 	sourceCallsVals := store.ParseIntMap(sourceCallsCmd.Val())
+	webSourceCallsVals := store.ParseIntMap(webSourceCallsCmd.Val())
+	appSourceCallsVals := store.ParseIntMap(appSourceCallsCmd.Val())
+	tvboxSourceCallsVals := store.ParseIntMap(tvboxSourceCallsCmd.Val())
 
 	var droppedCount int64
 	if n, err := droppedDayCmd.Int64(); err == nil && n > 0 {
@@ -286,48 +296,57 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 
 	platformAction := make(map[string]map[string]int64, len(types.AppPlatforms))
 	versionByPlatform := make(map[string]map[string]int64, len(types.AppPlatforms))
+	modelsByPlatform := make(map[string]map[string]int64, len(types.AppPlatforms))
+	sourceCallsByPlatform := make(map[string]map[string]int64, len(types.AppPlatforms))
 	platformUV := make(map[string]int64, len(types.AppPlatforms))
 	for _, p := range types.AppPlatforms {
 		pc := platMap[p]
 		platformAction[p] = store.ParseIntMap(pc.action.Val())
 		versionByPlatform[p] = store.CompactTopIntMap(store.ParseIntMap(pc.version.Val()), maxPersistedVersionsPerOS, maxDailyTextJSONBytes/4)
+		modelsByPlatform[p] = store.CompactTopIntMap(store.ParseIntMap(pc.models.Val()), maxPersistedModels, maxDailyTextJSONBytes/4)
+		sourceCallsByPlatform[p] = store.ParseIntMap(pc.sourceCalls.Val())
 		platformUV[p] = pc.uv.Val()
 	}
 	allVersions := store.MergeNestedIntMap(versionByPlatform)
 	compactModels := store.CompactTopIntMap(store.ParseIntMap(appModelsCmd.Val()), maxPersistedModels, maxDailyTextJSONBytes)
 
 	stats := model.AccessDailyStats{
-		Day:                day.Format("2006-01-02"),
-		PV:                 dayVals["pv"] + dayVals["provide_pv"],
-		UV:                 uvCmd.Val(),
-		WebPV:              webPV,
-		WebUV:              webUVCmd.Val(),
-		AppPV:              appPV,
-		AppUV:              appUVCmd.Val(),
-		Err4:               dayVals["err4"] + dayVals["provide_err4"],
-		Err5:               dayVals["err5"] + dayVals["provide_err5"],
-		P95Ms:              store.EstimateP95(histVals),
-		Dropped:            droppedCount,
-		ProvidePV:          dayVals["provide_pv"],
-		ProvideUV:          tvboxUVCmd.Val(),
-		ProvideErr4:        dayVals["provide_err4"],
-		ProvideErr5:        dayVals["provide_err5"],
-		ClientJSON:         store.MarshalIntMap(clientVals),
-		ActionJSON:         store.MarshalIntMap(actionVals),
-		WebActionJSON:      store.MarshalIntMap(webActionVals),
-		AppActionJSON:      store.MarshalIntMap(appActionVals),
-		PlatformActionJSON: store.MarshalNestedIntMap(platformAction),
-		TvboxActionJSON:    store.MarshalIntMap(tvboxActionVals),
-		HistJSON:           store.MarshalIntMap(histVals),
-		SeriesJSON:         store.MarshalSeries(series),
-		PlatformJSON:       store.MarshalIntMap(store.ParseIntMap(platformsCmd.Val())),
-		PlatformUVJSON:     store.MarshalIntMap(platformUV),
-		VersionJSON:        store.MarshalNestedIntMap(versionByPlatform),
-		BrowserJSON:        store.MarshalIntMap(store.ParseIntMap(webBrowserCmd.Val())),
-		OSJSON:             store.MarshalIntMap(store.ParseIntMap(webOSCmd.Val())),
-		ModelsJSON:         store.MarshalIntMap(compactModels),
-		SourceCallsJSON:    store.MarshalIntMap(sourceCallsVals),
-		RolledAt:           time.Now(),
+		Day:                     day.Format("2006-01-02"),
+		PV:                      dayVals["pv"] + dayVals["provide_pv"],
+		UV:                      uvCmd.Val(),
+		WebPV:                   webPV,
+		WebUV:                   webUVCmd.Val(),
+		AppPV:                   appPV,
+		AppUV:                   appUVCmd.Val(),
+		Err4:                    dayVals["err4"] + dayVals["provide_err4"],
+		Err5:                    dayVals["err5"] + dayVals["provide_err5"],
+		P95Ms:                   store.EstimateP95(histVals),
+		Dropped:                 droppedCount,
+		ProvidePV:               dayVals["provide_pv"],
+		ProvideUV:               tvboxUVCmd.Val(),
+		ProvideErr4:             dayVals["provide_err4"],
+		ProvideErr5:             dayVals["provide_err5"],
+		ClientJSON:              store.MarshalIntMap(clientVals),
+		ActionJSON:              store.MarshalIntMap(actionVals),
+		WebActionJSON:           store.MarshalIntMap(webActionVals),
+		AppActionJSON:           store.MarshalIntMap(appActionVals),
+		PlatformActionJSON:      store.MarshalNestedIntMap(platformAction),
+		TvboxActionJSON:         store.MarshalIntMap(tvboxActionVals),
+		HistJSON:                store.MarshalIntMap(histVals),
+		SeriesJSON:              store.MarshalSeries(series),
+		PlatformJSON:            store.MarshalIntMap(store.ParseIntMap(platformsCmd.Val())),
+		PlatformUVJSON:          store.MarshalIntMap(platformUV),
+		VersionJSON:             store.MarshalNestedIntMap(versionByPlatform),
+		BrowserJSON:             store.MarshalIntMap(store.ParseIntMap(webBrowserCmd.Val())),
+		OSJSON:                  store.MarshalIntMap(store.ParseIntMap(webOSCmd.Val())),
+		ModelsJSON:              store.MarshalIntMap(compactModels),
+		PlatformModelsJSON:      store.MarshalNestedIntMap(modelsByPlatform),
+		SourceCallsJSON:         store.MarshalIntMap(sourceCallsVals),
+		WebSourceCallsJSON:      store.MarshalIntMap(webSourceCallsVals),
+		AppSourceCallsJSON:      store.MarshalIntMap(appSourceCallsVals),
+		PlatformSourceCallsJSON: store.MarshalNestedIntMap(sourceCallsByPlatform),
+		TvboxSourceCallsJSON:    store.MarshalIntMap(tvboxSourceCallsVals),
+		RolledAt:                time.Now(),
 	}
 
 	tops := make([]model.AccessDailyTop, 0, enrich.TopPersistLimit*8)

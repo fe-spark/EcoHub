@@ -201,7 +201,7 @@ func isProvideEvent(evt *types.Event) bool {
 }
 
 func appendProvideEvent(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day string, evt *types.Event) {
-	countCollectSource(pipe, ctx, day, evt.CollectSourceId)
+	countCollectSource(pipe, ctx, evt.CollectSourceId, CollectSourceKey(day), TvboxCollectSourceKey(day))
 
 	slot := BucketSlotIndex(ts)
 	bk := BucketKey(day)
@@ -255,8 +255,6 @@ func appendProvideEvent(pipe redis.Pipeliner, ctx context.Context, ts time.Time,
 }
 
 func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day string, evt *types.Event) {
-	countCollectSource(pipe, ctx, day, evt.CollectSourceId)
-
 	slot := BucketSlotIndex(ts)
 	bk := BucketKey(day)
 	dk := DayAggKey(day)
@@ -310,6 +308,7 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 		if classifyMember != "" {
 			incrTopZSet(pipe, ctx, classifyMember, TopClassifyKey(day), WebTopClassifyKey(day))
 		}
+		countCollectSource(pipe, ctx, evt.CollectSourceId, CollectSourceKey(day), WebCollectSourceKey(day))
 		pushRecentEvent(pipe, ctx, WebRecentDayKey(day), evt)
 		return
 	}
@@ -346,6 +345,7 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 		modelKey := AppModelsKey(day)
 		if modelName := AdmitBoundedHashField(modelKey, evt.DeviceModel); modelName != "" {
 			incrHashField(pipe, ctx, modelKey, modelName)
+			incrHashField(pipe, ctx, AppPlatformModelsKey(platform, day), modelName)
 		}
 	}
 
@@ -361,6 +361,7 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 	if classifyMember != "" {
 		incrTopZSet(pipe, ctx, classifyMember, TopClassifyKey(day), AppAllTopClassifyKey(day), AppTopClassifyKey(platform, day))
 	}
+	countCollectSource(pipe, ctx, evt.CollectSourceId, CollectSourceKey(day), AppAllCollectSourceKey(day), AppCollectSourceKey(platform, day))
 	pushRecentEvent(pipe, ctx, AppRecentDayKey(day), evt)
 	pushRecentEvent(pipe, ctx, AppPlatformRecentDayKey(platform, day), evt)
 }
@@ -384,11 +385,13 @@ func resolveLiveMember(evt *types.Event) string {
 	return strings.TrimSpace(evt.Resource)
 }
 
-func countCollectSource(pipe redis.Pipeliner, ctx context.Context, day, id string) {
+func countCollectSource(pipe redis.Pipeliner, ctx context.Context, id string, keys ...string) {
 	if pipe == nil || id == "" {
 		return
 	}
-	incrHashField(pipe, ctx, CollectSourceKey(day), id)
+	for _, key := range keys {
+		incrHashField(pipe, ctx, key, id)
+	}
 }
 
 func incrHashField(pipe redis.Pipeliner, ctx context.Context, key, field string) {

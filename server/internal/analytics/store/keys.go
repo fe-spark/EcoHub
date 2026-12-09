@@ -63,6 +63,9 @@ func WebActionKey(day string) string      { return appcfg.AnalyticsKeyPrefix + "
 func WebRecentDayKey(day string) string   { return appcfg.AnalyticsKeyPrefix + "web:recent:" + day }
 func WebBrowsersKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "web:browsers:" + day }
 func WebOSKey(day string) string          { return appcfg.AnalyticsKeyPrefix + "web:os:" + day }
+func WebCollectSourceKey(day string) string {
+	return appcfg.AnalyticsKeyPrefix + "web:collect_source:" + day
+}
 
 // App 专属 Key
 func AppPVKey(platform, day string) string {
@@ -106,6 +109,15 @@ func AppAllTopClassifyKey(day string) string {
 func AppActionKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "app:action:" + day }
 func AppPlatformsKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:platforms:" + day }
 func AppModelsKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "app:models:" + day }
+func AppPlatformModelsKey(platform, day string) string {
+	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":models:" + day
+}
+func AppAllCollectSourceKey(day string) string {
+	return appcfg.AnalyticsKeyPrefix + "app:all:collect_source:" + day
+}
+func AppCollectSourceKey(platform, day string) string {
+	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":collect_source:" + day
+}
 func AppRecentDayKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:recent:" + day }
 func AppPlatformRecentDayKey(platform, day string) string {
 	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":recent:" + day
@@ -121,4 +133,7 @@ func TvboxTopClassifyKey(day string) string {
 	return appcfg.AnalyticsKeyPrefix + "tvbox:top:classify:" + day
 }
 func TvboxActionKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "tvbox:action:" + day }
+func TvboxCollectSourceKey(day string) string {
+	return appcfg.AnalyticsKeyPrefix + "tvbox:collect_source:" + day
+}
 func TvboxRecentDayKey(day string) string { return appcfg.AnalyticsKeyPrefix + "tvbox:recent:" + day }

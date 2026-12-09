@@ -211,4 +211,18 @@ func TestTakeClassifyTopsAndEnrichLogHref(t *testing.T) {
 	if events[3].ResourceHref != "" {
 		t.Fatalf("无效流水分类不应生成链接: %+v", events[3])
 	}
+
+	// 验证热门点播与流水标签按主站分类规则规范化（"内地剧" -> "现代都市"）
+	playTops, err := TakePlayTops([]types.TopItem{
+		{Key: "501", Title: "热播测试剧", Category: "内地剧", Count: 10},
+	}, 10)
+	if err != nil || len(playTops) != 1 || playTops[0].Category != "现代都市" {
+		t.Fatalf("热播榜分类标签应按主站规则规范化为 现代都市，实际=%+v err=%v", playTops, err)
+	}
+	playEvents, err := EnrichLogEvents([]types.Event{
+		{Action: types.ActionPlay, Resource: "501", ResourceTitle: "热播测试剧", ResourceCat: "内地剧"},
+	})
+	if err != nil || len(playEvents) != 1 || playEvents[0].ResourceCat != "现代都市" {
+		t.Fatalf("流水点播分类标签应按主站规则规范化为 现代都市，实际=%+v err=%v", playEvents, err)
+	}
 }

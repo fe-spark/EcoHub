@@ -31,13 +31,15 @@ var (
 	}
 )
 
-// QuerySourceCalls 查询选定日期各片源站的调用/点播分布（今日读 Redis，历史日支持 MySQL 回退）
-func QuerySourceCalls(day string) ([]types.SourceCallRow, error) {
+// QuerySourceCalls 查询选定日期与终端维度的片源站调用/点播分布（今日读 Redis，历史日支持 MySQL 回退）
+func QuerySourceCalls(day, module, platform string) ([]types.SourceCallRow, error) {
 	now := time.Now().In(time.Local)
 	target, err := store.ParseDay(day, now)
 	if err != nil {
 		return nil, err
 	}
+	module = normalizeModule(module)
+	platform = normalizePlatform(platform)
 
 	var (
 		counts       map[string]int64
@@ -47,12 +49,12 @@ func QuerySourceCalls(day string) ([]types.SourceCallRow, error) {
 		if row, ok, loadErr := rollup.LoadDailyStats(target.Format("2006-01-02")); loadErr != nil {
 			return nil, loadErr
 		} else if ok {
-			counts = store.UnmarshalIntMap(row.SourceCallsJSON)
+			counts = sourceCallsFromDailyScope(row, module, platform)
 			loadedFromDB = true
 		}
 	}
 	if !loadedFromDB {
-		counts, err = loadCollectSourceCounts(target.Format("20060102"))
+		counts, err = loadCollectSourceCounts(collectSourceRedisKey(target.Format("20060102"), module, platform))
 		if err != nil {
 			return nil, err
 		}
@@ -106,12 +108,48 @@ func QuerySourceCalls(day string) ([]types.SourceCallRow, error) {
 	return rows, nil
 }
 
-func loadCollectSourceCounts(dayKey string) (map[string]int64, error) {
+func collectSourceRedisKey(dayKey, module, platform string) string {
+	switch module {
+	case types.ModuleWeb:
+		return store.WebCollectSourceKey(dayKey)
+	case types.ModuleTvbox:
+		return store.TvboxCollectSourceKey(dayKey)
+	case types.ModuleApp:
+		if platform != "" && platform != "all" {
+			return store.AppCollectSourceKey(platform, dayKey)
+		}
+		return store.AppAllCollectSourceKey(dayKey)
+	default:
+		return store.CollectSourceKey(dayKey)
+	}
+}
+
+func sourceCallsFromDailyScope(row model.AccessDailyStats, module, platform string) map[string]int64 {
+	switch module {
+	case types.ModuleWeb:
+		return store.UnmarshalIntMap(row.WebSourceCallsJSON)
+	case types.ModuleTvbox:
+		return store.UnmarshalIntMap(row.TvboxSourceCallsJSON)
+	case types.ModuleApp:
+		if platform != "" && platform != "all" {
+			nested := store.UnmarshalNestedIntMap(row.PlatformSourceCallsJSON)
+			if m := nested[platform]; len(m) > 0 {
+				return m
+			}
+			return map[string]int64{}
+		}
+		return store.UnmarshalIntMap(row.AppSourceCallsJSON)
+	default:
+		return store.UnmarshalIntMap(row.SourceCallsJSON)
+	}
+}
+
+func loadCollectSourceCounts(key string) (map[string]int64, error) {
 	counts := map[string]int64{}
 	if db.Rdb == nil {
 		return counts, nil
 	}
-	raw, err := db.Rdb.HGetAll(db.Cxt, store.CollectSourceKey(dayKey)).Result()
+	raw, err := db.Rdb.HGetAll(db.Cxt, key).Result()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return nil, err
 	}

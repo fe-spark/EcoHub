@@ -11,7 +11,7 @@ Release **v3.3.1**, image `ghcr.io/fe-spark/ecohub:v3.3.1` (`:latest` also point
 
 - **Live TV**: redesign the 16:9 player stage and channel grid with local filtering cache, loading state transitions, and fixed logo placeholders.
 - **Live compatibility & admin**: filter plain HTTP streams under HTTPS, enable single-stream probing, fix toggle persistence, and refine admin containers.
-- **Analytics**: normalize source IDs and align top categories with primary rules, clearing stale data with loading indicators on filter changes.
+- **Analytics**: isolate source distribution and device models by client/platform, normalize source IDs and categories, and clear stale data on filter changes.
 
 ---
 

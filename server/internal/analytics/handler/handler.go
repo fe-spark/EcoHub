@@ -120,7 +120,7 @@ func (h *AnalyticsHandler) Overview(c *gin.Context) {
 
 // Sources 查询单日采集站片源调用分布
 func (h *AnalyticsHandler) Sources(c *gin.Context) {
-	list, err := query.QuerySourceCalls(c.Query("day"))
+	list, err := query.QuerySourceCalls(c.Query("day"), c.Query("module"), c.Query("platform"))
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
