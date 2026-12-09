@@ -23,7 +23,7 @@ delete_release() {
 		echo "release already gone: $tag"
 		return 0
 	fi
-	gh release delete "$tag" --repo "$repo" --yes --cleanup-tag
+	gh release delete "$tag" --repo "$repo" --yes
 	echo "release deleted: $tag"
 }
 
