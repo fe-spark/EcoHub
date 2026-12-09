@@ -191,3 +191,62 @@ func TestBuildPageEvent_ActionLiveDoesNotPollutePlayMember(t *testing.T) {
 		t.Fatalf("expected duplicate live report within 2s to be debounced, got %+v", dup)
 	}
 }
+
+func TestBuildPageEvent_NormalizesPlayGroupCollectSource(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	appcfg.AnalyticsIPSalt = []byte("test-salt")
+	ResetPageHitsForTest()
+	t.Cleanup(ResetPageHitsForTest)
+
+	prevExists := lookupSourceExists
+	prevActive := lookupActiveSourceID
+	lookupSourceExists = func(id string) bool {
+		return id == "subo" || id == "feifan"
+	}
+	lookupActiveSourceID = func() string { return "subo" }
+	t.Cleanup(func() {
+		lookupSourceExists = prevExists
+		lookupActiveSourceID = prevActive
+	})
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	c.Request.RemoteAddr = "203.0.113.20:9002"
+
+	// 1. 直接传递纯净副站 ID
+	evtDirect := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionPlay,
+		Resource:      "1001",
+		CollectSource: "feifan",
+		Source:        "web",
+		Path:          "/play?id=1001",
+	})
+	if evtDirect == nil || evtDirect.CollectSourceId != "feifan" {
+		t.Fatalf("expected direct peer source feifan, got %+v", evtDirect)
+	}
+
+	// 2. 传递带 #0 组下标的 PlayLinkVo.Id（如旧版 App 或透传 id）应剥离后缀归入对应采集站
+	evtGroup := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionPlay,
+		Resource:      "1002",
+		CollectSource: "feifan#0",
+		Source:        "android",
+		Path:          "PlayPage",
+	})
+	if evtGroup == nil || evtGroup.CollectSourceId != "feifan" {
+		t.Fatalf("expected grouped peer source feifan#0 normalized to feifan, got %+v", evtGroup)
+	}
+
+	// 3. 未知站点或手动线路不应伪造归入主站或脏 ID
+	evtUnknown := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionPlay,
+		Resource:      "1003",
+		CollectSource: "manual#0",
+		Source:        "web",
+		Path:          "/play?id=1003",
+	})
+	if evtUnknown == nil || evtUnknown.CollectSourceId != "" {
+		t.Fatalf("expected unknown/manual source to yield empty CollectSourceId, got %+v", evtUnknown)
+	}
+}

@@ -329,15 +329,30 @@ func provideCollectSource(path, action string) string {
 	return activeCollectSourceID()
 }
 
+func normalizeCollectSourceID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return ""
+	}
+	if ValidCollectSourceID(id) && lookupSourceExists(id) {
+		return id
+	}
+	// Web 与 App 播放页可能透传 PlayLinkVo.Id（"sourceId#groupIndex"），剥离组下标后校验采集站
+	if hashIdx := strings.IndexByte(id, '#'); hashIdx > 0 {
+		prefix := strings.TrimSpace(id[:hashIdx])
+		if ValidCollectSourceID(prefix) && lookupSourceExists(prefix) {
+			return prefix
+		}
+	}
+	return ""
+}
+
 func pageCollectSource(action, collectSource, resource string) string {
 	if action != types.ActionPlay {
 		return ""
 	}
-	if id := strings.TrimSpace(collectSource); id != "" {
-		if ValidCollectSourceID(id) && lookupSourceExists(id) {
-			return id
-		}
-		return ""
+	if strings.TrimSpace(collectSource) != "" {
+		return normalizeCollectSourceID(collectSource)
 	}
 	idx := strings.LastIndex(strings.TrimSpace(resource), ":")
 	if idx > 0 && idx < len(strings.TrimSpace(resource))-1 {

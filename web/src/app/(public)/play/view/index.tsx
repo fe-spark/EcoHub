@@ -112,6 +112,7 @@ export default function PlayPageView({
       return;
     }
     reportedPlaybackKeys.current.add(key);
+    const collectSource = String(playingSource?.sourceId || playingSourceId || "").trim();
     const resolvedCategory =
       data?.breadcrumb?.subName ||
       data?.breadcrumb?.rootName ||
@@ -120,13 +121,13 @@ export default function PlayPageView({
     trackPageView({
       action: "play",
       resource: String(filmId),
-      collect_source: playingSourceId,
+      collect_source: collectSource,
       resource_title: currentFilm.name || "",
       resource_poster: currentFilm.picture || "",
       resource_cat: resolvedCategory,
       path: buildPlayPath(String(filmId), playingSourceId, epIdx),
     });
-  }, [currentFilm, data?.breadcrumb, playingSourceId, filmId, current]);
+  }, [currentFilm, data?.breadcrumb, playingSource?.sourceId, playingSourceId, filmId, current]);
 
   const handlePlayerError = useCallback(
     (err?: any) => {

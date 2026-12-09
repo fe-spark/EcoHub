@@ -1,3 +1,20 @@
+Release **v3.3.1**, image `ghcr.io/fe-spark/ecohub:v3.3.1` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
+
+[中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
+
+### Upgrade notes
+
+- v3.0.x / v3.1.x / v3.2.x / v3.3.0: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
+- v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
+
+### v3.3.1 changes
+
+- **Live TV**: redesign the 16:9 player stage and channel grid with local filtering cache, loading state transitions, and fixed logo placeholders.
+- **Live compatibility & admin**: filter plain HTTP streams under HTTPS, enable single-stream probing, fix toggle persistence, and refine admin containers.
+- **Analytics**: normalize source IDs and align top categories with primary rules, clearing stale data with loading indicators on filter changes.
+
+---
+
 Release **v3.3.0**, image `ghcr.io/fe-spark/ecohub:v3.3.0` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
