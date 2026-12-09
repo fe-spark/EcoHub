@@ -25,6 +25,7 @@ interface AccessLogsCardProps {
 const ACTION_OPTIONS = [
   { value: "all", label: "全部行为" },
   { value: "play", label: "影视点播" },
+  { value: "live", label: "电视直播" },
   { value: "search", label: "寻片搜索" },
   { value: "classify", label: "分类筛选" },
   { value: "browse", label: "页面浏览" },

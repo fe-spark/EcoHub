@@ -11,6 +11,7 @@ import {
 import VideoPlayer from "@/components/public/VideoPlayer";
 import { ApiGet } from "@/lib/client-api";
 import { formatProbeLabel } from "@/lib/playSourceProbe";
+import { trackPageView } from "@/lib/track-page-view";
 import { useAppMessage } from "@/lib/useAppMessage";
 import LiveChannelSidebar, { type LiveChannelItem } from "./LiveChannelSidebar";
 import LiveGroupRail from "./LiveGroupRail";
@@ -65,6 +66,7 @@ export default function LivePageView() {
   activeChannelRef.current = activeChannel;
   const failedStreamsRef = useRef<Set<number>>(new Set());
   const requestSeqRef = useRef(0);
+  const lastTrackedChannelKeyRef = useRef("");
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -256,6 +258,25 @@ export default function LivePageView() {
     message.warning("暂无可用线路");
   }, [activeChannel, bestIndex, message, probeByIndex]);
 
+  const handlePlayStart = useCallback(() => {
+    markPlaying();
+    const ch = activeChannelRef.current;
+    if (!ch || lastTrackedChannelKeyRef.current === ch.key) {
+      return;
+    }
+    lastTrackedChannelKeyRef.current = ch.key;
+    trackPageView({
+      action: "live",
+      resource: ch.name,
+      resource_title: ch.name,
+      resource_poster: ch.logo || "",
+      resource_cat: ch.groupName || "",
+      path: "/live",
+      page: "/live",
+      page_title: ch.name,
+    });
+  }, [markPlaying]);
+
   const handleLoadMore = useCallback(() => {
     if (!hasMore || loading || loadingMore) return;
     void loadChannelsPage(page + 1, true, activeGroup, debouncedKeyword);
@@ -319,7 +340,7 @@ export default function LivePageView() {
                     streamType={currentStream.isM3u8 ? "m3u8" : "auto"}
                     isLive
                     autoplay
-                    onPlayStart={markPlaying}
+                    onPlayStart={handlePlayStart}
                     onError={handleStreamError}
                   />
                 ) : (

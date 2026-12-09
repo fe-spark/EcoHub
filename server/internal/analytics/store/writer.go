@@ -267,6 +267,7 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 	incrTopZSet(pipe, ctx, pageTarget, TopPathKey(day))
 
 	classifyMember := enrich.ResolveClassifyMemberMemoryOnly(evt)
+	liveMember := resolveLiveMember(evt)
 	if client == "web" {
 		pipe.HIncrBy(ctx, bk, BucketField(slot, "web_pv"), 1)
 		wpk := WebPVKey(day)
@@ -293,6 +294,9 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 		}
 		if evt.PlayMember != "" {
 			incrTopZSet(pipe, ctx, evt.PlayMember, TopPlayKey(day), WebTopPlayKey(day))
+		}
+		if liveMember != "" {
+			incrTopZSet(pipe, ctx, liveMember, TopLiveKey(day), WebTopLiveKey(day))
 		}
 		if classifyMember != "" {
 			incrTopZSet(pipe, ctx, classifyMember, TopClassifyKey(day), WebTopClassifyKey(day))
@@ -342,6 +346,9 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 	if evt.PlayMember != "" {
 		incrTopZSet(pipe, ctx, evt.PlayMember, TopPlayKey(day), AppAllTopPlayKey(day), AppTopPlayKey(platform, day))
 	}
+	if liveMember != "" {
+		incrTopZSet(pipe, ctx, liveMember, TopLiveKey(day), AppAllTopLiveKey(day), AppTopLiveKey(platform, day))
+	}
 	if classifyMember != "" {
 		incrTopZSet(pipe, ctx, classifyMember, TopClassifyKey(day), AppAllTopClassifyKey(day), AppTopClassifyKey(platform, day))
 	}
@@ -355,6 +362,16 @@ func normalizeAppPlatform(client string) string {
 	default:
 		return "android"
 	}
+}
+
+func resolveLiveMember(evt *types.Event) string {
+	if evt == nil || evt.Action != types.ActionLive {
+		return ""
+	}
+	if title := strings.TrimSpace(evt.ResourceTitle); title != "" {
+		return title
+	}
+	return strings.TrimSpace(evt.Resource)
 }
 
 func countCollectSource(pipe redis.Pipeliner, ctx context.Context, day, id string) {

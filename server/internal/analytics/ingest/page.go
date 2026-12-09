@@ -17,6 +17,7 @@ var pageActions = map[string]struct{}{
 	types.ActionBrowse:   {},
 	types.ActionSearch:   {},
 	types.ActionPlay:     {},
+	types.ActionLive:     {},
 	types.ActionClassify: {},
 }
 
@@ -107,6 +108,9 @@ func BuildPageEvent(c *gin.Context, p types.TrackViewPayload) *types.Event {
 	pageKey := page
 	if pageKey == "" {
 		pageKey = routePath
+	}
+	if res := TruncateRunes(p.Resource, maxResourceLen); res != "" && action != types.ActionBrowse {
+		pageKey = action + ":" + pageKey + ":" + res
 	}
 	if PageTooFast(ip, pageKey) {
 		return nil

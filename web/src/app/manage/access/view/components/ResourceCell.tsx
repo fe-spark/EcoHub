@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button, Popover, Space, Tag, Typography } from "antd";
 import {
   CompassOutlined,
+  DesktopOutlined,
   PlayCircleOutlined,
   SearchOutlined,
   VideoCameraOutlined,
@@ -53,6 +54,52 @@ export default function ResourceCell({ record }: { record: LogRow }) {
           {resource}
         </Tag>
       </Link>
+    );
+  }
+
+  if (action === "live") {
+    const channelName = resourceTitle || resource || "电视频道";
+    return (
+      <Space size={8} align="center">
+        {safePoster ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={safePoster}
+            alt={channelName}
+            style={{
+              width: 24,
+              height: 24,
+              objectFit: "contain",
+              borderRadius: 4,
+              flexShrink: 0,
+            }}
+          />
+        ) : (
+          <DesktopOutlined style={{ color: "#eb2f96", fontSize: 16, flexShrink: 0 }} />
+        )}
+        <div style={{ display: "flex", flexDirection: "column", minWidth: 0, gap: 2 }}>
+          <Link
+            href="/live"
+            target="_blank"
+            style={{
+              fontWeight: 600,
+              fontSize: 13,
+              color: "var(--ant-color-text)",
+              maxWidth: 210,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {channelName}
+          </Link>
+          {resourceCat && (
+            <Tag color="magenta" style={{ fontSize: 10, lineHeight: "16px", padding: "0 4px", margin: 0, width: "fit-content" }}>
+              {resourceCat}
+            </Tag>
+          )}
+        </div>
+      </Space>
     );
   }
 
@@ -137,6 +184,7 @@ export default function ResourceCell({ record }: { record: LogRow }) {
   }
 
   if (resource === "config") return <Tag color="geekblue">源配置同步</Tag>;
+  if (resource === "live") return <Tag color="magenta">电视直播源</Tag>;
   if (resource === "list") return <Tag color="cyan">分类列表</Tag>;
   return <Tag>{resource}</Tag>;
 }

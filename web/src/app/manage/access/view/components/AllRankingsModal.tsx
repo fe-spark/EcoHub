@@ -11,7 +11,7 @@ import styles from "../index.module.less";
 interface AllRankingsModalProps {
   open: boolean;
   onClose: () => void;
-  kind: "play" | "search" | "classify" | "page";
+  kind: "play" | "live" | "search" | "classify" | "page";
   dayStr: string;
   module: AnalyticsModule;
   platform: AppPlatform;
@@ -19,6 +19,7 @@ interface AllRankingsModalProps {
 
 const TITLE_MAP: Record<AllRankingsModalProps["kind"], string> = {
   play: "热门点播榜",
+  live: "热门直播榜",
   search: "热门搜索榜",
   classify: "高频分类榜",
   page: "热门页面榜",
@@ -148,6 +149,15 @@ export default function AllRankingsModal({
                         {item.title || `影片 #${rawId}`}
                       </Link>
                       {item.category && <Tag color="blue">{item.category}</Tag>}
+                    </Space>
+                  );
+                } else if (kind === "live") {
+                  label = (
+                    <Space size={6}>
+                      <Link href="/live" target="_blank" style={{ fontWeight: 500 }}>
+                        {item.title || item.key}
+                      </Link>
+                      {item.category && <Tag color="magenta">{item.category}</Tag>}
                     </Space>
                   );
                 } else if (kind === "search") {

@@ -14,9 +14,10 @@ export default function RouteTracker() {
       return;
     }
 
-    // 专属业务交互页面（播放、搜索、分类筛选）由各页面独立上报真实动作与关联资源，此处跳过避免 PV 虚高翻倍
+    // 专属业务交互页面（点播、直播、搜索、分类筛选）由各页面独立上报真实动作与关联资源，此处跳过避免 PV 虚高翻倍
     if (
       pathname.startsWith("/play") ||
+      pathname.startsWith("/live") ||
       pathname.startsWith("/search") ||
       pathname.startsWith("/category")
     ) {

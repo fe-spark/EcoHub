@@ -207,6 +207,9 @@ func NormalizePath(path string) string {
 	if strings.HasPrefix(path, "/api/provide/config") {
 		return "/api/provide/config"
 	}
+	if strings.HasPrefix(path, "/api/provide/live") {
+		return "/api/provide/live"
+	}
 	return path
 }
 
@@ -262,6 +265,9 @@ func httpResource(path string, query url.Values) string {
 	}
 	if strings.HasPrefix(path, "/api/provide/config") {
 		return "config"
+	}
+	if strings.HasPrefix(path, "/api/provide/live") {
+		return "live"
 	}
 	if strings.HasPrefix(path, "/api/films/play-info") {
 		return TruncateRunes(query.Get("id"), maxResourceLen)

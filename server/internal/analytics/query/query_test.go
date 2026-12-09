@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"server/internal/analytics/config"
+	"server/internal/analytics/enrich"
 	"server/internal/analytics/rollup"
 	"server/internal/analytics/store"
 	"server/internal/analytics/types"
@@ -34,9 +35,30 @@ func TestQueryDashboardAndHistoricalScopedActionsAndSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gdb.AutoMigrate(&model.AccessDailyStats{}, &model.AccessDailyTop{}, &model.FilmIndex{}, &model.Category{}, &model.FilmSource{}); err != nil {
+	if err := gdb.AutoMigrate(&model.AccessDailyStats{}, &model.AccessDailyTop{}, &model.FilmIndex{}, &model.Category{}, &model.FilmSource{}, &model.LiveSource{}, &model.LiveChannel{}); err != nil {
 		t.Fatal(err)
 	}
+	gdb.Create(&model.LiveSource{ID: 1, Name: "启用直播源", Kind: "m3u", Enabled: true, Sort: 1})
+	gdb.Create(&model.LiveSource{ID: 2, Name: "禁用直播源", Kind: "m3u", Enabled: true, Sort: 0})
+	gdb.Model(&model.LiveSource{}).Where("id = ?", 2).Update("enabled", false)
+	gdb.Create(&model.LiveChannel{
+		SourceID:  2,
+		GroupName: "已停用分组",
+		Name:      "CCTV1",
+		NormName:  "cctv1",
+		Logo:      "https://example.com/disabled.png",
+		StreamURL: "https://example.com/disabled.m3u8",
+		Enabled:   true,
+	})
+	gdb.Create(&model.LiveChannel{
+		SourceID:  1,
+		GroupName: "央视频道",
+		Name:      "CCTV1",
+		NormName:  "cctv1",
+		Logo:      "https://example.com/cctv1.png",
+		StreamURL: "https://example.com/cctv1.m3u8",
+		Enabled:   true,
+	})
 	gdb.Create(&model.FilmSource{Id: "src_a", Name: "线路A", State: true})
 	gdb.Create(&model.FilmIndex{
 		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 301, FirstSourceId: "src_a"},
@@ -55,11 +77,13 @@ func TestQueryDashboardAndHistoricalScopedActionsAndSources(t *testing.T) {
 	prevEnabled := config.IsEnabled()
 	config.SetEnabled(true)
 	ClearOverviewCache()
+	enrich.ResetCachesForTest()
 	t.Cleanup(func() {
 		db.Rdb, db.Mdb = prevRdb, prevMdb
 		listCollectSources = prevList
 		config.SetEnabled(prevEnabled)
 		ClearOverviewCache()
+		enrich.ResetCachesForTest()
 	})
 
 	// 1. 写入今日数据并测 Dashboard
@@ -78,13 +102,31 @@ func TestQueryDashboardAndHistoricalScopedActionsAndSources(t *testing.T) {
 			CollectSourceId: "src_a",
 			UVMember:        "u1",
 		},
+		{
+			Ts:            now,
+			Method:        "PAGE",
+			Path:          "/live",
+			Page:          "/live",
+			Action:        types.ActionLive,
+			ClientType:    "web",
+			Resource:      "CCTV1",
+			ResourceTitle: "CCTV1",
+			ResourceCat:   "央视频道",
+			UVMember:      "u2",
+		},
 	})
 	dash, err := QueryDashboard(todayStr, "web", "all", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dash.Global.PV != 1 || dash.Scoped.PV != 1 || len(dash.Sources) != 1 || dash.Sources[0].Name != "线路A" {
+	if dash.Global.PV != 2 || dash.Scoped.PV != 2 || len(dash.Sources) != 1 || dash.Sources[0].Name != "线路A" {
 		t.Fatalf("unexpected today dashboard: global=%+v scoped=%+v sources=%+v", dash.Global, dash.Scoped, dash.Sources)
+	}
+	if len(dash.PlayTops) != 1 || dash.PlayTops[0].Key != "301" {
+		t.Fatalf("expected playTops only contain VOD 301, got %+v", dash.PlayTops)
+	}
+	if len(dash.LiveTops) != 1 || dash.LiveTops[0].Key != "CCTV1" || dash.LiveTops[0].Category != "央视频道" {
+		t.Fatalf("expected liveTops contain enriched CCTV1, got %+v", dash.LiveTops)
 	}
 
 	// 2. 写入历史日归档数据，验证分端 Action 隔离与片源分布持久化查询

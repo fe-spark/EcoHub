@@ -15,8 +15,6 @@ import (
 	"server/internal/model"
 
 	"github.com/redis/go-redis/v9"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -205,6 +203,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	playFetch := int64(enrich.PlayTopFetchCount(enrich.TopPersistLimit) - 1)
 	searchCmd := pipe.ZRevRangeWithScores(ctx, store.TopSearchKey(dayKey), 0, topLimit)
 	playCmd := pipe.ZRevRangeWithScores(ctx, store.TopPlayKey(dayKey), 0, playFetch)
+	liveCmd := pipe.ZRevRangeWithScores(ctx, store.TopLiveKey(dayKey), 0, topLimit)
 	pageCmd := pipe.ZRevRangeWithScores(ctx, store.TopPathKey(dayKey), 0, topLimit)
 	classifyCmd := pipe.ZRevRangeWithScores(ctx, store.TopClassifyKey(dayKey), 0, playFetch)
 
@@ -214,6 +213,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	webActionCmd := pipe.HGetAll(ctx, store.WebActionKey(dayKey))
 	webTopCmd := pipe.ZRevRangeWithScores(ctx, store.WebTopPageKey(dayKey), 0, topLimit)
 	webPlayCmd := pipe.ZRevRangeWithScores(ctx, store.WebTopPlayKey(dayKey), 0, playFetch)
+	webLiveCmd := pipe.ZRevRangeWithScores(ctx, store.WebTopLiveKey(dayKey), 0, topLimit)
 	webSearchCmd := pipe.ZRevRangeWithScores(ctx, store.WebTopSearchKey(dayKey), 0, topLimit)
 	webClassifyCmd := pipe.ZRevRangeWithScores(ctx, store.WebTopClassifyKey(dayKey), 0, playFetch)
 	webBrowserCmd := pipe.HGetAll(ctx, store.WebBrowsersKey(dayKey))
@@ -225,6 +225,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	appActionCmd := pipe.HGetAll(ctx, store.AppActionKey(dayKey))
 	appTopCmd := pipe.ZRevRangeWithScores(ctx, store.AppAllTopPageKey(dayKey), 0, topLimit)
 	appPlayCmd := pipe.ZRevRangeWithScores(ctx, store.AppAllTopPlayKey(dayKey), 0, playFetch)
+	appLiveCmd := pipe.ZRevRangeWithScores(ctx, store.AppAllTopLiveKey(dayKey), 0, topLimit)
 	appSearchCmd := pipe.ZRevRangeWithScores(ctx, store.AppAllTopSearchKey(dayKey), 0, topLimit)
 	appClassifyCmd := pipe.ZRevRangeWithScores(ctx, store.AppAllTopClassifyKey(dayKey), 0, playFetch)
 	platformsCmd := pipe.HGetAll(ctx, store.AppPlatformsKey(dayKey))
@@ -236,6 +237,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 		version  *redis.MapStringStringCmd
 		page     *redis.ZSliceCmd
 		play     *redis.ZSliceCmd
+		live     *redis.ZSliceCmd
 		search   *redis.ZSliceCmd
 		classify *redis.ZSliceCmd
 	}
@@ -247,6 +249,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 			version:  pipe.HGetAll(ctx, store.AppVersionKey(p, dayKey)),
 			page:     pipe.ZRevRangeWithScores(ctx, store.AppTopPageKey(p, dayKey), 0, topLimit),
 			play:     pipe.ZRevRangeWithScores(ctx, store.AppTopPlayKey(p, dayKey), 0, playFetch),
+			live:     pipe.ZRevRangeWithScores(ctx, store.AppTopLiveKey(p, dayKey), 0, topLimit),
 			search:   pipe.ZRevRangeWithScores(ctx, store.AppTopSearchKey(p, dayKey), 0, topLimit),
 			classify: pipe.ZRevRangeWithScores(ctx, store.AppTopClassifyKey(p, dayKey), 0, playFetch),
 		}
@@ -256,6 +259,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	tvboxUVCmd := pipe.PFCount(ctx, store.TvboxUVKey(dayKey))
 	tvboxActionCmd := pipe.HGetAll(ctx, store.TvboxActionKey(dayKey))
 	tvboxPlayCmd := pipe.ZRevRangeWithScores(ctx, store.TvboxTopPlayKey(dayKey), 0, playFetch)
+	tvboxLiveCmd := pipe.ZRevRangeWithScores(ctx, store.TvboxTopLiveKey(dayKey), 0, topLimit)
 	tvboxSearchCmd := pipe.ZRevRangeWithScores(ctx, store.TvboxTopSearchKey(dayKey), 0, topLimit)
 	tvboxClassifyCmd := pipe.ZRevRangeWithScores(ctx, store.TvboxTopClassifyKey(dayKey), 0, playFetch)
 
@@ -347,6 +351,11 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 		return nil
 	}
 
+	appendLive := func(kind string, cmd *redis.ZSliceCmd) {
+		items := enrich.TakeLiveTops(zsetToTopItems(cmd.Val()), enrich.TopPersistLimit)
+		tops = append(tops, topItemsToRows(stats.Day, kind, items)...)
+	}
+
 	appendPlain("search", searchCmd)
 	appendPlain("page", pageCmd)
 	appendPlain("web_page", webTopCmd)
@@ -354,6 +363,11 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 	appendPlain("app_page", appTopCmd)
 	appendPlain("app_search", appSearchCmd)
 	appendPlain("tvbox_search", tvboxSearchCmd)
+
+	appendLive("live", liveCmd)
+	appendLive("web_live", webLiveCmd)
+	appendLive("app_live", appLiveCmd)
+	appendLive("tvbox_live", tvboxLiveCmd)
 
 	for _, pair := range []struct {
 		kind string
@@ -385,6 +399,7 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 		pc := platMap[p]
 		appendPlain(p+"_page", pc.page)
 		appendPlain(p+"_search", pc.search)
+		appendLive(p+"_live", pc.live)
 		if err := appendPlay(p+"_play", pc.play); err != nil {
 			return model.AccessDailyStats{}, nil, false, err
 		}
@@ -398,91 +413,4 @@ func SnapshotDayFromRedis(day time.Time) (model.AccessDailyStats, []model.Access
 		len(clientVals) > 0 || len(actionVals) > 0 || len(tops) > 0 ||
 		len(allVersions) > 0 || len(compactModels) > 0 || len(sourceCallsVals) > 0
 	return stats, tops, has, nil
-}
-
-// PersistDaily 在事务内更新日汇总与排行榜单快照
-func PersistDaily(stats model.AccessDailyStats, tops []model.AccessDailyTop) error {
-	if db.Mdb == nil {
-		return nil
-	}
-	return db.Mdb.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&stats).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("day = ?", stats.Day).Delete(&model.AccessDailyTop{}).Error; err != nil {
-			return err
-		}
-		if len(tops) == 0 {
-			return nil
-		}
-		return tx.CreateInBatches(&tops, 100).Error
-	})
-}
-
-// LoadDailyStats 读取单日归档汇总
-func LoadDailyStats(day string) (model.AccessDailyStats, bool, error) {
-	var row model.AccessDailyStats
-	if db.Mdb == nil {
-		return row, false, errors.New("数据库未连接")
-	}
-	err := db.Mdb.Where("day = ?", day).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return row, false, nil
-	}
-	if err != nil {
-		return row, false, err
-	}
-	return row, true, nil
-}
-
-// HasPersistedData 检查是否存在持久化分析记录
-func HasPersistedData() (bool, int64, error) {
-	if db.Mdb == nil {
-		return false, 0, errors.New("数据库未连接")
-	}
-	var count int64
-	if err := db.Mdb.Model(&model.AccessDailyStats{}).Count(&count).Error; err != nil {
-		return false, 0, err
-	}
-	if count > 0 {
-		return true, count, nil
-	}
-	var topCount int64
-	if err := db.Mdb.Model(&model.AccessDailyTop{}).Limit(1).Count(&topCount).Error; err != nil {
-		return false, 0, err
-	}
-	return topCount > 0, topCount, nil
-}
-
-func zsetToTopItems(pairs []redis.Z) []types.TopItem {
-	items := make([]types.TopItem, 0, len(pairs))
-	for _, p := range pairs {
-		member, _ := p.Member.(string)
-		if member == "" {
-			continue
-		}
-		items = append(items, types.TopItem{Key: member, Count: int64(p.Score)})
-	}
-	return items
-}
-
-func topItemsToRows(day, kind string, items []types.TopItem) []model.AccessDailyTop {
-	rows := make([]model.AccessDailyTop, 0, len(items))
-	for i, it := range items {
-		if i >= enrich.TopPersistLimit {
-			break
-		}
-		rows = append(rows, model.AccessDailyTop{
-			Day:      day,
-			Kind:     kind,
-			Rank:     i + 1,
-			ItemKey:  it.Key,
-			Count:    it.Count,
-			Title:    it.Title,
-			Category: it.Category,
-			Poster:   it.Poster,
-			Year:     it.Year,
-		})
-	}
-	return rows
 }

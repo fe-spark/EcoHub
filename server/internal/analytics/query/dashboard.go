@@ -42,6 +42,10 @@ func QueryDashboard(day, module, platform, logAction, logQ string) (types.Dashbo
 	if err != nil {
 		return types.DashboardPayload{}, err
 	}
+	liveTops, err := QueryTopsScope(dayStr, "live", normModule, normPlatform, enrich.TopKeepDefault)
+	if err != nil {
+		return types.DashboardPayload{}, err
+	}
 	searchTops, err := QueryTopsScope(dayStr, "search", normModule, normPlatform, enrich.TopKeepDefault)
 	if err != nil {
 		return types.DashboardPayload{}, err
@@ -83,6 +87,7 @@ func QueryDashboard(day, module, platform, logAction, logQ string) (types.Dashbo
 		Scoped:        scopedOv,
 		Sources:       sources,
 		PlayTops:      playTops,
+		LiveTops:      liveTops,
 		SearchTops:    searchTops,
 		ClassifyTops:  classifyTops,
 		PageTops:      pageTops,

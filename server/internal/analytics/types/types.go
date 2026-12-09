@@ -6,6 +6,7 @@ import "time"
 const (
 	ActionSearch   = "search"
 	ActionPlay     = "play"
+	ActionLive     = "live"
 	ActionBrowse   = "browse"
 	ActionClassify = "classify"
 	ActionProvide  = "provide"
@@ -157,6 +158,7 @@ type DashboardPayload struct {
 	Scoped        *Overview       `json:"scoped"`
 	Sources       []SourceCallRow `json:"sources"`
 	PlayTops      []TopItem       `json:"playTops"`
+	LiveTops      []TopItem       `json:"liveTops"`
 	SearchTops    []TopItem       `json:"searchTops"`
 	ClassifyTops  []TopItem       `json:"classifyTops"`
 	PageTops      []TopItem       `json:"pageTops"`

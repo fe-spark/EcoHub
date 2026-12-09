@@ -78,3 +78,63 @@ func TestFromContext_ProvideAndCollectorLifecycle(t *testing.T) {
 	Collect(evt)
 	Shutdown(time.Second)
 }
+
+func TestBuildPageEvent_ActionLiveDoesNotPollutePlayMember(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	appcfg.AnalyticsIPSalt = []byte("test-salt")
+	ResetPageHitsForTest()
+	t.Cleanup(ResetPageHitsForTest)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	c.Request.RemoteAddr = "203.0.113.10:9001"
+
+	evt := BuildPageEvent(c, types.TrackViewPayload{
+		Action:         types.ActionLive,
+		Resource:       "CCTV1",
+		ResourceTitle:  "CCTV1",
+		ResourcePoster: "https://example.com/cctv1.png",
+		ResourceCat:    "央视频道",
+		Source:         "web",
+		Path:           "/live",
+		Page:           "/live",
+	})
+	if evt == nil {
+		t.Fatal("expected ActionLive page event to be accepted")
+	}
+	if evt.Action != types.ActionLive {
+		t.Fatalf("expected action=live, got %q", evt.Action)
+	}
+	if evt.PlayMember != "" {
+		t.Fatalf("expected empty PlayMember for live event, got %q", evt.PlayMember)
+	}
+	if evt.ResourceTitle != "CCTV1" || evt.ResourceCat != "央视频道" {
+		t.Fatalf("unexpected live event metadata: %+v", evt)
+	}
+
+	// 同公网 IP 2 秒内切换到不同频道不应被 /live 路由限流吞掉
+	evt2 := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionLive,
+		Resource:      "CCTV2",
+		ResourceTitle: "CCTV2",
+		Source:        "web",
+		Path:          "/live",
+		Page:          "/live",
+	})
+	if evt2 == nil || evt2.Resource != "CCTV2" {
+		t.Fatalf("expected rapid live channel switch to be recorded, got %+v", evt2)
+	}
+
+	// 同公网 IP 2 秒内重复上报同一频道应触发防抖丢弃
+	if dup := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionLive,
+		Resource:      "CCTV1",
+		ResourceTitle: "CCTV1",
+		Source:        "web",
+		Path:          "/live",
+		Page:          "/live",
+	}); dup != nil {
+		t.Fatalf("expected duplicate live report within 2s to be debounced, got %+v", dup)
+	}
+}

@@ -69,6 +69,18 @@ func TestDaysToRollAndSnapshotWithScopedActionsAndSources(t *testing.T) {
 			UVMember:        "u1",
 		},
 		{
+			Ts:            yesterday.Add(12 * time.Hour),
+			Method:        "PAGE",
+			Path:          "/live",
+			Page:          "/live",
+			Action:        types.ActionLive,
+			ClientType:    "web",
+			Resource:      "CCTV1",
+			ResourceTitle: "CCTV1",
+			ResourceCat:   "央视频道",
+			UVMember:      "u3",
+		},
+		{
 			Ts:          yesterday.Add(11 * time.Hour),
 			Method:      "PAGE",
 			Path:        "SearchPage",
@@ -86,7 +98,7 @@ func TestDaysToRollAndSnapshotWithScopedActionsAndSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !has || stats.WebPV != 1 || stats.AppPV != 1 {
+	if !has || stats.WebPV != 2 || stats.AppPV != 1 {
 		t.Fatalf("unexpected snapshot stats: has=%v %+v", has, stats)
 	}
 	if err := PersistDaily(stats, tops); err != nil {
@@ -98,8 +110,14 @@ func TestDaysToRollAndSnapshotWithScopedActionsAndSources(t *testing.T) {
 	}
 	webAct := store.UnmarshalIntMap(row.WebActionJSON)
 	srcCalls := store.UnmarshalIntMap(row.SourceCallsJSON)
-	if webAct[types.ActionPlay] != 1 || srcCalls["src1"] != 1 {
+	if webAct[types.ActionPlay] != 1 || webAct[types.ActionLive] != 1 || srcCalls["src1"] != 1 {
 		t.Fatalf("expected persisted web action and source calls, got webAct=%v srcCalls=%v", webAct, srcCalls)
+	}
+	var liveTopCount int64
+	if err := gdb.Model(&model.AccessDailyTop{}).
+		Where("day = ? AND kind = ? AND item_key = ?", yesterday.Format("2006-01-02"), "web_live", "CCTV1").
+		Count(&liveTopCount).Error; err != nil || liveTopCount != 1 {
+		t.Fatalf("expected persisted web_live top for CCTV1, count=%d err=%v", liveTopCount, err)
 	}
 }
 

@@ -23,6 +23,8 @@ const (
 	filmMetaCacheTTL      = 1 * time.Minute
 	catCacheTTL           = 5 * time.Minute
 	maxCatByNameCacheSize = 2048
+	liveMetaCacheTTL      = 2 * time.Minute
+	maxLiveMetaCacheSize  = 4096
 )
 
 type FilmMeta struct {
@@ -41,6 +43,10 @@ var (
 	catNameCache     = map[int64]string{}
 	catIdByNameCache = map[string]int64{}
 	catCacheAt       time.Time
+
+	liveMetaMu    sync.RWMutex
+	liveMetaCache = map[string]LiveChannelMeta{}
+	liveMetaAt    time.Time
 )
 
 // ParseFilmID 解析合法正整数影片/分类 ID（兼容 "id 123" 前缀）
@@ -354,6 +360,108 @@ func resolveCategoryIDsByNames(names []string) (map[string]int64, error) {
 	return out, nil
 }
 
+// LiveChannelMeta 直播频道基础元数据
+type LiveChannelMeta struct {
+	GroupName string
+	Logo      string
+}
+
+// ResolveLiveChannelMetas 按频道名批量补齐已启用直播源的分组与台标（含短期内存缓存，失败不阻断）
+func ResolveLiveChannelMetas(names []string) map[string]LiveChannelMeta {
+	out := make(map[string]LiveChannelMeta, len(names))
+	if len(names) == 0 {
+		return out
+	}
+	unique := make([]string, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		trimmed := strings.TrimSpace(n)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; !ok {
+			seen[trimmed] = struct{}{}
+			unique = append(unique, trimmed)
+		}
+	}
+	if len(unique) == 0 {
+		return out
+	}
+
+	missing := make([]string, 0, len(unique))
+	liveMetaMu.RLock()
+	cacheValid := !liveMetaAt.IsZero() && time.Since(liveMetaAt) < liveMetaCacheTTL
+	for _, name := range unique {
+		if cacheValid {
+			if m, ok := liveMetaCache[name]; ok {
+				if m.GroupName != "" || m.Logo != "" {
+					out[name] = m
+				}
+				continue
+			}
+		}
+		missing = append(missing, name)
+	}
+	liveMetaMu.RUnlock()
+
+	if len(missing) == 0 || db.Mdb == nil {
+		return out
+	}
+	type liveRow struct {
+		Name      string
+		GroupName string
+		Logo      string
+	}
+	rows, err := queryInBatches(missing, metaQueryBatchSize, func(batch []string) ([]liveRow, error) {
+		var part []liveRow
+		err := db.Mdb.Table(model.TableLiveChannel+" AS lc").
+			Select("lc.name, lc.group_name, lc.logo").
+			Joins("INNER JOIN "+model.TableLiveSource+" AS ls ON ls.id = lc.source_id").
+			Where("lc.enabled = ? AND ls.enabled = ? AND lc.name IN ?", true, true, batch).
+			Order("ls.sort ASC, lc.sort ASC, lc.id ASC").
+			Find(&part).Error
+		return part, err
+	})
+	if err != nil {
+		return out
+	}
+
+	fetched := make(map[string]LiveChannelMeta, len(missing))
+	for _, r := range rows {
+		name := strings.TrimSpace(r.Name)
+		if name == "" {
+			continue
+		}
+		cur := fetched[name]
+		if cur.GroupName == "" {
+			cur.GroupName = strings.TrimSpace(r.GroupName)
+		}
+		if cur.Logo == "" {
+			cur.Logo = SanitizePosterURL(r.Logo)
+		}
+		fetched[name] = cur
+	}
+	for name, meta := range fetched {
+		if meta.GroupName != "" || meta.Logo != "" {
+			out[name] = meta
+		}
+	}
+
+	liveMetaMu.Lock()
+	if liveMetaAt.IsZero() || time.Since(liveMetaAt) >= liveMetaCacheTTL {
+		liveMetaCache = map[string]LiveChannelMeta{}
+		liveMetaAt = time.Now()
+	}
+	for _, name := range missing {
+		if len(liveMetaCache) >= maxLiveMetaCacheSize {
+			break
+		}
+		liveMetaCache[name] = fetched[name]
+	}
+	liveMetaMu.Unlock()
+	return out
+}
+
 // ResetCachesForTest 重置进程内元数据缓存（仅限测试使用）
 func ResetCachesForTest() {
 	filmMetaMu.Lock()
@@ -365,4 +473,9 @@ func ResetCachesForTest() {
 	catIdByNameCache = map[string]int64{}
 	catCacheAt = time.Time{}
 	catCacheMu.Unlock()
+
+	liveMetaMu.Lock()
+	liveMetaCache = map[string]LiveChannelMeta{}
+	liveMetaAt = time.Time{}
+	liveMetaMu.Unlock()
 }

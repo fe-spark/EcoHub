@@ -326,6 +326,7 @@ export default function AccessPageView() {
           <TopRankingsSection
             sources={data?.sources || []}
             playTops={data?.playTops || []}
+            liveTops={data?.liveTops || []}
             searchTops={data?.searchTops || []}
             classifyTops={data?.classifyTops || []}
             pageTops={data?.pageTops || []}

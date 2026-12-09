@@ -104,6 +104,7 @@ export interface DashboardPayload {
   scoped: Overview;
   sources: SourceCallRow[];
   playTops: TopItem[];
+  liveTops: TopItem[];
   searchTops: TopItem[];
   classifyTops: TopItem[];
   pageTops: TopItem[];

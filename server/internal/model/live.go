@@ -34,7 +34,7 @@ type LiveChannel struct {
 	ID        uint   `gorm:"primaryKey" json:"id"`
 	SourceID  uint   `gorm:"index:idx_live_source_sort,priority:1;not null" json:"sourceId"`
 	GroupName string `gorm:"size:64;index" json:"groupName"`
-	Name      string `gorm:"size:128;not null" json:"name"`
+	Name      string `gorm:"size:128;index;not null" json:"name"`
 	NormName  string `gorm:"size:128;index;not null" json:"normName"`
 	Logo      string `gorm:"size:512" json:"logo"`
 	TvgID     string `gorm:"size:128" json:"tvgId"`
