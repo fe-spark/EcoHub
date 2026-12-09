@@ -29,9 +29,14 @@
   background: color-mix(in srgb, var(--player-bg) 85%, transparent);
   backdrop-filter: blur(12px);
   z-index: 100;
-  padding: 24px;
+  padding: 20px;
   text-align: center;
-  overflow-y: auto; // Prevent vertical overflow clipping
+  overflow-y: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* 错误提示：通过 Result 的 classNames 挂本地类 */
@@ -42,64 +47,52 @@
 }
 
 .errorOverlay .resultIcon {
-  margin-bottom: 24px !important;
+  margin-bottom: 16px !important;
   transition: all 0.3s ease;
 }
 
 .errorOverlay .resultTitle {
   color: var(--player-text-1) !important;
-  font-size: 20px !important;
-  transition: all 0.3s ease;
-}
-
-.errorOverlay .resultSubtitle {
-  color: var(--player-text-2) !important;
-  font-size: 14px !important;
-  line-height: 1.6;
-  max-width: 400px;
-  margin: 0 auto !important;
+  font-size: 18px !important;
   transition: all 0.3s ease;
 }
 
 .errorOverlay .resultExtra {
-  margin-top: 24px !important;
+  margin-top: 20px !important;
 }
 
 @media (max-width: 576px) {
   .errorOverlay {
-    padding: 24px 16px;
+    padding: 12px 16px;
     align-items: center;
     justify-content: center;
   }
 
   .errorOverlay .resultIcon {
-    margin-bottom: 12px !important;
+    margin-bottom: 8px !important;
 
     .resultIconGlyph {
-      font-size: 40px !important; // Smaller icon
+      font-size: 32px !important;
     }
   }
 
   .errorOverlay .resultTitle {
-    font-size: 16px !important; // Smaller title
-  }
-
-  .errorOverlay .resultSubtitle {
-    font-size: 12px !important; // Smaller subtitle
-    padding: 0 12px;
+    font-size: 15px !important;
   }
 
   .errorOverlay .resultExtra {
-    margin-top: 16px !important;
+    margin-top: 12px !important;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 8px;
 
     .retryBtn,
     .backBtn {
-      width: 100%;
       margin: 0 !important;
-      height: 38px;
+      height: 32px;
+      padding: 0 14px;
       font-size: 13px;
     }
   }

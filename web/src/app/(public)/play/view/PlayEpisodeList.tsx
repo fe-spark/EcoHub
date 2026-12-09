@@ -1,12 +1,15 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AppstoreOutlined,
   BarsOutlined,
+  LeftOutlined,
+  RightOutlined,
   SortAscendingOutlined,
   SortDescendingOutlined,
 } from "@ant-design/icons";
+import { useHorizontalRail } from "@/lib/use-horizontal-rail";
 import { makeEpisodeKey } from "./formatters";
 import styles from "./PlayEpisodeList.module.less";
 
@@ -125,13 +128,25 @@ export default function PlayEpisodeList({
     return sortOrder === "desc" ? [...listWithIndex].reverse() : listWithIndex;
   }, [linkList, sortOrder, rangeCount, rangeIndex]);
 
-  const rangeTabsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const bar = rangeTabsRef.current;
-    const tab = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!bar || !tab) return;
-    bar.scrollTo({ left: tab.offsetLeft - bar.clientWidth / 2 + tab.offsetWidth / 2 });
-  }, [rangeIndex, rangeCount, sortOrder]);
+  const {
+    scrollerRef: rangeTabsRef,
+    canLeft: canScrollRangesLeft,
+    canRight: canScrollRangesRight,
+    scrollByStep: scrollRangesByStep,
+  } = useHorizontalRail({
+    activeSelector: '[aria-selected="true"]',
+    activeKey: `${rangeIndex}-${sortOrder}`,
+    itemCount: rangeCount,
+  });
+
+  const rangeMaskClass =
+    canScrollRangesLeft && canScrollRangesRight
+      ? styles.rangeMaskBoth
+      : canScrollRangesRight
+        ? styles.rangeMaskRight
+        : canScrollRangesLeft
+          ? styles.rangeMaskLeft
+          : "";
 
   const selectRange = (index: number) => {
     setPickedRange({ key: rangeKey, range: index });
@@ -190,21 +205,48 @@ export default function PlayEpisodeList({
       </div>
 
       {rangeCount > 1 && (
-        <div className={styles.rangeTabs} role="tablist" aria-label="选集分段" ref={rangeTabsRef}>
-          {ranges.map((range) => (
+        <div className={styles.rangeTabsWrap}>
+          {canScrollRangesLeft && (
             <button
-              key={range.index}
               type="button"
-              role="tab"
-              aria-selected={range.index === rangeIndex}
-              className={`${styles.rangeTab} ${range.index === rangeIndex ? styles.active : ""} ${
-                range.index === autoRange && activeIndex >= 0 ? styles.playing : ""
-              }`}
-              onClick={() => selectRange(range.index)}
+              className={styles.rangeArrowBtn}
+              aria-label="向左滚动选集分段"
+              onClick={() => scrollRangesByStep(-1)}
             >
-              {range.label}
+              <LeftOutlined />
             </button>
-          ))}
+          )}
+          <div
+            className={`${styles.rangeTabs} ${rangeMaskClass}`}
+            role="tablist"
+            aria-label="选集分段"
+            ref={rangeTabsRef}
+          >
+            {ranges.map((range) => (
+              <button
+                key={range.index}
+                type="button"
+                role="tab"
+                aria-selected={range.index === rangeIndex}
+                className={`${styles.rangeTab} ${range.index === rangeIndex ? styles.active : ""} ${
+                  range.index === autoRange && activeIndex >= 0 ? styles.playing : ""
+                }`}
+                onClick={() => selectRange(range.index)}
+              >
+                {range.label}
+              </button>
+            ))}
+          </div>
+          {canScrollRangesRight && (
+            <button
+              type="button"
+              className={styles.rangeArrowBtn}
+              aria-label="向右滚动选集分段"
+              onClick={() => scrollRangesByStep(1)}
+            >
+              <RightOutlined />
+            </button>
+          )}
         </div>
       )}
 

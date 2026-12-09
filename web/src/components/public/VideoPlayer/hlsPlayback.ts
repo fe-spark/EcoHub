@@ -7,6 +7,8 @@ export interface AttachHlsStreamOptions {
   url: string;
   initialTime: number;
   adFilterEnabled: boolean;
+  isLive?: boolean;
+  autoplay?: boolean;
   onAdFiltered?: (result: StripM3u8AdsResult) => void;
   onAdFilterFallback?: () => void;
   onFatalError: (data: ErrorData) => void;
@@ -26,12 +28,14 @@ export function attachHlsStream({
   url,
   initialTime,
   adFilterEnabled,
+  isLive = false,
+  autoplay = false,
   onAdFiltered,
   onAdFilterFallback,
   onFatalError,
 }: AttachHlsStreamOptions): HlsStreamController {
   let destroyed = false;
-  let currentAdFilterEnabled = adFilterEnabled;
+  let currentAdFilterEnabled = isLive ? false : adFilterEnabled;
   let adFilterFallbackTried = false;
   let currentHls: Hls | null = null;
 
@@ -45,13 +49,14 @@ export function attachHlsStream({
   const mount = (enableAdFilter: boolean, seekTime: number, resumePlayback: boolean) => {
     if (destroyed) return;
     destroyCurrent();
-    currentAdFilterEnabled = enableAdFilter;
+    const effectiveAdFilter = isLive ? false : enableAdFilter;
+    currentAdFilterEnabled = effectiveAdFilter;
 
     let filteredInSession = false;
     let mediaRecoverTried = false;
     let networkRecoverTried = false;
 
-    const pLoader = enableAdFilter
+    const pLoader = effectiveAdFilter
       ? createAdFilterPlaylistLoader(Hls, (result) => {
           filteredInSession = true;
           onAdFiltered?.(result);
@@ -61,9 +66,15 @@ export function attachHlsStream({
     const hls = new Hls({
       enableWorker: true,
       maxBufferSize: 60 * 1024 * 1024,
-      maxBufferLength: 30,
-      maxMaxBufferLength: 60,
-      backBufferLength: 30,
+      maxBufferLength: isLive ? 20 : 30,
+      maxMaxBufferLength: isLive ? 30 : 60,
+      backBufferLength: isLive ? 10 : 30,
+      ...(isLive
+        ? {
+            liveSyncDurationCount: 3,
+            liveMaxLatencyDurationCount: 10,
+          }
+        : {}),
       maxBufferHole: 0.5,
       highBufferWatchdogPeriod: 2,
       nudgeOffset: 0.1,
@@ -83,7 +94,7 @@ export function attachHlsStream({
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       if (destroyed) return;
-      if (seekTime > 0) {
+      if (!isLive && seekTime > 0) {
         video.currentTime = seekTime;
       }
       if (resumePlayback) {
@@ -92,7 +103,7 @@ export function attachHlsStream({
     });
 
     const tryFallbackToUnfiltered = (): boolean => {
-      if (!enableAdFilter || !filteredInSession || adFilterFallbackTried) {
+      if (!effectiveAdFilter || !filteredInSession || adFilterFallbackTried) {
         return false;
       }
       adFilterFallbackTried = true;
@@ -139,11 +150,11 @@ export function attachHlsStream({
     });
   };
 
-  mount(adFilterEnabled, initialTime, false);
+  mount(isLive ? false : adFilterEnabled, initialTime, isLive ? autoplay : false);
 
   return {
     setAdFilterEnabled: (nextEnabled: boolean) => {
-      if (destroyed || nextEnabled === currentAdFilterEnabled) return;
+      if (destroyed || isLive || nextEnabled === currentAdFilterEnabled) return;
       adFilterFallbackTried = false;
       const resumeAt = video.currentTime > 0 ? video.currentTime : initialTime;
       const shouldResume = !video.paused;

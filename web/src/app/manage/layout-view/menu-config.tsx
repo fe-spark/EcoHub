@@ -4,10 +4,11 @@ import {
   HomeOutlined,
   ThunderboltOutlined,
   VideoCameraOutlined,
-  FolderOpenOutlined,
+  DesktopOutlined,
+  ShareAltOutlined,
   SettingOutlined,
+  GlobalOutlined,
   LineChartOutlined,
-  ApiOutlined,
   CloudServerOutlined,
 } from "@ant-design/icons";
 import type { ThemeMode } from "@/components/theme/ThemeDock";
@@ -25,9 +26,9 @@ export const menuItems: MenuItem[] = [
   {
     key: "sub-collect",
     icon: <ThunderboltOutlined />,
-    label: "采集管理",
+    label: "数据采集",
     children: [
-      { key: "/manage/collect", label: <span data-tour="menu-collect">采集中心</span> },
+      { key: "/manage/collect", label: <span data-tour="menu-collect">采集站点</span> },
       { key: "/manage/collect/record", label: <span data-tour="menu-record">采集记录</span> },
       { key: "/manage/cron", label: <span data-tour="menu-cron">计划任务</span> },
     ],
@@ -35,17 +36,18 @@ export const menuItems: MenuItem[] = [
   {
     key: "sub-film",
     icon: <VideoCameraOutlined />,
-    label: "内容管理",
+    label: "影视内容",
     children: [
       { key: "/manage/film", label: <span data-tour="menu-film">影片列表</span> },
-      { key: "/manage/banners", label: "首页管理" },
-      { key: "/manage/collect/category", label: <span data-tour="menu-category">分类管理</span> },
-      { key: "/manage/subscribe", label: "订阅管理" },
+      { key: "/manage/collect/category", label: <span data-tour="menu-category">分类规则</span> },
+      { key: "/manage/banners", label: "首页编排" },
+      { key: "/manage/file", label: "图库素材" },
     ],
   },
-  { key: "/manage/file", icon: <FolderOpenOutlined />, label: "素材中心" },
+  { key: "/manage/live", icon: <DesktopOutlined />, label: "电视直播" },
+  { key: "/manage/subscribe", icon: <ShareAltOutlined />, label: "多端订阅" },
+  { key: "/manage/system/website", icon: <GlobalOutlined />, label: "网站配置" },
   { key: "/manage/access", icon: <LineChartOutlined />, label: "数据分析" },
-  { key: "/manage/system/proxy", icon: <ApiOutlined />, label: "网络代理" },
   {
     key: "sub-integrations",
     icon: <CloudServerOutlined />,
@@ -60,8 +62,8 @@ export const menuItems: MenuItem[] = [
     icon: <SettingOutlined />,
     label: "系统运维",
     children: [
-      { key: "/manage/system/website", label: "网站配置" },
-      { key: "/manage/system/users", label: "账号管理" },
+      { key: "/manage/system/users", label: "用户账号" },
+      { key: "/manage/system/proxy", label: "网络代理" },
       { key: "/manage/system/security", label: "数据安全" },
       { key: "/manage/system/logs", label: "运行日志" },
     ],
@@ -71,6 +73,7 @@ export const menuItems: MenuItem[] = [
 export function resolveMenuKey(pathname: string): string {
   if (pathname.startsWith("/manage/banners")) return "/manage/banners";
   if (pathname.startsWith("/manage/subscribe")) return "/manage/subscribe";
+  if (pathname.startsWith("/manage/live")) return "/manage/live";
   if (pathname.startsWith("/manage/collect/category")) return "/manage/collect/category";
   if (pathname.startsWith("/manage/film")) return "/manage/film";
   if (pathname.startsWith("/manage/collect/record")) return "/manage/collect/record";

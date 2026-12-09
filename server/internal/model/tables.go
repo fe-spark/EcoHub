@@ -36,6 +36,8 @@ const (
 	TableDanmakuRecord      = "danmaku_record"
 	TableCollectRecord      = "collect_records"
 	TablePrimaryState       = "primary_state"
+	TableLiveSource         = "live_sources"
+	TableLiveChannel        = "live_channels"
 )
 
 // FilmHasPlaySourceSQL 判断 film_index 当前行是否有指定采集源的播放线路。
@@ -88,4 +90,6 @@ var AllModels = []any{
 	&DanmakuRecord{},
 	&AnalyticsConfigRecord{},
 	&CollectRecord{},
+	&LiveSource{},
+	&LiveChannel{},
 }

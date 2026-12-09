@@ -119,6 +119,13 @@ var migrations = []Migration{
 		Name:    "跨站导入自动追更开关与线路配置列(INSTANT)",
 		Run:     migrateCrossSourceImport,
 	},
+	{
+		Version: "20261209_live_tv",
+		Name:    "新增直播源与频道表",
+		Run: func(gdb *gorm.DB) error {
+			return gdb.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{})
+		},
+	},
 }
 
 func migrateBaseline(*gorm.DB) error {

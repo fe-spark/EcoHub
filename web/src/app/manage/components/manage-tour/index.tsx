@@ -66,7 +66,7 @@ const GUIDE_STEPS: GuideStep[] = [
     waitCollectDone: true,
   },
   {
-    title: "分类管理",
+    title: "分类规则",
     description:
       "分类不能删，只能隐藏或显示，并调整排序。",
     route: "/manage/collect/category",
@@ -74,7 +74,7 @@ const GUIDE_STEPS: GuideStep[] = [
     placement: "right",
   },
   {
-    title: "分类规则",
+    title: "分类映射",
     description:
       "把源站原始分类合并到前台展示分类。主站分类乱、重名或过细时在这里映射。",
     route: "/manage/collect/category",

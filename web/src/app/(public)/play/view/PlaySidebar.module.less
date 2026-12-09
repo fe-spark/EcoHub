@@ -16,7 +16,8 @@
   padding: 16px 16px 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  min-width: 0;
+  overflow: visible;
   box-shadow: var(--public-shadow-md);
 }
 
@@ -102,7 +103,10 @@
     background: transparent;
     backdrop-filter: none;
     box-shadow: none;
-    padding: 16px;
+    margin-inline: calc(var(--public-safe-gutter, 16px) * -1);
+    width: calc(100% + var(--public-safe-gutter, 16px) * 2);
+    padding: 16px var(--public-safe-gutter, 16px);
+    box-sizing: border-box;
     border-bottom: 1px solid var(--public-border-1);
   }
 }

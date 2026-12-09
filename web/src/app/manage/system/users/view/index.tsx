@@ -308,7 +308,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
     <div className={styles.pageStack}>
       {embedded ? null : (
         <ManagePageHeader
-          title="账号管理"
+          title="用户账号"
           description="管理后台账号和权限。"
         />
       )}

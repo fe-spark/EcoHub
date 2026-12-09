@@ -200,6 +200,14 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 	if wNormalTMDBApply.Code == http.StatusForbidden {
 		t.Errorf("POST /api/manage/tmdb/apply should allow normal user, got %d", wNormalTMDBApply.Code)
 	}
+	wNormalTVBoxGet := performReq(http.MethodGet, "/api/manage/tvbox/config", normalToken)
+	if wNormalTVBoxGet.Code == http.StatusForbidden || wNormalTVBoxGet.Code == http.StatusUnauthorized {
+		t.Errorf("GET /api/manage/tvbox/config should allow normal user, got %d", wNormalTVBoxGet.Code)
+	}
+	wNormalTVBoxPost := performReq(http.MethodPost, "/api/manage/tvbox/config", normalToken)
+	if wNormalTVBoxPost.Code == http.StatusForbidden || wNormalTVBoxPost.Code == http.StatusUnauthorized {
+		t.Errorf("POST /api/manage/tvbox/config should allow normal user, got %d", wNormalTVBoxPost.Code)
+	}
 	// 11. Profile endpoint allows normal authenticated user (not 403)
 	wNormalUserProfile := performReq(http.MethodPost, "/api/manage/user/profile", normalToken)
 	if wNormalUserProfile.Code == http.StatusForbidden || wNormalUserProfile.Code == http.StatusUnauthorized {
@@ -211,6 +219,15 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 	visitorToken, _ := utils.GenToken(visitorUserID, "guest", model.UserRoleVisitor)
 	_ = user.SaveUserToken(visitorToken, visitorUserID, model.UserRoleVisitor)
 	gdb.Create(&model.User{Model: gorm.Model{ID: visitorUserID}, Role: model.UserRoleVisitor, Status: 0})
+
+	wVisitorTVBoxGet := performReq(http.MethodGet, "/api/manage/tvbox/config", visitorToken)
+	if wVisitorTVBoxGet.Code == http.StatusForbidden || wVisitorTVBoxGet.Code == http.StatusUnauthorized {
+		t.Errorf("GET /api/manage/tvbox/config should allow visitor read, got %d", wVisitorTVBoxGet.Code)
+	}
+	wVisitorTVBoxPost := performReq(http.MethodPost, "/api/manage/tvbox/config", visitorToken)
+	if wVisitorTVBoxPost.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/tvbox/config should forbid visitor, got %d", wVisitorTVBoxPost.Code)
+	}
 
 	wVisitorFilmSave := performReq(http.MethodPost, "/api/manage/film/save", visitorToken)
 	if wVisitorFilmSave.Code != http.StatusForbidden {

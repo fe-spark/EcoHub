@@ -52,7 +52,19 @@ function isProgressiveUrl(url: string): boolean {
     const cut = url.search(/[?#]/);
     if (cut >= 0) path = url.slice(0, cut);
   }
-  return /\.(mp4|webm|mkv|mov|flv|avi)$/i.test(path);
+  return /\.(mp4|webm|mkv|mov|flv|avi|ts)$/i.test(path);
+}
+
+function isBinaryStreamContentType(contentType: string): boolean {
+  const lower = contentType.toLowerCase();
+  if (!lower || lower.includes("mpegurl") || lower.includes("text/")) {
+    return false;
+  }
+  return (
+    lower.startsWith("video/") ||
+    lower.startsWith("audio/") ||
+    lower.includes("octet-stream")
+  );
 }
 
 function makeProbeError(type: "timeout" | "unreachable", message: string) {
@@ -161,21 +173,13 @@ async function fetchPlaylistText(url: string, signal: AbortSignal, onHeaders?: (
   };
 }
 
-async function readStreamSample(
-  url: string,
+async function consumeStreamBody(
+  response: Response,
   maxBytes: number,
-  signal: AbortSignal,
-  onHeaders?: () => void,
+  start: number,
+  headersAt: number,
   isTimedOut?: () => boolean,
 ) {
-  const start = performance.now();
-  const response = await fetch(url, { cache: "no-store", signal });
-  const headersAt = performance.now();
-  if (!response.ok) {
-    throw makeProbeError("unreachable", `http ${response.status}`);
-  }
-  onHeaders?.();
-
   const reader = response.body?.getReader();
   let bytes = 0;
   if (!reader) {
@@ -211,6 +215,23 @@ async function readStreamSample(
   };
 }
 
+async function readStreamSample(
+  url: string,
+  maxBytes: number,
+  signal: AbortSignal,
+  onHeaders?: () => void,
+  isTimedOut?: () => boolean,
+) {
+  const start = performance.now();
+  const response = await fetch(url, { cache: "no-store", signal });
+  const headersAt = performance.now();
+  if (!response.ok) {
+    throw makeProbeError("unreachable", `http ${response.status}`);
+  }
+  onHeaders?.();
+  return consumeStreamBody(response, maxBytes, start, headersAt, isTimedOut);
+}
+
 async function probeOneUrl(
   url: string,
   timeoutMs: number,
@@ -237,7 +258,42 @@ async function probeOneUrl(
       };
     }
 
-    const firstPlaylist = await fetchPlaylistText(url, linked.signal, linked.clearHandshake);
+    const start = performance.now();
+    const initialResp = await fetch(url, { cache: "no-store", signal: linked.signal });
+    const headersAt = performance.now();
+    if (!initialResp.ok) {
+      throw makeProbeError("unreachable", `http ${initialResp.status}`);
+    }
+    linked.clearHandshake();
+
+    // 针对无扩展名的连续视频流（如裸 TS / HTTP-FLV），直接采样片段测速，避免 text() 无限阻塞
+    const contentType = initialResp.headers?.get("content-type") ?? "";
+    if (isBinaryStreamContentType(contentType)) {
+      const sample = await consumeStreamBody(
+        initialResp,
+        SAMPLE_BYTES,
+        start,
+        headersAt,
+        linked.isTimedOut,
+      );
+      const speedKBps = sample.bytes / 1024 / (Math.max(sample.downloadMs, 15) / 1000);
+      const score = sample.bytes / 1024 / (Math.max(sample.totalMs, 15) / 1000);
+      return {
+        pingMs: Math.round(sample.ttfbMs),
+        speedKBps,
+        score,
+      };
+    }
+
+    const firstText = await initialResp.text();
+    if (!firstText.includes("#EXTM3U")) {
+      throw makeProbeError("unreachable", "invalid m3u8 playlist");
+    }
+    const firstPlaylist = {
+      text: firstText,
+      finalUrl: initialResp.url || url,
+      ttfbMs: Math.max(1, headersAt - start),
+    };
     const variantUrl = parseMasterPlaylistUrl(firstPlaylist.text, firstPlaylist.finalUrl);
     const mediaPlaylist = variantUrl
       ? await fetchPlaylistText(variantUrl, linked.signal)
@@ -321,12 +377,14 @@ export async function probePlaySources(
   targets: ProbeTarget[],
   options?: {
     timeoutMs?: number;
+    concurrency?: number;
     signal?: AbortSignal;
     onStart?: (sourceId: string) => void;
     onResult?: (result: SourceProbeResult) => void;
   },
 ): Promise<SourceProbeResult[]> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const concurrency = Math.max(1, options?.concurrency ?? PROBE_CONCURRENCY);
   const signal = options?.signal;
   const results: SourceProbeResult[] = new Array(targets.length);
   let cursor = 0;
@@ -376,7 +434,7 @@ export async function probePlaySources(
     }
   };
 
-  const workers = Math.min(PROBE_CONCURRENCY, targets.length);
+  const workers = Math.min(concurrency, targets.length);
   await Promise.all(Array.from({ length: workers }, () => worker()));
   if (signal?.aborted) {
     throw new DOMException("Aborted", "AbortError");

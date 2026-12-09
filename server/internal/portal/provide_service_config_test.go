@@ -83,7 +83,7 @@ func TestProvideService_GetTVBoxConfig_PrimarySites(t *testing.T) {
 
 func TestProvideService_GetAppSourceConfig(t *testing.T) {
 	setupFilmServiceTestDB(t)
-	res, err := ProvideSvc.GetAppSourceConfig("https://movie.example.com/")
+	res, err := ProvideSvc.GetAppSourceConfig("https://movie.example.com/", "")
 	if err != nil {
 		t.Fatalf("GetAppSourceConfig 失败: %v", err)
 	}
@@ -102,6 +102,26 @@ func TestProvideService_GetAppSourceConfig(t *testing.T) {
 	}
 	if siteURL, _ := data["site_url"].(string); siteURL != "https://movie.example.com" {
 		t.Errorf("site_url 应规范去除尾部斜杠，实际: %v", siteURL)
+	}
+	if liveURL, _ := data["live_url"].(string); liveURL != "https://movie.example.com/api/provide/live" {
+		t.Errorf("公开模式 live_url 异常，实际: %v", liveURL)
+	}
+
+	// 私有化且密钥匹配时，live_url 必须附带 key
+	if err := repobase.SaveSiteBasic(model.BasicConfig{
+		SiteName:      "ECOHUB私人影库",
+		PrivateAccess: true,
+		ProvideKey:    "mysecretkey",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	privRes, err := ProvideSvc.GetAppSourceConfig("https://movie.example.com/", "mysecretkey")
+	if err != nil {
+		t.Fatalf("私有模式 GetAppSourceConfig 失败: %v", err)
+	}
+	privData, _ := privRes["data"].(map[string]any)
+	if liveURL, _ := privData["live_url"].(string); liveURL != "https://movie.example.com/api/provide/live?key=mysecretkey" {
+		t.Fatalf("私有模式 live_url 应携带 key，实际: %v", liveURL)
 	}
 }
 

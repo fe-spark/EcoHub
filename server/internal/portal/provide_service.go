@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -21,6 +22,7 @@ import (
 	filmshared "server/internal/film/shared"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/db"
+	"server/internal/live"
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/utils"
@@ -414,6 +416,25 @@ func buildTVBoxSiteEntry(key, name string, siteType int, api string, searchable 
 	}
 }
 
+func resolveAuthorizedProvideKey(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	privateAccess, expectedKey, _ := repobase.AccessGuardConfig()
+	if !privateAccess || expectedKey == "" || subtle.ConstantTimeCompare([]byte(key), []byte(expectedKey)) != 1 {
+		return ""
+	}
+	return key
+}
+
+func appendProvideKey(rawURL, key string) string {
+	if key == "" {
+		return rawURL
+	}
+	return rawURL + "?key=" + url.QueryEscape(key)
+}
+
 // GetTVBoxConfig 获取 TVBox 订阅：主站（支持自定义站点名称）+ 配置的直连采集站与自定义直连源站。
 func (p *ProvideService) GetTVBoxConfig(baseURL, key string) (map[string]any, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
@@ -431,20 +452,14 @@ func (p *ProvideService) GetTVBoxConfig(baseURL, key string) (map[string]any, er
 		return nil, err
 	}
 
-	privateAccess, expectedKey, _ := repobase.AccessGuardConfig()
-	if !privateAccess || expectedKey == "" || key != expectedKey {
-		key = ""
-	}
+	key = resolveAuthorizedProvideKey(key)
 	siteName := displaySiteName(basic.SiteName)
 	apiPath := baseURL + "/api/provide/vod"
 	sites := make([]map[string]any, 0, 1+len(tvboxCfg.DirectSourceIDs)+len(tvboxCfg.CustomDirectSites))
 	usedKeys := make(map[string]struct{}, 4)
 
 	if primary != nil {
-		sourceApi := apiPath
-		if key != "" {
-			sourceApi += "?key=" + url.QueryEscape(key)
-		}
+		sourceApi := appendProvideKey(apiPath, key)
 		primaryKey := "source_" + primary.Id
 		usedKeys[primaryKey] = struct{}{}
 		sites = append(sites, buildTVBoxSiteEntry(primaryKey, siteName, 1, sourceApi, true))
@@ -499,22 +514,35 @@ func (p *ProvideService) GetTVBoxConfig(baseURL, key string) (map[string]any, er
 		sites = append(sites, buildTVBoxSiteEntry(siteKey, name, custom.Type, custom.API, custom.Searchable))
 	}
 
-	return map[string]any{
+	result := map[string]any{
 		"spider":    "",
 		"wallpaper": "",
 		"logo":      "",
 		"sites":     sites,
-	}, nil
+	}
+	if live.LiveSvc.HasEnabledChannels() {
+		result["lives"] = []map[string]any{
+			{
+				"name":       siteName + " 直播",
+				"type":       0,
+				"url":        appendProvideKey(baseURL+"/api/provide/live", key),
+				"playerType": 1,
+			},
+		}
+	}
+	return result, nil
 }
 
 // GetAppSourceConfig 提供给 EcoHub 官方原生客户端（OHOS / Android）的软件源描述配置
-func (p *ProvideService) GetAppSourceConfig(baseURL string) (map[string]any, error) {
+func (p *ProvideService) GetAppSourceConfig(baseURL, key string) (map[string]any, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
 	basic, err := repobase.GetSiteBasic()
 	if err != nil {
 		return nil, err
 	}
 	siteName := displaySiteName(basic.SiteName)
+	hasLive := live.LiveSvc.HasEnabledChannels()
+	authorizedKey := resolveAuthorizedProvideKey(key)
 
 	return map[string]any{
 		"code": 1,
@@ -525,6 +553,8 @@ func (p *ProvideService) GetAppSourceConfig(baseURL string) (map[string]any, err
 			"api_base":       baseURL + "/api",
 			"version":        config.Version,
 			"private_access": basic.PrivateAccess,
+			"live_enabled":   hasLive,
+			"live_url":       appendProvideKey(baseURL+"/api/provide/live", authorizedKey),
 			"status":         "online",
 		},
 	}, nil

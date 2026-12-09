@@ -17,6 +17,7 @@ import {
   FireOutlined,
   DownOutlined,
   GithubOutlined,
+  VideoCameraOutlined,
 } from "@ant-design/icons";
 import styles from "./index.module.less";
 import { useAppMessage } from "@/lib/useAppMessage";
@@ -127,6 +128,7 @@ export default function Header({ navList }: { navList: NavItem[] }) {
       ? activeCategoryOverridePid
       : null;
   const isHomeActive = pathname === "/";
+  const isLiveActive = pathname.startsWith("/live");
   const isSearchActive = pathname === "/search";
   const isCategoryActive = (id: string | number) => activeCategoryId === String(id);
 
@@ -270,6 +272,17 @@ export default function Header({ navList }: { navList: NavItem[] }) {
     }
     setActiveCategoryId("");
     beginHeaderNavigation("home", "首页加载中...", "/");
+  };
+
+  const navigateToLive = () => {
+    if (pathname === "/live") {
+      return;
+    }
+    if (isNavigating && pendingCategoryId === "live") {
+      return;
+    }
+    setActiveCategoryId("");
+    beginHeaderNavigation("live", "直播加载中...", "/live");
   };
 
   const navigateToSearch = () => {
@@ -438,6 +451,17 @@ export default function Header({ navList }: { navList: NavItem[] }) {
           {/* Action Area - Search & Actions */}
           <div className={styles.actionArea}>
             <div className={styles.actions}>
+              <button
+                type="button"
+                className={`${styles.liveBtn} ${isLiveActive ? styles.active : ""}`}
+                onClick={navigateToLive}
+                title="卫视直播"
+                aria-label="打开卫视直播"
+              >
+                <VideoCameraOutlined className={styles.liveIcon} />
+                <span className={styles.liveText}>直播</span>
+              </button>
+              <span className={styles.actionDivider} aria-hidden="true" />
               <a
                 href={PROJECT_GITHUB_URL}
                 target="_blank"
@@ -486,10 +510,12 @@ export default function Header({ navList }: { navList: NavItem[] }) {
           siteName={siteInfo?.siteName}
           navList={navList}
           isHomeActive={isHomeActive}
+          isLiveActive={isLiveActive}
           isCategoryActive={isCategoryActive}
           mode={mode}
           onClose={() => setMobileMenuVisible(false)}
           onNavigateHome={navigateToHome}
+          onNavigateLive={navigateToLive}
           onNavigateCategory={navigateToCategory}
           onSetMode={setMode}
         />

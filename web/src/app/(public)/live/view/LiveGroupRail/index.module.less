@@ -1,0 +1,116 @@
+.railWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.groupBar {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 2px 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.maskRight {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+}
+
+.maskLeft {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 100%);
+}
+
+.maskBoth {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 28px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 28px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+}
+
+.arrowBtn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--public-border-2);
+  border-radius: 50%;
+  background: var(--public-surface-2);
+  color: var(--public-text-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+
+  &:hover {
+    color: var(--primary-color);
+    border-color: rgba(var(--primary-color-rgb), 0.45);
+    background: rgba(var(--primary-color-rgb), 0.12);
+  }
+}
+
+.groupChip {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--public-border-2);
+  background: var(--public-surface-2);
+  color: var(--public-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover {
+    color: var(--public-text-1);
+    border-color: var(--primary-color);
+  }
+}
+
+.groupChipActive {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: var(--public-on-accent);
+
+  &:hover {
+    color: var(--public-on-accent);
+  }
+}
+
+@media (max-width: 768px) {
+  .arrowBtn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .groupChip {
+    height: 30px;
+    font-size: 12px;
+  }
+}

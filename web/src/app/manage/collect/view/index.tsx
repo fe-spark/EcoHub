@@ -401,7 +401,7 @@ export default function CollectManagePageView() {
   return (
     <ManagePermissionProvider canWrite={canOperate} isAdmin={isAdmin}>
       <ContentPageShell
-        title="采集中心"
+        title="采集站点"
         description="管理采集站，开始或停止采集。"
         headerActions={
           <Space size={8}>

@@ -144,7 +144,6 @@ function ManageLayoutInner({
   useEffect(() => {
     if (
       pathname.startsWith("/manage/access") ||
-      pathname.startsWith("/manage/subscribe") ||
       (pathname !== "/manage/system" &&
         pathname.startsWith("/manage/system") &&
         !pathname.startsWith("/manage/system/website"))
@@ -191,29 +190,11 @@ function ManageLayoutInner({
 
   const visibleMenuItems = useMemo(() => {
     const isAdmin = Boolean(userInfo?.isAdmin);
-    return menuItems
-      .filter((item) => {
-        if (item?.key === "/manage/access") return Boolean(isAdmin && accessVisible);
-        if (item?.key === "/manage/system/proxy" || item?.key === "sub-integrations") return isAdmin;
-        return true;
-      })
-      .map((item) => {
-        if (!item || !("children" in item) || !item.children) return item;
-        const filteredChildren = item.children.filter((child) => {
-          if (
-            child &&
-            "key" in child &&
-            (child.key === "/manage/subscribe" ||
-              child.key === "/manage/system/security" ||
-              child.key === "/manage/system/logs" ||
-              child.key === "/manage/system/users")
-          ) {
-            return isAdmin;
-          }
-          return true;
-        });
-        return { ...item, children: filteredChildren };
-      });
+    return menuItems.filter((item) => {
+      if (item?.key === "/manage/access") return Boolean(isAdmin && accessVisible);
+      if (item?.key === "sub-integrations" || item?.key === "sub-system") return isAdmin;
+      return true;
+    });
   }, [userInfo?.isAdmin, accessVisible]);
   // 选中项加粗：给当前选中的菜单项挂本地类
   const menuItemsWithSelected = useMemo(() => {

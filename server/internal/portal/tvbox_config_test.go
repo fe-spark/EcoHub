@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"server/internal/config"
+	"server/internal/live"
 	"server/internal/model"
 	"server/internal/repobase"
 	"server/internal/sourcecatalog"
@@ -261,5 +262,53 @@ func TestFilmPlayInfo_AppliesSourceFilterConfig(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != "src_a" || got[1] != "src_b" {
 		t.Fatalf("期望 /api/films/play-info 仅返回 [src_a src_b], 实际 %v", got)
+	}
+}
+
+func TestProvideService_GetTVBoxConfig_InjectsLivesWhenEnabled(t *testing.T) {
+	gdb, _ := setupTestDBAndRedis(t)
+	if err := gdb.AutoMigrate(&model.TVBoxConfigRecord{}, &model.PrimaryState{}, &model.LiveSource{}, &model.LiveChannel{}); err != nil {
+		t.Fatalf("AutoMigrate: %v", err)
+	}
+	if err := repobase.SaveSiteBasic(model.BasicConfig{SiteName: "测试站"}); err != nil {
+		t.Fatalf("SaveSiteBasic: %v", err)
+	}
+
+	// 无直播源时不下发 lives
+	cfgWithoutLive, err := ProvideSvc.GetTVBoxConfig("https://hub.example", "secret123")
+	if err != nil {
+		t.Fatalf("GetTVBoxConfig without live: %v", err)
+	}
+	if _, exists := cfgWithoutLive["lives"]; exists {
+		t.Fatalf("未配置直播源时不应下发 lives 字段")
+	}
+
+	// 添加直播源后自动注入 lives，并携带私有化 key
+	if _, warn, err := live.LiveSvc.SaveSource(model.LiveSourceSaveReq{
+		Name:    "卫视源",
+		Kind:    model.LiveSourceKindManual,
+		Content: "卫视频道,#genre#\n湖南卫视,https://live.example/hn.m3u8",
+		Enabled: true,
+	}); err != nil || warn != "" {
+		t.Fatalf("SaveSource failed: err=%v warn=%s", err, warn)
+	}
+	if err := repobase.SaveSiteBasic(model.BasicConfig{
+		SiteName:      "测试站",
+		PrivateAccess: true,
+		ProvideKey:    "secret123",
+	}); err != nil {
+		t.Fatalf("SaveSiteBasic: %v", err)
+	}
+
+	cfgWithLive, err := ProvideSvc.GetTVBoxConfig("https://hub.example", "secret123")
+	if err != nil {
+		t.Fatalf("GetTVBoxConfig with live: %v", err)
+	}
+	lives, ok := cfgWithLive["lives"].([]map[string]any)
+	if !ok || len(lives) != 1 {
+		t.Fatalf("期望注入 1 条 lives 配置, 实际: %#v", cfgWithLive["lives"])
+	}
+	if lives[0]["url"] != "https://hub.example/api/provide/live?key=secret123" {
+		t.Fatalf("unexpected live url: %v", lives[0]["url"])
 	}
 }

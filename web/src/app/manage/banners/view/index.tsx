@@ -87,7 +87,7 @@ function HomeManageBody() {
     <div className={tabStyles.page}>
       <ManagePageHeader
         className={tabStyles.pageHeader}
-        title="首页管理"
+        title="首页编排"
         description="统一管理首页轮播与首页推荐板块内容。"
         actions={
           <ContentSourceSelect

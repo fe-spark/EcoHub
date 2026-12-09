@@ -249,7 +249,7 @@ export default function FileUploadPageView() {
   return (
     <div className={styles.galleryPanel}>
       <ManagePageHeader
-        title="素材中心"
+        title="图库素材"
         description="管理上传的海报和封面。"
       />
       <div className={styles.toolbar}>

@@ -14,12 +14,32 @@
   min-width: 0;
 }
 
+.sourceHeadTitleWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
 .sourceHeadTitle {
   flex-shrink: 0;
   font-size: 13px;
   font-weight: 700;
   color: var(--public-text-2);
   line-height: 1.3;
+}
+
+.sourceCount {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 140, 22, 0.3);
+  background: rgba(250, 140, 22, 0.1);
+  color: #fa8c16;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
 }
 
 .sourceHeadActions {
@@ -47,26 +67,43 @@
   width: 100%;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--public-border-1);
+  border: 1px solid var(--public-border-2);
   border-radius: 10px;
   background: var(--public-surface-2);
   color: var(--public-text-1);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: left;
   cursor: pointer;
   transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--public-surface-hover);
-    border-color: color-mix(in srgb, #fa8c16 40%, var(--public-border-1));
+    border-color: color-mix(in srgb, #fa8c16 45%, var(--public-border-1));
+
+    .sourceSwapIcon,
+    .sourceSwitchBadge {
+      color: var(--primary-color);
+    }
   }
 
   &.open {
     border-color: #fa8c16;
     box-shadow: 0 0 0 3px rgba(250, 140, 22, 0.12);
   }
+
+  &.single {
+    cursor: default;
+    border-color: var(--public-border-1);
+  }
+}
+
+.sourcePickerTrigger .sourceSwapIcon {
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--public-text-4);
+  transition: color 0.2s ease;
 }
 
 .sourcePickerValue {
@@ -96,6 +133,18 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 18px;
+}
+
+.sourceSwitchBadge {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--public-border-1);
+  background: var(--public-surface-3);
+  color: var(--public-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: color 0.2s ease;
 }
 
 .sourcePickerArrow {
@@ -154,6 +203,7 @@
   gap: 12px;
   text-align: left;
   cursor: pointer;
+  font-family: inherit;
   transition: background 0.2s ease;
 
   &:hover {
@@ -228,7 +278,7 @@
   display: none;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 0;
   overflow-x: auto;
   position: relative;
   flex-shrink: 0;
@@ -239,18 +289,21 @@
   }
 
   .tab {
+    flex-shrink: 0;
     display: inline-flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 1px;
     padding: 7px 14px;
     background: var(--public-surface-2);
+    border: 1px solid var(--public-border-1);
     border-radius: 8px;
     font-size: 13px;
     font-weight: 600;
     color: var(--public-text-2);
     cursor: pointer;
     white-space: nowrap;
+    font-family: inherit;
     transition: all 0.3s;
 
     &:hover {
@@ -260,6 +313,7 @@
 
     &.active {
       background: #fa8c16;
+      border-color: #fa8c16;
       color: var(--public-on-accent);
       box-shadow: 0 4px 12px rgba(250, 140, 22, 0.3);
 
@@ -271,9 +325,9 @@
 }
 
 .tabName {
-  display: inline-flex;
-  align-items: center;
-  max-width: 140px;
+  display: block;
+  max-width: 148px;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -348,5 +402,7 @@
 
   .sourceTabs {
     display: flex;
+    margin-inline: calc(var(--public-safe-gutter, 16px) * -1);
+    padding-inline: var(--public-safe-gutter, 16px);
   }
 }

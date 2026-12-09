@@ -5,6 +5,7 @@ import { Drawer } from "antd";
 import {
   HomeOutlined,
   FireOutlined,
+  VideoCameraOutlined,
   SunOutlined,
   MoonOutlined,
   DesktopOutlined,
@@ -21,10 +22,12 @@ interface MobileNavDrawerProps {
   siteName?: string;
   navList: NavItem[];
   isHomeActive: boolean;
+  isLiveActive: boolean;
   isCategoryActive: (id: string | number) => boolean;
   mode: string;
   onClose: () => void;
   onNavigateHome: () => void;
+  onNavigateLive: () => void;
   onNavigateCategory: (id: string | number) => void;
   onSetMode: (mode: "light" | "dark" | "system") => void;
 }
@@ -34,10 +37,12 @@ export default function MobileNavDrawer({
   siteName,
   navList,
   isHomeActive,
+  isLiveActive,
   isCategoryActive,
   mode,
   onClose,
   onNavigateHome,
+  onNavigateLive,
   onNavigateCategory,
   onSetMode,
 }: MobileNavDrawerProps) {
@@ -59,6 +64,12 @@ export default function MobileNavDrawer({
             onClick={onNavigateHome}
           >
             <HomeOutlined /> <span>首页</span>
+          </div>
+          <div
+            className={`${styles.mobileNavItem} ${isLiveActive ? styles.mobileNavItemActive : ""}`}
+            onClick={onNavigateLive}
+          >
+            <VideoCameraOutlined /> <span>直播</span>
           </div>
           {navList.map((nav) => {
             const isActive = isCategoryActive(nav.id);

@@ -6,7 +6,7 @@ import Hls from "hls.js";
 import { Button, Result } from "antd";
 import { CloseCircleFilled, ReloadOutlined } from "@ant-design/icons";
 import { useSiteConfig } from "@/components/common/SiteGuard";
-import { bindMiniPlayer, bindPlayerWidthClass, type PlayerWidthClass } from "./playerLayout";
+import { bindLivePlaybackMode, bindMiniPlayer, bindPlayerWidthClass, type PlayerWidthClass } from "./playerLayout";
 import { type DanmakuCandidate } from "./danmakuStatus";
 import {
   createDanmakuController,
@@ -31,6 +31,8 @@ interface VideoPlayerProps {
   poster?: string;
   autoplay?: boolean;
   initialTime?: number;
+  isLive?: boolean;
+  streamType?: "m3u8" | "auto";
   onEnded?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onError?: (error: unknown) => void;
@@ -60,6 +62,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   poster,
   autoplay = true,
   initialTime = 0,
+  isLive = false,
+  streamType = "auto",
   onEnded,
   onTimeUpdate,
   onError,
@@ -67,7 +71,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   onVideoSize,
 }) => {
   const { config: siteConfig } = useSiteConfig();
-  const danmakuEnabled = Boolean(siteConfig?.danmaku?.enabled);
+  const danmakuEnabled = !isLive && Boolean(siteConfig?.danmaku?.enabled);
   const autoSniffEnabled = danmakuEnabled && Boolean(siteConfig?.danmaku?.autoSniff);
   const danmakuMetaRef = useRef({ filmId, filmTitle, episode });
   useEffect(() => {
@@ -104,27 +108,30 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     let localHlsController: HlsStreamController | null = null;
     let adFilterToast: AdFilterToastController | null = null;
     let danmakuCtrl: DanmakuController | null = null;
-    let currentAdFilterEnabled = readAdFilterEnabled();
+    let currentAdFilterEnabled = isLive ? false : readAdFilterEnabled();
     let player: Artplayer | null = null;
 
     if (!artRef.current) return;
     setHasError(false);
 
-    if (lastPlaybackRef.current.src !== src) {
+    if (isLive || lastPlaybackRef.current.src !== src) {
       lastPlaybackRef.current = { src, time: 0 };
     }
     const effectiveInitialTime =
-      lastPlaybackRef.current.src === src && lastPlaybackRef.current.time > 0
+      !isLive && lastPlaybackRef.current.src === src && lastPlaybackRef.current.time > 0
         ? lastPlaybackRef.current.time
-        : initialTime;
+        : isLive
+          ? 0
+          : initialTime;
 
     Artplayer.PLAYBACK_RATE = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
-    const isM3U8 = src.includes(".m3u8") || src.includes("m3u8");
+    const isM3U8 = streamType === "m3u8" || src.includes(".m3u8") || src.includes("m3u8");
 
     const art = new Artplayer({
       container: artRef.current,
       url: src,
-      type: isM3U8 ? "m3u8" : undefined,
+      type: isM3U8 ? "m3u8" : "",
+      isLive,
       poster: poster || "",
       autoplay,
       theme: "#fa8c16",
@@ -132,26 +139,29 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       pip: false,
       autoMini: false,
       setting: true,
-      playbackRate: true,
+      playbackRate: !isLive,
       aspectRatio: true,
       fullscreen: true,
       fullscreenWeb: true,
+      hotkey: !isLive,
       mutex: true,
       backdrop: false,
       playsInline: true,
-      autoPlayback: effectiveInitialTime <= 0,
+      autoPlayback: !isLive && effectiveInitialTime <= 0,
       airplay: true,
       useSSR: typeof window === "undefined",
-      settings: [
-        createAdFilterSettingItem(currentAdFilterEnabled, (nextEnabled) => {
-          currentAdFilterEnabled = nextEnabled;
-          localHlsController?.setAdFilterEnabled(nextEnabled);
-          adFilterToast?.show({
-            text: nextEnabled ? "已开启广告过滤" : "已关闭广告过滤",
-            durationMs: 2500,
-          });
-        }),
-      ],
+      settings: isLive
+        ? []
+        : [
+            createAdFilterSettingItem(currentAdFilterEnabled, (nextEnabled) => {
+              currentAdFilterEnabled = nextEnabled;
+              localHlsController?.setAdFilterEnabled(nextEnabled);
+              adFilterToast?.show({
+                text: nextEnabled ? "已开启广告过滤" : "已关闭广告过滤",
+                durationMs: 2500,
+              });
+            }),
+          ],
       customType: {
         m3u8: function (video: HTMLMediaElement, url: string) {
           // Artplayer 通过 setTimeout(0) 异步调用 customType 且销毁时不检查 isDestroy，
@@ -164,6 +174,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               url,
               initialTime: effectiveInitialTime,
               adFilterEnabled: currentAdFilterEnabled,
+              isLive,
+              autoplay,
               onAdFiltered: (result) => {
                 if (disposed || art.isDestroy) return;
                 const sec = Math.max(1, Math.round(result.removedDuration));
@@ -276,6 +288,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     playerRef.current = art;
+    const liveOpts = { dbclickTime: Artplayer.DBCLICK_TIME, dbclickFullscreen: Artplayer.DBCLICK_FULLSCREEN };
+    const unbindLiveMode = isLive ? bindLivePlaybackMode(art, liveOpts) : () => {};
     const unbindMiniPlayer = bindMiniPlayer(artRef.current, art);
 
     art.on("ready", () => {
@@ -285,7 +299,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     });
     art.on("video:ended", () => callbacks.current.onEnded?.());
     art.on("video:timeupdate", () => {
-      if (art.currentTime > 0) {
+      if (!isLive && art.currentTime > 0) {
         lastPlaybackRef.current = { src, time: art.currentTime };
       }
       callbacks.current.onTimeUpdate?.(art.currentTime, art.duration);
@@ -326,6 +340,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       art.video.removeEventListener("loadedmetadata", reportVideoSize);
       art.video.removeEventListener("resize", reportVideoSize);
       unbindWidthClass();
+      unbindLiveMode();
       unbindMiniPlayer();
       danmakuCtrl?.destroy();
       adFilterToast?.destroy();
@@ -345,7 +360,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       danmakuCtrlRef.current = null;
       playerRef.current = null;
     };
-  }, [retryCount, src, danmakuEnabled, autoSniffEnabled]);
+  }, [retryCount, src, isLive, streamType, danmakuEnabled, autoSniffEnabled]);
 
   useEffect(() => {
     if (playerRef.current && poster) playerRef.current.poster = poster;
@@ -443,11 +458,9 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               root: styles.result,
               icon: styles.resultIcon,
               title: styles.resultTitle,
-              subTitle: styles.resultSubtitle,
               extra: styles.resultExtra,
             }}
             title="视频加载失败"
-            subTitle="该视频源可能已失效或受到环境策略限制，请尝试切换播放源或重新加载。"
             extra={[
               <Button
                 type="primary"

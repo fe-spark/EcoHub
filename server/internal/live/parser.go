@@ -1,0 +1,288 @@
+package live
+
+import (
+	"net/url"
+	"regexp"
+	"strings"
+
+	"server/internal/model"
+)
+
+const defaultLiveGroup = "默认分组"
+
+// ParsedChannel 单条解析出的直播频道线路
+type ParsedChannel struct {
+	GroupName string
+	Name      string
+	NormName  string
+	Logo      string
+	TvgID     string
+	StreamURL string
+}
+
+var (
+	extInfAttrRe     = regexp.MustCompile(`([a-zA-Z0-9_-]+)=["']([^"']*)["']`)
+	bracketSuffixRe  = regexp.MustCompile(`[\(\[（【][^)\]）】]*[\)\]）】]`)
+	qualitySuffixRe  = regexp.MustCompile(`(?i)(?:^|[\s\-_])(uhd|fhd|hd|sd|4k|8k|1080p|720p|高清|超清|蓝光|标清|流畅)+$`)
+	cctvDashNumberRe = regexp.MustCompile(`(?i)^cctv[\s\-_]+(\d+\+?)(.*)$`)
+)
+
+// IsAllowedStreamURL 校验直播流 URL 协议及基本结构（仅允许公网/常规 http/https 流地址）
+func IsAllowedStreamURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 1024 {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
+}
+
+// IsLikelyM3U8 判断流地址是否为 HLS (m3u8)
+func IsLikelyM3U8(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if lower == "" {
+		return false
+	}
+	u, err := url.Parse(lower)
+	if err == nil {
+		if strings.Contains(strings.ToLower(u.Path), ".m3u8") {
+			return true
+		}
+	}
+	return strings.Contains(lower, ".m3u8") || strings.Contains(lower, "m3u8")
+}
+
+// NormalizeChannelName 生成用于跨源多线路聚合的规范化频道名
+func NormalizeChannelName(name string) string {
+	s := strings.TrimSpace(name)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\u3000", " ")
+	s = bracketSuffixRe.ReplaceAllString(s, " ")
+	s = strings.TrimSpace(s)
+	for {
+		next := strings.TrimSpace(qualitySuffixRe.ReplaceAllString(s, ""))
+		if next == s || next == "" {
+			break
+		}
+		s = next
+	}
+	if m := cctvDashNumberRe.FindStringSubmatch(s); len(m) >= 3 {
+		rest := strings.TrimSpace(m[2])
+		if rest == "" {
+			s = "CCTV" + m[1]
+		} else {
+			s = "CCTV" + m[1] + rest
+		}
+	}
+	s = strings.Join(strings.Fields(s), "")
+	return strings.ToUpper(s)
+}
+
+// ParsePlaylist 解析 M3U 或 TXT 格式直播源文本
+func ParsePlaylist(raw string, kind string) []ParsedChannel {
+	cleaned := strings.TrimPrefix(raw, "\ufeff")
+	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
+	trimmed := strings.TrimSpace(cleaned)
+	if trimmed == "" {
+		return nil
+	}
+
+	isM3U := strings.EqualFold(kind, model.LiveSourceKindM3U) ||
+		strings.HasPrefix(strings.ToUpper(trimmed), "#EXTM3U") ||
+		strings.Contains(trimmed, "#EXTINF:")
+
+	if isM3U {
+		if items := parseM3U(cleaned); len(items) > 0 {
+			return items
+		}
+	}
+	return parseTXT(cleaned)
+}
+
+func parseM3U(raw string) []ParsedChannel {
+	lines := strings.Split(raw, "\n")
+	var out []ParsedChannel
+
+	type extMeta struct {
+		group string
+		name  string
+		logo  string
+		tvgID string
+	}
+	var pending *extMeta
+	currentGroup := ""
+
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#EXTGRP:") {
+			grp := strings.TrimSpace(strings.TrimPrefix(line, "#EXTGRP:"))
+			if grp != "" {
+				currentGroup = grp
+				if pending != nil && pending.group == "" {
+					pending.group = grp
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#EXTINF:") {
+			meta := &extMeta{group: currentGroup}
+			header := strings.TrimPrefix(line, "#EXTINF:")
+			if commaIdx := findExtInfComma(header); commaIdx >= 0 {
+				attrsPart := header[:commaIdx]
+				meta.name = strings.TrimSpace(header[commaIdx+1:])
+				for _, match := range extInfAttrRe.FindAllStringSubmatch(attrsPart, -1) {
+					key := strings.ToLower(match[1])
+					val := strings.TrimSpace(match[2])
+					switch key {
+					case "group-title":
+						if val != "" {
+							meta.group = val
+						}
+					case "tvg-logo":
+						meta.logo = val
+					case "tvg-id":
+						meta.tvgID = val
+					case "tvg-name":
+						if meta.name == "" {
+							meta.name = val
+						}
+					}
+				}
+			} else {
+				meta.name = strings.TrimSpace(header)
+			}
+			pending = meta
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		if pending != nil {
+			streamURL := cleanStreamToken(line)
+			if IsAllowedStreamURL(streamURL) {
+				name := strings.TrimSpace(pending.name)
+				if name == "" {
+					name = "未命名频道"
+				}
+				group := strings.TrimSpace(pending.group)
+				if group == "" {
+					group = defaultLiveGroup
+				}
+				norm := NormalizeChannelName(name)
+				if norm == "" {
+					norm = name
+				}
+				out = append(out, ParsedChannel{
+					GroupName: group,
+					Name:      name,
+					NormName:  norm,
+					Logo:      sanitizeLogoURL(pending.logo),
+					TvgID:     pending.tvgID,
+					StreamURL: streamURL,
+				})
+			}
+			pending = nil
+		}
+	}
+	return out
+}
+
+func findExtInfComma(header string) int {
+	inQuote := byte(0)
+	for i := 0; i < len(header); i++ {
+		ch := header[i]
+		if ch == '"' || ch == '\'' {
+			if inQuote == 0 {
+				inQuote = ch
+			} else if inQuote == ch {
+				inQuote = 0
+			}
+			continue
+		}
+		if ch == ',' && inQuote == 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+func parseTXT(raw string) []ParsedChannel {
+	lines := strings.Split(raw, "\n")
+	var out []ParsedChannel
+	currentGroup := defaultLiveGroup
+
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasSuffix(line, ",#genre#") {
+			grp := strings.TrimSpace(strings.TrimSuffix(line, ",#genre#"))
+			if grp != "" {
+				currentGroup = grp
+			}
+			continue
+		}
+		commaIdx := strings.Index(line, ",")
+		if commaIdx <= 0 {
+			continue
+		}
+		name := strings.TrimSpace(line[:commaIdx])
+		urlsPart := strings.TrimSpace(line[commaIdx+1:])
+		if name == "" || urlsPart == "" {
+			continue
+		}
+		norm := NormalizeChannelName(name)
+		if norm == "" {
+			norm = name
+		}
+		for _, candidate := range strings.Split(urlsPart, "#") {
+			streamURL := cleanStreamToken(candidate)
+			if !IsAllowedStreamURL(streamURL) {
+				continue
+			}
+			out = append(out, ParsedChannel{
+				GroupName: currentGroup,
+				Name:      name,
+				NormName:  norm,
+				StreamURL: streamURL,
+			})
+		}
+	}
+	return out
+}
+
+func cleanStreamToken(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.Index(s, "$"); idx > 0 {
+		// 兼容 TVBox 常见 "http://.../index.m3u8$高清" 写法
+		candidate := strings.TrimSpace(s[:idx])
+		if IsAllowedStreamURL(candidate) {
+			return candidate
+		}
+	}
+	return s
+}
+
+func sanitizeLogoURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 512 {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(trimmed, "//") {
+		return trimmed
+	}
+	return ""
+}

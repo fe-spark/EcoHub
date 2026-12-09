@@ -14,6 +14,7 @@ import (
 	"server/internal/config"
 	"server/internal/film"
 	"server/internal/infra/syslog"
+	"server/internal/live"
 	"server/internal/middleware"
 	"server/internal/notify"
 	"server/internal/portal"
@@ -84,6 +85,7 @@ func SetupRouter() *gin.Engine {
 		frontApi.POST(`/stats/view`, analytics.Handler.TrackView)
 		frontApi.GET(`/film/danmaku`, danmaku.DanmakuHd.GetDanmaku)
 		frontApi.POST(`/film/danmaku`, danmaku.DanmakuHd.PostDanmaku)
+		frontApi.GET(`/live/channels`, live.LiveHd.GetPublicChannels)
 	}
 
 	manageRoute := api.Group(`/manage`)
@@ -289,11 +291,22 @@ func SetupRouter() *gin.Engine {
 			notifyRoute.POST(`/config/test`, middleware.AdminAccess(), notify.NotifyHd.TestNotify)
 		}
 
-		// TVBox / 订阅源配置（仅超级管理员）
-		tvboxRoute := manageRoute.Group(`/tvbox`, middleware.AdminAccess())
+		// TVBox / 订阅源配置（超级用户与普通用户可读写，访客仅只读）
+		tvboxRoute := manageRoute.Group(`/tvbox`)
 		{
 			tvboxRoute.GET(`/config`, portal.TVBoxHd.GetConfig)
 			tvboxRoute.POST(`/config`, portal.TVBoxHd.UpdateConfig)
+		}
+
+		// 直播源管理
+		liveRoute := manageRoute.Group(`/live`)
+		{
+			liveRoute.GET(`/sources`, live.LiveHd.ListSources)
+			liveRoute.POST(`/sources`, live.LiveHd.SaveSource)
+			liveRoute.POST(`/sources/:id/sync`, live.LiveHd.SyncSource)
+			liveRoute.POST(`/sources/:id/state`, live.LiveHd.SetSourceState)
+			liveRoute.DELETE(`/sources/:id`, live.LiveHd.DeleteSource)
+			liveRoute.GET(`/channels`, live.LiveHd.ListChannels)
 		}
 
 		// 文件管理
@@ -311,6 +324,7 @@ func SetupRouter() *gin.Engine {
 		provideRoute.GET(`/vod`, portal.ProvideHd.HandleProvide)
 		provideRoute.GET(`/tvbox`, portal.ProvideHd.HandleProvideConfig)
 		provideRoute.GET(`/app`, portal.ProvideHd.HandleProvideApp)
+		provideRoute.GET(`/live`, live.LiveHd.HandleProvideLive)
 	}
 
 	return r
