@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Button, Card, Popconfirm, Space, Switch, Table, Tag, Typography } from "antd";
+import { Button, Popconfirm, Space, Switch, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   CopyOutlined,
@@ -18,10 +18,9 @@ import { buildProvideSubscribeUrl, copyTextToClipboard } from "@/lib/provide-url
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { useManagePermission } from "@/lib/manage-permission";
-import ManagePageHeader from "@/app/manage/components/page-header";
+import { ContentPageShell, ContentSectionCard } from "@/app/manage/components/content-shell";
 import SourceModal, { type LiveSourceFormValues, type LiveSourceRecord } from "./source-modal";
 import ChannelsDrawer from "./channels-drawer";
-import styles from "./index.module.less";
 
 const KIND_LABELS: Record<string, string> = {
   m3u: "M3U",
@@ -321,33 +320,35 @@ export default function ManageLivePageView() {
   ];
 
   return (
-    <div className={styles.page}>
-      <ManagePageHeader
-        title="电视直播"
-        actions={
-          <Space>
-            <Button icon={<CopyOutlined />} onClick={() => void handleCopyProvideURL()}>
-              复制订阅地址
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={() => void loadSources()}>
-              刷新
-            </Button>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              disabled={!canWrite}
-              onClick={() => {
-                setEditing(null);
-                setModalOpen(true);
-              }}
-            >
-              新增直播源
-            </Button>
-          </Space>
-        }
-      />
-
-      <Card className={styles.card} variant="borderless">
+    <ContentPageShell
+      title="电视直播"
+      headerActions={
+        <Space wrap>
+          <Button icon={<CopyOutlined />} onClick={() => void handleCopyProvideURL()}>
+            复制订阅地址
+          </Button>
+          <Button icon={<ReloadOutlined />} onClick={() => void loadSources()}>
+            刷新
+          </Button>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={!canWrite}
+            onClick={() => {
+              setEditing(null);
+              setModalOpen(true);
+            }}
+          >
+            新增直播源
+          </Button>
+        </Space>
+      }
+    >
+      <ContentSectionCard
+        icon={<UnorderedListOutlined />}
+        title="直播源列表"
+        count={sources.length}
+      >
         <Table
           rowKey="id"
           size="middle"
@@ -357,7 +358,7 @@ export default function ManageLivePageView() {
           pagination={false}
           scroll={{ x: "max-content" }}
         />
-      </Card>
+      </ContentSectionCard>
 
       <SourceModal
         open={modalOpen}
@@ -372,6 +373,6 @@ export default function ManageLivePageView() {
       />
 
       <ChannelsDrawer source={drawerSource} onClose={() => setDrawerSource(null)} />
-    </div>
+    </ContentPageShell>
   );
 }
