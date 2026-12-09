@@ -1,17 +1,17 @@
-Pre-release **v3.3.0-beta.0**, image `ghcr.io/fe-spark/ecohub:v3.3.0-beta.0`. Hyphenated pre-release tags never move `:latest`; the latest formal release remains v3.2.16 below.
+Release **v3.3.0**, image `ghcr.io/fe-spark/ecohub:v3.3.0` (`:latest` also points to this release). For deployment steps, see the [Deploy guide](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/deploy.md).
 
 [中文](https://github.com/fe-spark/EcoHub/blob/main/docs/RELEASE.md) | English
 
 ### Upgrade notes
 
-- Testing install: set `ECOHUB_IMAGE=ghcr.io/fe-spark/ecohub:v3.3.0-beta.0` in your install directory, then run `docker compose pull && docker compose up -d`.
+- v3.0.x / v3.1.x / v3.2.x: for installations managed by `ecohub`, run `ecohub update`. For 1Panel or self-managed compose files, run `docker compose pull && docker compose up -d` in the install directory.
 - v2.x: not compatible; no migration is provided. See [Upgrading from v2 to v3](https://github.com/fe-spark/EcoHub/blob/main/docs/en/guide/v2-to-v3.md).
 
-### v3.3.0-beta.0 changes
+### v3.3.0 changes
 
 - **Live TV**: add live source management, multi-line playback with speed probing, and TVBox live integration.
-- **Parsing & caching**: fix playlist parsing, field truncation, and cache races, with paginated list rendering.
-- **Player & layout**: refine live playback controls, horizontal rail scrolling, and responsive layouts.
+- **Parsing & caching**: support redirect configs, fix playlist parsing, truncation, and cache races, with paginated lists.
+- **Player, analytics & UI**: add live tracking and fix analytics metrics, refining player controls, admin menus, and layouts.
 
 ---
 
