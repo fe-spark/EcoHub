@@ -3,9 +3,12 @@ package enrich
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"server/internal/film/catalog"
 	"server/internal/model"
+	"server/internal/sourcecatalog"
+	"server/internal/taxonomy"
 )
 
 // CategoryNavTarget 当前主站激活分类树中的有效前端跳转目标
@@ -18,12 +21,50 @@ type CategoryNavTarget struct {
 
 // CategoryNavIndex 当前主站可见分类导航索引（按 ID 与名称快速定位）
 type CategoryNavIndex struct {
-	byID   map[int64]CategoryNavTarget
-	byName map[string]CategoryNavTarget
+	primarySourceID string
+	byID            map[int64]CategoryNavTarget
+	byName          map[string]CategoryNavTarget
 }
 
-var loadActiveCategoryTree = func() (model.CategoryTree, error) {
-	return catalog.GetActiveCategoryTree()
+var (
+	loadActiveCategoryTree = func() (model.CategoryTree, error) {
+		return catalog.GetActiveCategoryTree()
+	}
+	loadPrimarySourceID = func() string {
+		if src := sourcecatalog.CurrentPrimarySource(); src != nil {
+			return strings.TrimSpace(src.Id)
+		}
+		return ""
+	}
+	activeNavNameSnapshot atomic.Pointer[map[string]int64]
+)
+
+func resetActiveNavNameSnapshot() {
+	activeNavNameSnapshot.Store(nil)
+}
+
+func storeActiveNavNameSnapshot(byName map[string]CategoryNavTarget) {
+	if len(byName) == 0 {
+		activeNavNameSnapshot.Store(nil)
+		return
+	}
+	snapshot := make(map[string]int64, len(byName))
+	for name, target := range byName {
+		if target.ID > 0 {
+			snapshot[name] = target.ID
+		}
+	}
+	activeNavNameSnapshot.Store(&snapshot)
+}
+
+// lookupActiveNavIDByNameMemoryOnly 仅从进程内原子快照查找当前主站可见分类 ID（零 SQL）。
+func lookupActiveNavIDByNameMemoryOnly(name string) (int64, bool) {
+	ptr := activeNavNameSnapshot.Load()
+	if ptr == nil {
+		return 0, false
+	}
+	id, ok := (*ptr)[strings.TrimSpace(name)]
+	return id, ok && id > 0
 }
 
 // LoadCategoryNavIndex 加载当前主站激活分类树的导航索引
@@ -32,7 +73,10 @@ func LoadCategoryNavIndex() *CategoryNavIndex {
 	if err != nil {
 		return &CategoryNavIndex{}
 	}
-	return BuildCategoryNavIndex(tree)
+	idx := BuildCategoryNavIndex(tree)
+	idx.primarySourceID = strings.TrimSpace(loadPrimarySourceID())
+	storeActiveNavNameSnapshot(idx.byName)
+	return idx
 }
 
 // BuildCategoryNavIndex 从主站可见分类树构建跳转索引
@@ -125,4 +169,29 @@ func (idx *CategoryNavIndex) LookupByName(name string) (CategoryNavTarget, bool)
 	}
 	target, ok := idx.byName[strings.TrimSpace(name)]
 	return target, ok
+}
+
+// LookupByNameWithRules 按分类名称及当前主站分类规则（子/大类重命名与合并）查找主站有效导航目标
+func (idx *CategoryNavIndex) LookupByNameWithRules(name string) (CategoryNavTarget, bool) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || idx == nil {
+		return CategoryNavTarget{}, false
+	}
+	if target, ok := idx.LookupByName(trimmed); ok {
+		return target, true
+	}
+	if idx.primarySourceID == "" {
+		return CategoryNavTarget{}, false
+	}
+	if normSub := strings.TrimSpace(taxonomy.NormalizeSubCategoryName(idx.primarySourceID, trimmed)); normSub != "" && normSub != trimmed {
+		if target, ok := idx.LookupByName(normSub); ok {
+			return target, true
+		}
+	}
+	if normRoot := strings.TrimSpace(taxonomy.NormalizeRootCategoryName(idx.primarySourceID, trimmed)); normRoot != "" && normRoot != trimmed {
+		if target, ok := idx.LookupByName(normRoot); ok {
+			return target, true
+		}
+	}
+	return CategoryNavTarget{}, false
 }

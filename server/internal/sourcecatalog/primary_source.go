@@ -59,6 +59,21 @@ func cloneFilmSource(src *model.FilmSource) *model.FilmSource {
 	return &cpy
 }
 
+// CurrentPrimarySourceMemoryOnly 仅从进程内原子快照读取当前主站，绝不触发数据库查询。
+func CurrentPrimarySourceMemoryOnly() *model.FilmSource {
+	if db.Mdb == nil {
+		return nil
+	}
+	p := primaryCache.Load()
+	if p == nil || p.dbConn != db.Mdb || p.source == nil {
+		return nil
+	}
+	if isSourceDeleting(p.source.Id) {
+		return nil
+	}
+	return cloneFilmSource(p.source)
+}
+
 // CurrentPrimarySource 当前主站。
 // 正常状态直接从原子快照读取；未命中或数据库连接变更时通过 singleflight 合并并发请求探活并懒加载。
 func CurrentPrimarySource() *model.FilmSource {

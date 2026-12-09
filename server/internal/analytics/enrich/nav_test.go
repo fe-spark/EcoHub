@@ -4,7 +4,14 @@ import (
 	"testing"
 
 	"server/internal/analytics/types"
+	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/taxonomy"
+	"server/internal/testutil"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func sampleActiveCategoryTree() model.CategoryTree {
@@ -106,17 +113,52 @@ func TestBuildCategoryNavIndex(t *testing.T) {
 }
 
 func TestTakeClassifyTopsAndEnrichLogHref(t *testing.T) {
+	dsn := testutil.MemDSN(t)
+	gdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.AutoMigrate(&model.Category{}, &model.MappingRule{}, &model.CategoryMapping{}, &model.SourceCategory{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.MappingRule{
+		SourceId:  "src_primary",
+		Group:     "CategorySub",
+		Raw:       "内地剧",
+		Target:    "现代都市",
+		MatchType: "exact",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	prevDB := db.Mdb
+	db.Mdb = gdb
+	prevSnap := taxonomy.CurrentMappingSnapshotForTest()
+	if err := taxonomy.ReloadMappingRules(); err != nil {
+		t.Fatalf("ReloadMappingRules 失败: %v", err)
+	}
+
 	origLoader := loadActiveCategoryTree
+	origPrimaryLoader := loadPrimarySourceID
 	loadActiveCategoryTree = func() (model.CategoryTree, error) {
 		return sampleActiveCategoryTree(), nil
 	}
+	loadPrimarySourceID = func() string {
+		return "src_primary"
+	}
 	t.Cleanup(func() {
 		loadActiveCategoryTree = origLoader
+		loadPrimarySourceID = origPrimaryLoader
+		taxonomy.StoreMappingSnapshotForTest(prevSnap)
+		db.Mdb = prevDB
+		ResetCachesForTest()
 	})
+	ResetCachesForTest()
 
 	tops, err := TakeClassifyTops([]types.TopItem{
 		{Key: "101", Count: 3},
 		{Key: "现代都市", Count: 2},
+		{Key: "内地剧", Count: 4},
 		{Key: "综艺", Count: 4},
 		{Key: "已停用旧分类", Count: 1},
 	}, 10)
@@ -129,22 +171,29 @@ func TestTakeClassifyTopsAndEnrichLogHref(t *testing.T) {
 		byTitle[it.Title] = it
 	}
 
-	// 101 与 "现代都市" 应合并为一条并带筛选页链接
-	if it := byTitle["现代都市"]; it.Count != 5 || it.Href != "/category/filter?pid=10&category=101" {
+	// 101、"现代都市" 与规则重命名的 "内地剧" 应合并为一条并带筛选页链接
+	if it := byTitle["现代都市"]; it.Count != 9 || it.Href != "/category/filter?pid=10&category=101" {
 		t.Fatalf("二级子分类汇总或链接异常: %+v", it)
 	}
 	// "综艺" 是一级大类
 	if it := byTitle["综艺"]; it.Count != 4 || it.Href != "/category?pid=20" {
 		t.Fatalf("一级大类链接异常: %+v", it)
 	}
-	// 不存在于主站可见树中的分类不应生成死链
-	if it := byTitle["已停用旧分类"]; it.Count != 1 || it.Href != "" {
-		t.Fatalf("无效分类不应生成跳转链接: %+v", it)
+	// 无法归并到主站可见分类树的条目不应透出在榜单中
+	if _, exists := byTitle["已停用旧分类"]; exists {
+		t.Fatalf("无效分类不应透出在分类榜: %+v", byTitle["已停用旧分类"])
+	}
+	if _, exists := byTitle["内地剧"]; exists {
+		t.Fatalf("规则归并后的原始别名不应独立留存: %+v", byTitle["内地剧"])
+	}
+	if len(tops) != 2 {
+		t.Fatalf("分类榜应仅保留 2 条有效主站分类，实际=%d (%+v)", len(tops), tops)
 	}
 
 	events, err := EnrichLogEvents([]types.Event{
 		{Action: types.ActionClassify, Resource: "101"},
 		{Action: types.ActionClassify, Resource: "20"},
+		{Action: types.ActionClassify, Resource: "内地剧"},
 		{Action: types.ActionClassify, Resource: "99999", ResourceCat: "已下架分类"},
 	})
 	if err != nil {
@@ -156,7 +205,10 @@ func TestTakeClassifyTopsAndEnrichLogHref(t *testing.T) {
 	if events[1].ResourceHref != "/category?pid=20" || events[1].ResourceCat != "综艺" {
 		t.Fatalf("流水一级分类补全异常: %+v", events[1])
 	}
-	if events[2].ResourceHref != "" {
-		t.Fatalf("无效流水分类不应生成链接: %+v", events[2])
+	if events[2].ResourceHref != "/category/filter?pid=10&category=101" || events[2].ResourceCat != "现代都市" {
+		t.Fatalf("流水规则归并分类补全异常: %+v", events[2])
+	}
+	if events[3].ResourceHref != "" {
+		t.Fatalf("无效流水分类不应生成链接: %+v", events[3])
 	}
 }

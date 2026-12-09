@@ -316,50 +316,6 @@ func ResolveCategoryNames(ids []int64) (map[int64]string, error) {
 	return result, nil
 }
 
-func resolveCategoryIDsByNames(names []string) (map[string]int64, error) {
-	out := make(map[string]int64, len(names))
-	missing := make([]string, 0, len(names))
-	for _, name := range names {
-		if id, ok := ResolveCategoryIDByNameMemoryOnly(name); ok {
-			out[name] = id
-		} else if name != "" {
-			missing = append(missing, name)
-		}
-	}
-	if len(missing) == 0 || db.Mdb == nil {
-		return out, nil
-	}
-	cats, err := queryInBatches(missing, metaQueryBatchSize, func(batch []string) ([]model.Category, error) {
-		var part []model.Category
-		err := db.Mdb.Model(&model.Category{}).
-			Select("id, name").
-			Where("name IN ?", batch).
-			Find(&part).Error
-		return part, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	catCacheMu.Lock()
-	if catCacheAt.IsZero() || time.Since(catCacheAt) >= catCacheTTL {
-		catNameCache = map[int64]string{}
-		catIdByNameCache = map[string]int64{}
-		catCacheAt = time.Now()
-	}
-	for _, c := range cats {
-		trimmed := strings.TrimSpace(c.Name)
-		if c.Id > 0 && trimmed != "" {
-			out[trimmed] = c.Id
-			catNameCache[c.Id] = trimmed
-			if len(catIdByNameCache) < maxCatByNameCacheSize {
-				catIdByNameCache[trimmed] = c.Id
-			}
-		}
-	}
-	catCacheMu.Unlock()
-	return out, nil
-}
-
 // LiveChannelMeta 直播频道基础元数据
 type LiveChannelMeta struct {
 	GroupName string
@@ -478,4 +434,6 @@ func ResetCachesForTest() {
 	liveMetaCache = map[string]LiveChannelMeta{}
 	liveMetaAt = time.Time{}
 	liveMetaMu.Unlock()
+
+	resetActiveNavNameSnapshot()
 }

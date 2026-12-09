@@ -112,16 +112,21 @@ export default function PlayPageView({
       return;
     }
     reportedPlaybackKeys.current.add(key);
+    const resolvedCategory =
+      data?.breadcrumb?.subName ||
+      data?.breadcrumb?.rootName ||
+      currentFilm.descriptor?.cName ||
+      "";
     trackPageView({
       action: "play",
       resource: String(filmId),
       collect_source: playingSourceId,
       resource_title: currentFilm.name || "",
       resource_poster: currentFilm.picture || "",
-      resource_cat: currentFilm.descriptor?.cName || "",
+      resource_cat: resolvedCategory,
       path: buildPlayPath(String(filmId), playingSourceId, epIdx),
     });
-  }, [currentFilm, playingSourceId, filmId, current]);
+  }, [currentFilm, data?.breadcrumb, playingSourceId, filmId, current]);
 
   const handlePlayerError = useCallback(
     (err?: any) => {

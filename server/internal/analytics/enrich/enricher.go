@@ -7,7 +7,44 @@ import (
 	"strings"
 
 	"server/internal/analytics/types"
+	"server/internal/sourcecatalog"
+	"server/internal/taxonomy"
 )
+
+func resolveCategoryNameWithPrimaryRulesMemoryOnly(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if id, found := lookupActiveNavIDByNameMemoryOnly(trimmed); found {
+		return strconv.FormatInt(id, 10)
+	}
+	if primary := sourcecatalog.CurrentPrimarySourceMemoryOnly(); primary != nil {
+		sourceID := strings.TrimSpace(primary.Id)
+		if sourceID != "" {
+			if normSub := strings.TrimSpace(taxonomy.NormalizeSubCategoryName(sourceID, trimmed)); normSub != "" && normSub != trimmed {
+				if id, found := lookupActiveNavIDByNameMemoryOnly(normSub); found {
+					return strconv.FormatInt(id, 10)
+				}
+				if id, found := ResolveCategoryIDByNameMemoryOnly(normSub); found {
+					return strconv.FormatInt(id, 10)
+				}
+			}
+			if normRoot := strings.TrimSpace(taxonomy.NormalizeRootCategoryName(sourceID, trimmed)); normRoot != "" && normRoot != trimmed {
+				if id, found := lookupActiveNavIDByNameMemoryOnly(normRoot); found {
+					return strconv.FormatInt(id, 10)
+				}
+				if id, found := ResolveCategoryIDByNameMemoryOnly(normRoot); found {
+					return strconv.FormatInt(id, 10)
+				}
+			}
+		}
+	}
+	if catID, found := ResolveCategoryIDByNameMemoryOnly(trimmed); found {
+		return strconv.FormatInt(catID, 10)
+	}
+	return trimmed
+}
 
 // ResolveClassifyMemberMemoryOnly 在统计写入路径解析分类榜单成员 Key（零 SQL）
 func ResolveClassifyMemberMemoryOnly(evt *types.Event) string {
@@ -20,16 +57,10 @@ func ResolveClassifyMemberMemoryOnly(evt *types.Event) string {
 			if _, ok := ParseFilmID(res); ok {
 				return res
 			}
-			if catID, found := ResolveCategoryIDByNameMemoryOnly(res); found {
-				return strconv.FormatInt(catID, 10)
-			}
-			return res
+			return resolveCategoryNameWithPrimaryRulesMemoryOnly(res)
 		}
 		if trimmedCat := strings.TrimSpace(evt.ResourceCat); trimmedCat != "" {
-			if catID, found := ResolveCategoryIDByNameMemoryOnly(trimmedCat); found {
-				return strconv.FormatInt(catID, 10)
-			}
-			return trimmedCat
+			return resolveCategoryNameWithPrimaryRulesMemoryOnly(trimmedCat)
 		}
 		return ""
 	}
@@ -44,10 +75,7 @@ func ResolveClassifyMemberMemoryOnly(evt *types.Event) string {
 			}
 		}
 		if cat != "" {
-			if catID, found := ResolveCategoryIDByNameMemoryOnly(cat); found {
-				return strconv.FormatInt(catID, 10)
-			}
-			return cat
+			return resolveCategoryNameWithPrimaryRulesMemoryOnly(cat)
 		}
 	}
 	return ""
@@ -184,29 +212,25 @@ func TakeLiveTops(items []types.TopItem, limit int) []types.TopItem {
 	return LimitTopItems(valid, limit)
 }
 
-// TakeClassifyTops 补齐分类榜名称、合并同名条目并截断到 limit
+// TakeClassifyTops 按当前主站可见分类树与规则归并分类榜名称、合并条目并过滤无效分类后截断到 limit
 func TakeClassifyTops(items []types.TopItem, limit int) ([]types.TopItem, error) {
-	ids := make([]int64, 0, len(items))
-	names := make([]string, 0, len(items))
+	navIdx := LoadCategoryNavIndex()
+	missingIDs := make([]int64, 0, len(items))
 	for _, it := range items {
 		trimmed := strings.TrimSpace(it.Key)
 		if trimmed == "" || trimmed == "list" || trimmed == "config" {
 			continue
 		}
 		if id, ok := ParseFilmID(trimmed); ok {
-			if it.Category == "" || strings.HasPrefix(it.Category, "分类 #") {
-				ids = append(ids, id)
+			if _, hit := navIdx.LookupByID(id); hit {
+				continue
 			}
-		} else {
-			names = append(names, trimmed)
+			if it.Category == "" || strings.HasPrefix(it.Category, "分类 #") {
+				missingIDs = append(missingIDs, id)
+			}
 		}
 	}
-	navIdx := LoadCategoryNavIndex()
-	catMap, err := ResolveCategoryNames(ids)
-	if err != nil {
-		return nil, err
-	}
-	nameToID, err := resolveCategoryIDsByNames(names)
+	catMap, err := ResolveCategoryNames(missingIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +242,6 @@ func TakeClassifyTops(items []types.TopItem, limit int) ([]types.TopItem, error)
 			continue
 		}
 		if id, ok := ParseFilmID(trimmed); ok {
-			it.Key = strconv.FormatInt(id, 10)
 			if target, hit := navIdx.LookupByID(id); hit {
 				it.Key = strconv.FormatInt(target.ID, 10)
 				if target.Name != "" {
@@ -227,45 +250,35 @@ func TakeClassifyTops(items []types.TopItem, limit int) ([]types.TopItem, error)
 				}
 				it.Href = target.Href
 			} else {
-				if it.Category == "" || strings.HasPrefix(it.Category, "分类 #") {
-					if name, ok := catMap[id]; ok && name != "" {
-						it.Category = name
-					}
+				lookupName := strings.TrimSpace(it.Title)
+				if lookupName == "" || strings.HasPrefix(lookupName, "分类 #") {
+					lookupName = strings.TrimSpace(it.Category)
 				}
-				if it.Title == "" || strings.HasPrefix(it.Title, "分类 #") {
-					if it.Category != "" {
-						it.Title = it.Category
-					} else {
-						it.Title = fmt.Sprintf("分类 #%d", id)
-					}
+				if lookupName == "" || strings.HasPrefix(lookupName, "分类 #") {
+					lookupName = strings.TrimSpace(catMap[id])
 				}
-				// 非主站或旧分类 ID，若当前主站存在同名可见分类，则对齐至主站有效导航链接
-				if target, hit := navIdx.LookupByName(it.Title); hit {
+				// 非主站或旧分类 ID，按分类名及主站分类规则尝试对齐主站可见分类
+				if target, hit := navIdx.LookupByNameWithRules(lookupName); hit {
 					it.Key = strconv.FormatInt(target.ID, 10)
 					it.Category = target.Name
 					it.Title = target.Name
 					it.Href = target.Href
+				} else {
+					it.Href = ""
 				}
 			}
+		} else if target, hit := navIdx.LookupByNameWithRules(trimmed); hit {
+			it.Key = strconv.FormatInt(target.ID, 10)
+			it.Category = target.Name
+			it.Title = target.Name
+			it.Href = target.Href
 		} else {
-			if target, hit := navIdx.LookupByName(trimmed); hit {
-				it.Key = strconv.FormatInt(target.ID, 10)
-				it.Category = target.Name
-				it.Title = target.Name
-				it.Href = target.Href
-			} else if catID, ok := nameToID[trimmed]; ok {
-				it.Key = strconv.FormatInt(catID, 10)
-				it.Category = trimmed
-				it.Title = trimmed
-			} else {
-				it.Key = trimmed
-				if it.Category == "" {
-					it.Category = trimmed
-				}
-				if it.Title == "" {
-					it.Title = trimmed
-				}
-			}
+			it.Href = ""
+		}
+
+		// 无法归并到当前主站可见分类树（已下架/隐藏/未映射外部来源名）的不在高频分类榜透出
+		if it.Href == "" {
+			continue
 		}
 		valid = append(valid, it)
 	}
@@ -344,11 +357,14 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 							it.ResourceCat = fmt.Sprintf("分类 #%d", id)
 						}
 					}
-					if target, hit := navIdx.LookupByName(it.ResourceCat); hit {
+					if target, hit := navIdx.LookupByNameWithRules(it.ResourceCat); hit {
+						if target.Name != "" {
+							it.ResourceCat = target.Name
+						}
 						it.ResourceHref = target.Href
 					}
 				}
-			} else if target, hit := navIdx.LookupByName(firstNonEmptyString(it.ResourceCat, res)); hit {
+			} else if target, hit := navIdx.LookupByNameWithRules(firstNonEmptyString(it.ResourceCat, res)); hit {
 				it.ResourceCat = target.Name
 				it.ResourceHref = target.Href
 			}
