@@ -107,6 +107,9 @@ func AppActionKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "ap
 func AppPlatformsKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:platforms:" + day }
 func AppModelsKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "app:models:" + day }
 func AppRecentDayKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:recent:" + day }
+func AppPlatformRecentDayKey(platform, day string) string {
+	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":recent:" + day
+}
 
 // TVBox 专属 Key
 func TvboxPVKey(day string) string        { return appcfg.AnalyticsKeyPrefix + "tvbox:pv:" + day }

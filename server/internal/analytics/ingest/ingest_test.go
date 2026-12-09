@@ -77,6 +77,59 @@ func TestFromContext_ProvideAndCollectorLifecycle(t *testing.T) {
 	StartCollector()
 	Collect(evt)
 	Shutdown(time.Second)
+
+	prevLookup := lookupActiveSourceID
+	lookupActiveSourceID = func() string { return "src_primary" }
+	t.Cleanup(func() { lookupActiveSourceID = prevLookup })
+
+	cCfg, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cCfg.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ac=config", nil)
+	cCfg.Request.RemoteAddr = "10.0.0.2:9000"
+	if cfgEvt := FromContext(cCfg, 5*time.Millisecond); cfgEvt == nil || cfgEvt.CollectSourceId != "" {
+		t.Fatalf("expected non-play provide request not attributed to collect source, got %+v", cfgEvt)
+	}
+
+	cPlay, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cPlay.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ids=99", nil)
+	cPlay.Request.RemoteAddr = "10.0.0.2:9000"
+	if playEvt := FromContext(cPlay, 5*time.Millisecond); playEvt == nil || playEvt.PlayMember != "99" || playEvt.CollectSourceId != "src_primary" {
+		t.Fatalf("expected ids=99 provide request attributed to play and collect source, got %+v", playEvt)
+	}
+
+	cLive, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cLive.Request = httptest.NewRequest(http.MethodGet, "/api/provide/live?channel=CCTV1", nil)
+	cLive.Request.RemoteAddr = "10.0.0.2:9000"
+	if liveEvt := FromContext(cLive, 5*time.Millisecond); liveEvt == nil || liveEvt.Action != types.ActionLive || liveEvt.Resource != "CCTV1" {
+		t.Fatalf("expected /api/provide/live mapped to ActionLive, got %+v", liveEvt)
+	}
+
+	cTvboxCfg, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cTvboxCfg.Request = httptest.NewRequest(http.MethodGet, "/api/provide/tvbox", nil)
+	cTvboxCfg.Request.RemoteAddr = "10.0.0.2:9000"
+	if tvEvt := FromContext(cTvboxCfg, 5*time.Millisecond); tvEvt == nil || tvEvt.Action != types.ActionConfig || tvEvt.Resource != "config" || tvEvt.CollectSourceId != "" {
+		t.Fatalf("expected /api/provide/tvbox mapped to ActionConfig, got %+v", tvEvt)
+	}
+
+	cAppCfg, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cAppCfg.Request = httptest.NewRequest(http.MethodGet, "/api/provide/app", nil)
+	cAppCfg.Request.RemoteAddr = "10.0.0.2:9000"
+	if appEvt := FromContext(cAppCfg, 5*time.Millisecond); appEvt == nil || appEvt.Action != types.ActionConfig || appEvt.Resource != "config" || appEvt.CollectSourceId != "" {
+		t.Fatalf("expected /api/provide/app mapped to ActionConfig, got %+v", appEvt)
+	}
+
+	cListDetail, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cListDetail.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ac=detail&pg=1", nil)
+	cListDetail.Request.RemoteAddr = "10.0.0.2:9000"
+	if listEvt := FromContext(cListDetail, 5*time.Millisecond); listEvt == nil || listEvt.Action != types.ActionProvide || listEvt.CollectSourceId != "" || listEvt.PlayMember != "" {
+		t.Fatalf("expected /api/provide/vod?ac=detail&pg=1 mapped to ActionProvide without collect source, got %+v", listEvt)
+	}
+
+	cBatchDetail, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cBatchDetail.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ac=detail&ids=201,202", nil)
+	cBatchDetail.Request.RemoteAddr = "10.0.0.2:9000"
+	if batchEvt := FromContext(cBatchDetail, 5*time.Millisecond); batchEvt == nil || batchEvt.Action != types.ActionProvide || batchEvt.CollectSourceId != "" || batchEvt.PlayMember != "" {
+		t.Fatalf("expected batch ids detail mapped to ActionProvide without collect source, got %+v", batchEvt)
+	}
 }
 
 func TestBuildPageEvent_ActionLiveDoesNotPollutePlayMember(t *testing.T) {

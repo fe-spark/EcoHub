@@ -340,6 +340,7 @@ export default function AccessPageView() {
         {activeTab === "logs" && (
           <AccessLogsCard
             module={module}
+            isToday={isToday}
             logs={logs}
             total={logsTotal}
             loading={logsLoading || (loading && logs.length === 0)}

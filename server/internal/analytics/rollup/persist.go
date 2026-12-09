@@ -48,7 +48,7 @@ func LoadDailyStats(day string) (model.AccessDailyStats, bool, error) {
 	return row, true, nil
 }
 
-// HasPersistedData 检查是否存在持久化分析记录
+// HasPersistedData 检查是否存在持久化分析记录，并返回已归档天数
 func HasPersistedData() (bool, int64, error) {
 	if db.Mdb == nil {
 		return false, 0, errors.New("数据库未连接")
@@ -60,11 +60,11 @@ func HasPersistedData() (bool, int64, error) {
 	if count > 0 {
 		return true, count, nil
 	}
-	var topCount int64
-	if err := db.Mdb.Model(&model.AccessDailyTop{}).Limit(1).Count(&topCount).Error; err != nil {
+	var topDays int64
+	if err := db.Mdb.Model(&model.AccessDailyTop{}).Distinct("day").Count(&topDays).Error; err != nil {
 		return false, 0, err
 	}
-	return topCount > 0, topCount, nil
+	return topDays > 0, topDays, nil
 }
 
 func zsetToTopItems(pairs []redis.Z) []types.TopItem {

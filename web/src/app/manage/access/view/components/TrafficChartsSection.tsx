@@ -301,13 +301,11 @@ export default function TrafficChartsSection({
             : "App 版本分布"
           : "TVBox 接口响应状态";
   const rightTitle =
-    module === "all"
-      ? "接口响应耗时分布"
-      : module === "tvbox"
-        ? "全站接口响应耗时参考"
-        : module === "web"
-          ? "操作系统分布"
-          : "设备机型 TOP 10";
+    module === "all" || module === "tvbox"
+      ? "订阅接口耗时分布"
+      : module === "web"
+        ? "操作系统分布"
+        : "设备机型 TOP 10";
 
   const leftHorizontal = module === "all" || module === "web";
   const rightHorizontal = module === "web" || module === "app";

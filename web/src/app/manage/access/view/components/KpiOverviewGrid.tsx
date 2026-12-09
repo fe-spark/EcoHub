@@ -67,7 +67,7 @@ export default function KpiOverviewGrid({
     module === "all"
       ? {
           key: "health",
-          title: "服务响应 (P95)",
+          title: "订阅接口响应 (P95)",
           value: p95Ms,
           suffix: "ms",
           icon: (

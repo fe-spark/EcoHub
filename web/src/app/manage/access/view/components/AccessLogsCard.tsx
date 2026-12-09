@@ -2,15 +2,18 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { Card, Empty, Input, Select, Space, Table, Tag, Typography } from "antd";
+import { Alert, Empty, Input, Pagination, Select, Space, Table, Tag, Typography } from "antd";
+import { UnorderedListOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
+import { ContentSectionCard } from "@/app/manage/components/content-shell";
 import ResourceCell from "./ResourceCell";
 import { ACTION_META, CLIENT_META, isSafeInternalHref } from "../constants";
 import type { AnalyticsModule, LogRow } from "../types";
 
 interface AccessLogsCardProps {
   module: AnalyticsModule;
+  isToday?: boolean;
   logs: LogRow[];
   total: number;
   loading?: boolean;
@@ -34,6 +37,7 @@ const ACTION_OPTIONS = [
 
 export default function AccessLogsCard({
   module,
+  isToday = true,
   logs,
   total,
   loading,
@@ -167,9 +171,11 @@ export default function AccessLogsCard({
   }, [showClientCol]);
 
   return (
-    <Card
-      size="small"
-      title={
+    <ContentSectionCard
+      icon={<UnorderedListOutlined />}
+      title="实时流水"
+      count={total}
+      actions={
         <Space size={8} wrap>
           <Select
             value={action}
@@ -186,36 +192,45 @@ export default function AccessLogsCard({
           />
         </Space>
       }
-      extra={
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          共 {total.toLocaleString()} 条记录
-        </Typography.Text>
+      footer={
+        total > 0 ? (
+          <Pagination
+            current={page}
+            pageSize={pageSize}
+            total={total}
+            showSizeChanger
+            pageSizeOptions={[10, 20, 50]}
+            showTotal={(t) => `共 ${t} 条记录`}
+            onChange={(nextPage, nextSize) => onPageChange(nextPage, nextSize)}
+          />
+        ) : undefined
       }
     >
+      {!isToday && (
+        <div style={{ padding: "12px 16px 0" }}>
+          <Alert
+            type="info"
+            showIcon
+            message="仅保留近 14 天内各端最近 100 条流水"
+          />
+        </div>
+      )}
       <Table
         rowKey="_key"
         columns={columns}
         dataSource={logs}
         loading={loading}
         size="middle"
+        pagination={false}
         scroll={{ x: 960 }}
         locale={{
           emptyText: (
-            <div style={{ padding: "36px 0" }}>
+            <div style={{ padding: "40px 0" }}>
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无访问流水记录" />
             </div>
           ),
         }}
-        pagination={{
-          current: page,
-          pageSize,
-          total,
-          showSizeChanger: true,
-          pageSizeOptions: [10, 20, 50],
-          showTotal: (t) => `共 ${t} 条记录`,
-          onChange: (nextPage, nextSize) => onPageChange(nextPage, nextSize),
-        }}
       />
-    </Card>
+    </ContentSectionCard>
   );
 }

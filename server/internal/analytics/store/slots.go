@@ -70,9 +70,9 @@ func FoldBucketMap(target time.Time, now time.Time, raw map[string]string) ([]ty
 			ProvidePV: ppv,
 			WebPV:     vals[prefix+"web_pv"],
 			AppPV:     vals[prefix+"app_pv"],
-			AndroidPV: vals[prefix+"android_pv"],
-			HarmonyPV: vals[prefix+"harmony_pv"],
-			IosPV:     vals[prefix+"ios_pv"],
+			AndroidPV: vals[prefix+"app_pv_android"] + vals[prefix+"android_pv"],
+			HarmonyPV: vals[prefix+"app_pv_harmony"] + vals[prefix+"harmony_pv"],
+			IosPV:     vals[prefix+"app_pv_ios"] + vals[prefix+"ios_pv"],
 		}
 		totalPV += pt.PV
 		series = append(series, pt)
@@ -109,7 +109,7 @@ func EstimateP95(hist map[string]int64) int64 {
 		key   string
 		upper int64
 	}{
-		{"bInf", 1000},
+		{"bInf", 2000},
 		{"b1000", 1000},
 		{"b500", 500},
 		{"b200", 200},

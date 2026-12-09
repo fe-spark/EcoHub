@@ -186,4 +186,34 @@ func TestQueryDashboardAndHistoricalScopedActionsAndSources(t *testing.T) {
 	if !strings.Contains(sqlStr, "`rank`") && !strings.Contains(sqlStr, `"rank"`) {
 		t.Fatalf("expected quoted rank column in ORDER BY SQL, got %q", sqlStr)
 	}
+
+	// 4. 验证 App 分平台流水隔离与未归档昨日在 AvailableDays 中可见
+	store.WriteBatch([]*types.Event{
+		{Ts: now, Method: "PAGE", Path: "/play", Page: "/play", Action: types.ActionPlay, ClientType: "ios", Resource: "301", PlayMember: "301", UVMember: "ios1"},
+		{Ts: now, Method: "PAGE", Path: "/search", Page: "/search", Action: types.ActionSearch, ClientType: "android", Resource: "科幻", UVMember: "and1"},
+	})
+	iosLogs, err := QueryLogsPage(LogsQuery{Day: todayStr, Module: "app", Platform: "ios", Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iosLogs.Total != 1 || len(iosLogs.List) != 1 || iosLogs.List[0].ClientType != "ios" {
+		t.Fatalf("expected isolated ios logs, got %+v", iosLogs)
+	}
+
+	// 删除昨日 DB 行后写入 Redis 昨日聚合，验证 ListAvailableDays 能探测未归档昨日
+	gdb.Where("day = ?", yStr).Delete(&model.AccessDailyStats{})
+	store.WriteBatch([]*types.Event{
+		{Ts: yesterday.Add(9 * time.Hour), Method: "PAGE", Path: "/", Page: "/", Action: types.ActionBrowse, ClientType: "web", UVMember: "u_y"},
+	})
+	days := ListAvailableDays(now)
+	if len(days) < 2 || days[1] != yStr {
+		t.Fatalf("expected unarchived yesterday %s in availableDays, got %v", yStr, days)
+	}
+
+	// 5. 历史日查询流水在 Redis 不可用时应优雅返回空，不报错
+	db.Rdb = nil
+	histLogs, err := QueryLogsPage(LogsQuery{Day: yStr, Module: "all", Page: 1, PageSize: 10})
+	if err != nil || histLogs.Total != 0 {
+		t.Fatalf("expected empty logs without error for historical day when redis nil, got %+v err=%v", histLogs, err)
+	}
 }

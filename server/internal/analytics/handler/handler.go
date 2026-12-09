@@ -47,15 +47,19 @@ func (h *AnalyticsHandler) TrackView(c *gin.Context) {
 
 // Status 查询数据分析开关状态与历史落库统计
 func (h *AnalyticsHandler) Status(c *gin.Context) {
-	hasData, totalRows, err := rollup.HasPersistedData()
+	hasDB, archivedDays, err := rollup.HasPersistedData()
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}
+	hasRedis, redisErr := store.HasRedisData()
+	if redisErr != nil {
+		syslog.Warnf("[Analytics] 检测 Redis 缓存数据失败: %v", redisErr)
+	}
 	dto.Success(types.StatusInfo{
 		Enabled:   config.IsEnabled(),
-		HasData:   hasData,
-		TotalRows: totalRows,
+		HasData:   hasDB || hasRedis,
+		TotalRows: archivedDays,
 	}, "数据分析状态获取成功", c)
 }
 

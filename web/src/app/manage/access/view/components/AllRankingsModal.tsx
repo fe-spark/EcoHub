@@ -40,6 +40,7 @@ export default function AllRankingsModal({
   const [keyword, setKeyword] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [topMaxCount, setTopMaxCount] = useState(0);
 
   const loadPage = useCallback(async () => {
     if (!open) return;
@@ -56,9 +57,13 @@ export default function AllRankingsModal({
       });
       const res = await ApiGet<TopPageResult>(`/manage/analytics/tops?${params.toString()}`);
       if (res.code === 0 && res.data) {
-        setItems(res.data.items || []);
+        const nextItems = res.data.items || [];
+        setItems(nextItems);
         setTotal(res.data.total || 0);
         setCappedAt(res.data.cappedAt || 0);
+        if (page === 1 && !keyword.trim() && nextItems.length > 0) {
+          setTopMaxCount(nextItems[0].count || 0);
+        }
       } else {
         setItems([]);
         setTotal(0);
@@ -84,10 +89,11 @@ export default function AllRankingsModal({
     if (open) {
       setPage(1);
       setKeyword("");
+      setTopMaxCount(0);
     }
   }, [open, kind, dayStr, module, platform]);
 
-  const maxCount = items[0]?.count || 1;
+  const maxCount = Math.max(topMaxCount, items[0]?.count || 1);
 
   return (
     <Modal
