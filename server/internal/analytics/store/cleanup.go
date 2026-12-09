@@ -14,6 +14,31 @@ import (
 	"gorm.io/gorm"
 )
 
+// HasRedisData 快速检测 Redis 中是否存在除归档水位外的分析缓存数据
+func HasRedisData() (bool, error) {
+	if db.Rdb == nil {
+		return false, nil
+	}
+	ctx := db.Cxt
+	var cursor uint64
+	for {
+		keys, nextCursor, err := db.Rdb.Scan(ctx, cursor, appcfg.AnalyticsKeyPrefix+"*", 100).Result()
+		if err != nil {
+			return false, err
+		}
+		for _, k := range keys {
+			if k != RolledDayMetaKey {
+				return true, nil
+			}
+		}
+		cursor = nextCursor
+		if cursor == 0 {
+			break
+		}
+	}
+	return false, nil
+}
+
 // GetDataStats 统计当前数据分析积累的数据库与 Redis 体量
 func GetDataStats() (types.DataStats, error) {
 	var stats types.DataStats
@@ -147,6 +172,10 @@ func ClearData(retentionDays int, mu *sync.Mutex, afterClear func()) (types.Clea
 		if err != nil {
 			return res, err
 		}
+	}
+
+	if retentionDays <= 0 {
+		ResetBoundedHashGate()
 	}
 
 	if afterClear != nil {

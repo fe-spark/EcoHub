@@ -149,6 +149,41 @@ func TakePlayTops(items []types.TopItem, limit int) ([]types.TopItem, error) {
 	return LimitTopItems(valid, limit), nil
 }
 
+// TakeLiveTops 补齐直播榜频道名称、分组、台标并截断到 limit
+func TakeLiveTops(items []types.TopItem, limit int) []types.TopItem {
+	names := make([]string, 0, len(items))
+	for _, it := range items {
+		key := strings.TrimSpace(it.Key)
+		if key != "" && (it.Category == "" || it.Poster == "") {
+			names = append(names, key)
+		}
+	}
+	metaMap := ResolveLiveChannelMetas(names)
+	valid := make([]types.TopItem, 0, len(items))
+	for _, it := range items {
+		key := strings.TrimSpace(it.Key)
+		if key == "" {
+			continue
+		}
+		it.Key = key
+		if strings.TrimSpace(it.Title) == "" {
+			it.Title = key
+		}
+		if meta, ok := metaMap[key]; ok {
+			if it.Category == "" && meta.GroupName != "" {
+				it.Category = meta.GroupName
+			}
+			if it.Poster == "" && meta.Logo != "" {
+				it.Poster = meta.Logo
+			}
+		}
+		it.Poster = SanitizePosterURL(it.Poster)
+		it.Href = "/live"
+		valid = append(valid, it)
+	}
+	return LimitTopItems(valid, limit)
+}
+
 // TakeClassifyTops 补齐分类榜名称、合并同名条目并截断到 limit
 func TakeClassifyTops(items []types.TopItem, limit int) ([]types.TopItem, error) {
 	ids := make([]int64, 0, len(items))
@@ -316,6 +351,13 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 			} else if target, hit := navIdx.LookupByName(firstNonEmptyString(it.ResourceCat, res)); hit {
 				it.ResourceCat = target.Name
 				it.ResourceHref = target.Href
+			}
+		} else if it.Action == types.ActionLive {
+			if it.ResourceTitle == "" && res != "" {
+				it.ResourceTitle = res
+			}
+			if it.ResourceHref == "" {
+				it.ResourceHref = "/live"
 			}
 		}
 	}

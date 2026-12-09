@@ -66,11 +66,16 @@ func AdmitBoundedHashField(redisKey, field string) string {
 	return field
 }
 
-// ResetBoundedHashGateForTest 清空有界字段门控（仅限测试）
-func ResetBoundedHashGateForTest() {
+// ResetBoundedHashGate 清空有界字段门控
+func ResetBoundedHashGate() {
 	hashFieldGateMu.Lock()
 	hashFieldGate = map[string]map[string]struct{}{}
 	hashFieldGateMu.Unlock()
+}
+
+// ResetBoundedHashGateForTest 清空有界字段门控（仅限测试）
+func ResetBoundedHashGateForTest() {
+	ResetBoundedHashGate()
 }
 
 // CompactTopIntMap 截断保留 TopK 项并合并尾部至 "other"，同时控制序列化后字节上限
@@ -225,12 +230,13 @@ func appendProvideEvent(pipe redis.Pipeliner, ctx context.Context, ts time.Time,
 		addUV(pipe, ctx, evt.UVMember, UVKey(day), TvboxUVKey(day))
 	}
 
-	incrHashField(pipe, ctx, ClientKey(day), "tvbox")
-	incrHashField(pipe, ctx, ActionKey(day), "provide")
-	if evt.Action != "" && evt.Action != "provide" {
-		incrHashField(pipe, ctx, ActionKey(day), evt.Action)
+	action := evt.Action
+	if action == "" {
+		action = types.ActionProvide
 	}
-	incrHashField(pipe, ctx, TvboxActionKey(day), evt.Action)
+	incrHashField(pipe, ctx, ClientKey(day), "tvbox")
+	incrHashField(pipe, ctx, ActionKey(day), action)
+	incrHashField(pipe, ctx, TvboxActionKey(day), action)
 
 	pushRecentEvent(pipe, ctx, TvboxRecentDayKey(day), evt)
 
@@ -239,6 +245,9 @@ func appendProvideEvent(pipe redis.Pipeliner, ctx context.Context, ts time.Time,
 	}
 	if evt.PlayMember != "" {
 		incrTopZSet(pipe, ctx, evt.PlayMember, TopPlayKey(day), TvboxTopPlayKey(day))
+	}
+	if liveMember := resolveLiveMember(evt); liveMember != "" && liveMember != "live" {
+		incrTopZSet(pipe, ctx, liveMember, TopLiveKey(day), TvboxTopLiveKey(day))
 	}
 	if member := enrich.ResolveClassifyMemberMemoryOnly(evt); member != "" {
 		incrTopZSet(pipe, ctx, member, TopClassifyKey(day), TvboxTopClassifyKey(day))
@@ -267,6 +276,7 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 	incrTopZSet(pipe, ctx, pageTarget, TopPathKey(day))
 
 	classifyMember := enrich.ResolveClassifyMemberMemoryOnly(evt)
+	liveMember := resolveLiveMember(evt)
 	if client == "web" {
 		pipe.HIncrBy(ctx, bk, BucketField(slot, "web_pv"), 1)
 		wpk := WebPVKey(day)
@@ -293,6 +303,9 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 		}
 		if evt.PlayMember != "" {
 			incrTopZSet(pipe, ctx, evt.PlayMember, TopPlayKey(day), WebTopPlayKey(day))
+		}
+		if liveMember != "" {
+			incrTopZSet(pipe, ctx, liveMember, TopLiveKey(day), WebTopLiveKey(day))
 		}
 		if classifyMember != "" {
 			incrTopZSet(pipe, ctx, classifyMember, TopClassifyKey(day), WebTopClassifyKey(day))
@@ -342,10 +355,14 @@ func appendPageView(pipe redis.Pipeliner, ctx context.Context, ts time.Time, day
 	if evt.PlayMember != "" {
 		incrTopZSet(pipe, ctx, evt.PlayMember, TopPlayKey(day), AppAllTopPlayKey(day), AppTopPlayKey(platform, day))
 	}
+	if liveMember != "" {
+		incrTopZSet(pipe, ctx, liveMember, TopLiveKey(day), AppAllTopLiveKey(day), AppTopLiveKey(platform, day))
+	}
 	if classifyMember != "" {
 		incrTopZSet(pipe, ctx, classifyMember, TopClassifyKey(day), AppAllTopClassifyKey(day), AppTopClassifyKey(platform, day))
 	}
 	pushRecentEvent(pipe, ctx, AppRecentDayKey(day), evt)
+	pushRecentEvent(pipe, ctx, AppPlatformRecentDayKey(platform, day), evt)
 }
 
 func normalizeAppPlatform(client string) string {
@@ -355,6 +372,16 @@ func normalizeAppPlatform(client string) string {
 	default:
 		return "android"
 	}
+}
+
+func resolveLiveMember(evt *types.Event) string {
+	if evt == nil || evt.Action != types.ActionLive {
+		return ""
+	}
+	if title := strings.TrimSpace(evt.ResourceTitle); title != "" {
+		return title
+	}
+	return strings.TrimSpace(evt.Resource)
 }
 
 func countCollectSource(pipe redis.Pipeliner, ctx context.Context, day, id string) {

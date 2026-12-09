@@ -42,6 +42,10 @@ func QueryDashboard(day, module, platform, logAction, logQ string) (types.Dashbo
 	if err != nil {
 		return types.DashboardPayload{}, err
 	}
+	liveTops, err := QueryTopsScope(dayStr, "live", normModule, normPlatform, enrich.TopKeepDefault)
+	if err != nil {
+		return types.DashboardPayload{}, err
+	}
 	searchTops, err := QueryTopsScope(dayStr, "search", normModule, normPlatform, enrich.TopKeepDefault)
 	if err != nil {
 		return types.DashboardPayload{}, err
@@ -83,6 +87,7 @@ func QueryDashboard(day, module, platform, logAction, logQ string) (types.Dashbo
 		Scoped:        scopedOv,
 		Sources:       sources,
 		PlayTops:      playTops,
+		LiveTops:      liveTops,
 		SearchTops:    searchTops,
 		ClassifyTops:  classifyTops,
 		PageTops:      pageTops,
@@ -92,28 +97,38 @@ func QueryDashboard(day, module, platform, logAction, logQ string) (types.Dashbo
 	}, nil
 }
 
-// ListAvailableDays 返回有历史记录的日期倒序列表（包含今日）
+// ListAvailableDays 返回有历史记录的日期倒序列表（包含今日及尚未归档但 Redis 有记录的昨日）
 func ListAvailableDays(now time.Time) []string {
-	todayStr := store.StartOfLocalDay(now).Format("2006-01-02")
+	todayStart := store.StartOfLocalDay(now)
+	todayStr := todayStart.Format("2006-01-02")
 	seen := map[string]struct{}{todayStr: {}}
 	out := []string{todayStr}
-	if db.Mdb == nil {
-		return out
+
+	var dbDays []string
+	if db.Mdb != nil {
+		if err := db.Mdb.Model(&model.AccessDailyStats{}).
+			Order("day DESC").
+			Limit(60).
+			Pluck("day", &dbDays).Error; err != nil {
+			dbDays = nil
+		}
 	}
-	var days []string
-	if err := db.Mdb.Model(&model.AccessDailyStats{}).
-		Order("day DESC").
-		Limit(60).
-		Pluck("day", &days).Error; err != nil {
-		return out
-	}
-	for _, d := range days {
+	for _, d := range dbDays {
 		if d == "" {
 			continue
 		}
 		if _, ok := seen[d]; !ok {
 			seen[d] = struct{}{}
 			out = append(out, d)
+		}
+	}
+
+	yesterday := todayStart.AddDate(0, 0, -1)
+	yesterdayStr := yesterday.Format("2006-01-02")
+	if _, ok := seen[yesterdayStr]; !ok && db.Rdb != nil {
+		yKey := yesterday.Format("20060102")
+		if n, err := db.Rdb.Exists(db.Cxt, store.DayAggKey(yKey), store.BucketKey(yKey)).Result(); err == nil && n > 0 {
+			out = append([]string{todayStr, yesterdayStr}, out[1:]...)
 		}
 	}
 	return out

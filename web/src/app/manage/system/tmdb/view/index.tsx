@@ -151,7 +151,7 @@ export default function TMDBConfigPageView({ embedded = false }: TMDBConfigPageV
     <div className={styles.page}>
       {embedded ? null : (
         <ManagePageHeader
-          title="刮削设置"
+          title="TMDB 刮削"
           description="用 TMDB 补全影片资料和图片。"
         />
       )}

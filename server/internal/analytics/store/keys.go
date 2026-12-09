@@ -45,6 +45,7 @@ func HistKey(day string) string          { return appcfg.AnalyticsKeyPrefix + "h
 func TopPathKey(day string) string       { return appcfg.AnalyticsKeyPrefix + "top:path:" + day }
 func TopSearchKey(day string) string     { return appcfg.AnalyticsKeyPrefix + "top:search:" + day }
 func TopPlayKey(day string) string       { return appcfg.AnalyticsKeyPrefix + "top:play:" + day }
+func TopLiveKey(day string) string       { return appcfg.AnalyticsKeyPrefix + "top:live:" + day }
 func TopClassifyKey(day string) string   { return appcfg.AnalyticsKeyPrefix + "top:classify:" + day }
 func DroppedKey() string                 { return appcfg.AnalyticsKeyPrefix + "meta:dropped" }
 func DroppedDayKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "meta:dropped:" + day }
@@ -55,6 +56,7 @@ func WebPVKey(day string) string          { return appcfg.AnalyticsKeyPrefix + "
 func WebUVKey(day string) string          { return appcfg.AnalyticsKeyPrefix + "web:uv:" + day }
 func WebTopPageKey(day string) string     { return appcfg.AnalyticsKeyPrefix + "web:top:page:" + day }
 func WebTopPlayKey(day string) string     { return appcfg.AnalyticsKeyPrefix + "web:top:play:" + day }
+func WebTopLiveKey(day string) string     { return appcfg.AnalyticsKeyPrefix + "web:top:live:" + day }
 func WebTopSearchKey(day string) string   { return appcfg.AnalyticsKeyPrefix + "web:top:search:" + day }
 func WebTopClassifyKey(day string) string { return appcfg.AnalyticsKeyPrefix + "web:top:classify:" + day }
 func WebActionKey(day string) string      { return appcfg.AnalyticsKeyPrefix + "web:action:" + day }
@@ -75,6 +77,9 @@ func AppTopPageKey(platform, day string) string {
 func AppTopPlayKey(platform, day string) string {
 	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":top:play:" + day
 }
+func AppTopLiveKey(platform, day string) string {
+	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":top:live:" + day
+}
 func AppTopSearchKey(platform, day string) string {
 	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":top:search:" + day
 }
@@ -91,6 +96,7 @@ func AppAllPVKey(day string) string      { return appcfg.AnalyticsKeyPrefix + "a
 func AppAllUVKey(day string) string      { return appcfg.AnalyticsKeyPrefix + "app:all:uv:" + day }
 func AppAllTopPageKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:all:top:page:" + day }
 func AppAllTopPlayKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:all:top:play:" + day }
+func AppAllTopLiveKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:all:top:live:" + day }
 func AppAllTopSearchKey(day string) string {
 	return appcfg.AnalyticsKeyPrefix + "app:all:top:search:" + day
 }
@@ -101,11 +107,15 @@ func AppActionKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "ap
 func AppPlatformsKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:platforms:" + day }
 func AppModelsKey(day string) string    { return appcfg.AnalyticsKeyPrefix + "app:models:" + day }
 func AppRecentDayKey(day string) string { return appcfg.AnalyticsKeyPrefix + "app:recent:" + day }
+func AppPlatformRecentDayKey(platform, day string) string {
+	return appcfg.AnalyticsKeyPrefix + "app:" + platform + ":recent:" + day
+}
 
 // TVBox 专属 Key
 func TvboxPVKey(day string) string        { return appcfg.AnalyticsKeyPrefix + "tvbox:pv:" + day }
 func TvboxUVKey(day string) string        { return appcfg.AnalyticsKeyPrefix + "tvbox:uv:" + day }
 func TvboxTopPlayKey(day string) string   { return appcfg.AnalyticsKeyPrefix + "tvbox:top:play:" + day }
+func TvboxTopLiveKey(day string) string   { return appcfg.AnalyticsKeyPrefix + "tvbox:top:live:" + day }
 func TvboxTopSearchKey(day string) string { return appcfg.AnalyticsKeyPrefix + "tvbox:top:search:" + day }
 func TvboxTopClassifyKey(day string) string {
 	return appcfg.AnalyticsKeyPrefix + "tvbox:top:classify:" + day

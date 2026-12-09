@@ -131,6 +131,8 @@ const (
 	TVBoxList = RedisKeyPrefix + ":TVBox:List"
 	// ProvideListKey Provide 接口列表缓存前缀
 	ProvideListKey = RedisKeyPrefix + ":Provide:List"
+	// LiveChannelsCacheKey 聚合直播频道缓存 key
+	LiveChannelsCacheKey = RedisKeyPrefix + ":Live:Channels"
 
 	// --- 5. 首页聚合 (Index) ---
 	// IndexPageCacheKey 首页数据缓存 key

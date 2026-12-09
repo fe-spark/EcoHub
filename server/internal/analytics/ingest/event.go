@@ -108,15 +108,18 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 		Resource:        httpResource(path, query),
 		DeviceId:        TruncateRunes(did, 64),
 		Query:           TruncateRunes(sanitizeQuery(query), 500),
-		CollectSourceId: provideCollectSource(path),
+		CollectSourceId: provideCollectSource(path, action),
 		PlayMember:      playRankMember(path, query),
 		UVMember:        HashIP(clientIP + "|" + ua),
 	}
 }
 
 func resolveProvideAction(path string, query url.Values) string {
-	if strings.HasPrefix(path, "/api/provide/config") {
+	if isProvideConfigPath(path) {
 		return types.ActionConfig
+	}
+	if strings.HasPrefix(path, "/api/provide/live") {
+		return types.ActionLive
 	}
 	if !strings.HasPrefix(path, "/api/provide/vod") {
 		return types.ActionProvide
@@ -126,19 +129,23 @@ func resolveProvideAction(path string, query url.Values) string {
 	wd := strings.TrimSpace(query.Get("wd"))
 	cid := provideClassifyID(query)
 	switch {
-	case ids != "":
+	case enrich.CanonicalFilmID(ids) != "" || ac == "play":
 		return types.ActionPlay
 	case wd != "" || ac == "search":
 		return types.ActionSearch
 	case cid != "":
 		return types.ActionClassify
-	case ac == "detail" || ac == "videolist":
-		return types.ActionPlay
 	case ac == "config" || (ac == "" && len(query) == 0):
 		return types.ActionConfig
 	default:
 		return types.ActionProvide
 	}
+}
+
+func isProvideConfigPath(path string) bool {
+	return strings.HasPrefix(path, "/api/provide/config") ||
+		strings.HasPrefix(path, "/api/provide/tvbox") ||
+		strings.HasPrefix(path, "/api/provide/app")
 }
 
 func sanitizeQuery(query url.Values) string {
@@ -204,8 +211,17 @@ func NormalizePath(path string) string {
 	if strings.HasPrefix(path, "/api/provide/vod") {
 		return "/api/provide/vod"
 	}
+	if strings.HasPrefix(path, "/api/provide/tvbox") {
+		return "/api/provide/tvbox"
+	}
+	if strings.HasPrefix(path, "/api/provide/app") {
+		return "/api/provide/app"
+	}
 	if strings.HasPrefix(path, "/api/provide/config") {
 		return "/api/provide/config"
+	}
+	if strings.HasPrefix(path, "/api/provide/live") {
+		return "/api/provide/live"
 	}
 	return path
 }
@@ -224,10 +240,14 @@ func TruncateRunes(s string, max int) string {
 func playRankMember(path string, query url.Values) string {
 	if strings.HasPrefix(path, "/api/provide/vod") {
 		ac := strings.TrimSpace(query.Get("ac"))
-		if ac != "detail" && ac != "videolist" {
+		ids := strings.TrimSpace(query.Get("ids"))
+		if ids == "" {
 			return ""
 		}
-		return enrich.CanonicalFilmID(query.Get("ids"))
+		if ac != "" && ac != "detail" && ac != "videolist" && ac != "play" {
+			return ""
+		}
+		return enrich.CanonicalFilmID(ids)
 	}
 	if strings.HasPrefix(path, "/api/films/play-info") {
 		return enrich.CanonicalFilmID(query.Get("id"))
@@ -260,8 +280,17 @@ func httpResource(path string, query url.Values) string {
 		}
 		return ""
 	}
-	if strings.HasPrefix(path, "/api/provide/config") {
+	if isProvideConfigPath(path) {
 		return "config"
+	}
+	if strings.HasPrefix(path, "/api/provide/live") {
+		if ch := strings.TrimSpace(query.Get("channel")); ch != "" {
+			return TruncateRunes(ch, maxResourceLen)
+		}
+		if name := strings.TrimSpace(query.Get("name")); name != "" {
+			return TruncateRunes(name, maxResourceLen)
+		}
+		return "live"
 	}
 	if strings.HasPrefix(path, "/api/films/play-info") {
 		return TruncateRunes(query.Get("id"), maxResourceLen)
@@ -293,8 +322,8 @@ func activeCollectSourceID() string {
 	return id
 }
 
-func provideCollectSource(path string) string {
-	if !strings.HasPrefix(path, "/api/provide/vod") {
+func provideCollectSource(path, action string) string {
+	if !strings.HasPrefix(path, "/api/provide/vod") || action != types.ActionPlay {
 		return ""
 	}
 	return activeCollectSourceID()

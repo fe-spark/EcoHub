@@ -16,6 +16,7 @@ export const PLATFORM_TABS: { value: AppPlatform; label: string }[] = [
 
 export const ACTION_META: Record<string, { label: string; color: string }> = {
   play: { label: "影视点播", color: "#fa8c16" },
+  live: { label: "电视直播", color: "#eb2f96" },
   search: { label: "寻片搜索", color: "#fa541c" },
   browse: { label: "页面浏览", color: "#52c41a" },
   classify: { label: "分类筛选", color: "#722ed1" },

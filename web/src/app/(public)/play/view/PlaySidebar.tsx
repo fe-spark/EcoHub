@@ -13,7 +13,6 @@ interface PlaySidebarProps {
   viewingSourceId: string;
   playingSourceId: string;
   viewingSource: any;
-  isSourceMenuOpen: boolean;
   visibleActiveEpisodeKey: string;
   currentEpisodeKey: string;
   theaterMode?: boolean;
@@ -22,12 +21,8 @@ interface PlaySidebarProps {
   probingSourceIds: string[];
   preferredSourceId?: string;
   probeBySourceId: Record<string, SourceProbeResult>;
-  sourceMenuRef: React.RefObject<HTMLDivElement | null>;
-  sourceTabsRef: React.RefObject<HTMLDivElement | null>;
-  activeTabRef: React.RefObject<HTMLDivElement | null>;
   episodeListRef: React.RefObject<HTMLDivElement | null>;
   activeEpRef: React.RefObject<HTMLDivElement | null>;
-  onToggleSourceMenu: () => void;
   onSelectViewingSource: (id: string) => void;
   onSelectEpisode: (sourceId: string, index: number, item: any) => void;
   onTogglePrefer: () => void;
@@ -41,7 +36,6 @@ export default function PlaySidebar({
   viewingSourceId,
   playingSourceId,
   viewingSource,
-  isSourceMenuOpen,
   visibleActiveEpisodeKey,
   currentEpisodeKey,
   theaterMode = false,
@@ -50,12 +44,8 @@ export default function PlaySidebar({
   probingSourceIds,
   preferredSourceId,
   probeBySourceId,
-  sourceMenuRef,
-  sourceTabsRef,
-  activeTabRef,
   episodeListRef,
   activeEpRef,
-  onToggleSourceMenu,
   onSelectViewingSource,
   onSelectEpisode,
   onTogglePrefer,
@@ -79,17 +69,11 @@ export default function PlaySidebar({
           sources={sources}
           viewingSourceId={viewingSourceId}
           playingSourceId={playingSourceId}
-          viewingSource={viewingSource}
-          isSourceMenuOpen={isSourceMenuOpen}
           preferEnabled={preferEnabled}
           isProbing={isProbing}
           probingSourceIds={probingSourceIds}
           preferredSourceId={preferredSourceId}
           probeBySourceId={probeBySourceId}
-          sourceMenuRef={sourceMenuRef}
-          sourceTabsRef={sourceTabsRef}
-          activeTabRef={activeTabRef}
-          onToggleSourceMenu={onToggleSourceMenu}
           onSelectViewingSource={onSelectViewingSource}
           onTogglePrefer={onTogglePrefer}
           onRetestPrefer={onRetestPrefer}

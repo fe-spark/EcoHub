@@ -1,25 +1,20 @@
 "use client";
 
-import React from "react";
-import { ReloadOutlined } from "@ant-design/icons";
+import React, { useEffect, useRef, useState } from "react";
+import { ReloadOutlined, SwapOutlined } from "@ant-design/icons";
 import { formatProbeLabel, type SourceProbeResult } from "@/lib/playSourceProbe";
+import { useHorizontalRail } from "@/lib/use-horizontal-rail";
 import styles from "./PlaySourcePicker.module.less";
 
 interface PlaySourcePickerProps {
   sources: any[];
   viewingSourceId: string;
   playingSourceId: string;
-  viewingSource: any;
-  isSourceMenuOpen: boolean;
   preferEnabled: boolean;
   isProbing: boolean;
   probingSourceIds: string[];
   preferredSourceId?: string;
   probeBySourceId: Record<string, SourceProbeResult>;
-  sourceMenuRef: React.RefObject<HTMLDivElement | null>;
-  sourceTabsRef: React.RefObject<HTMLDivElement | null>;
-  activeTabRef: React.RefObject<HTMLDivElement | null>;
-  onToggleSourceMenu: () => void;
   onSelectViewingSource: (id: string) => void;
   onTogglePrefer: () => void;
   onRetestPrefer: () => void;
@@ -29,21 +24,51 @@ export default function PlaySourcePicker({
   sources,
   viewingSourceId,
   playingSourceId,
-  viewingSource,
-  isSourceMenuOpen,
   preferEnabled,
   isProbing,
   probingSourceIds,
   preferredSourceId,
   probeBySourceId,
-  sourceMenuRef,
-  sourceTabsRef,
-  activeTabRef,
-  onToggleSourceMenu,
   onSelectViewingSource,
   onTogglePrefer,
   onRetestPrefer,
 }: PlaySourcePickerProps) {
+  const sourceList = Array.isArray(sources) ? sources : [];
+  const hasMultipleSources = sourceList.length > 1;
+  const viewingIndex = sourceList.findIndex((item: any) => item.id === viewingSourceId);
+  const viewingSource = viewingIndex >= 0 ? sourceList[viewingIndex] : sourceList[0];
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const { scrollerRef } = useHorizontalRail({
+    activeSelector: '[aria-pressed="true"]',
+    activeKey: viewingSourceId,
+    itemCount: sourceList.length,
+  });
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("touchstart", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("touchstart", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
+
   const probeOf = (sourceId: string) => {
     const result = probeBySourceId[sourceId];
     const label = formatProbeLabel(result, probingSourceIds.includes(sourceId) && !result);
@@ -60,11 +85,20 @@ export default function PlaySourcePicker({
   };
 
   const viewingProbe = viewingSourceId ? probeOf(viewingSourceId) : null;
+  const countLabel =
+    hasMultipleSources && viewingIndex >= 0
+      ? `${viewingIndex + 1}/${sourceList.length}`
+      : hasMultipleSources
+        ? `${sourceList.length} 路`
+        : "";
 
   return (
     <div className={styles.sourceBlock}>
       <div className={styles.sourceHead}>
-        <span className={styles.sourceHeadTitle}>播放源</span>
+        <div className={styles.sourceHeadTitleWrap}>
+          <span className={styles.sourceHeadTitle}>播放源</span>
+          {countLabel ? <span className={styles.sourceCount}>{countLabel}</span> : null}
+        </div>
         <div className={styles.sourceHeadActions}>
           <span className={styles.preferLabel}>测速优选</span>
           <button
@@ -92,14 +126,22 @@ export default function PlaySourcePicker({
         </div>
       </div>
 
-      <div className={styles.sourcePicker} ref={sourceMenuRef}>
+      <div className={styles.sourcePicker} ref={menuRef}>
         <button
           type="button"
-          className={`${styles.sourcePickerTrigger} ${isSourceMenuOpen ? styles.open : ""}`}
-          aria-expanded={isSourceMenuOpen}
-          onClick={onToggleSourceMenu}
+          className={`${styles.sourcePickerTrigger} ${menuOpen ? styles.open : ""} ${
+            !hasMultipleSources ? styles.single : ""
+          }`}
+          aria-expanded={hasMultipleSources ? menuOpen : undefined}
+          disabled={!hasMultipleSources}
+          onClick={() => {
+            if (hasMultipleSources) {
+              setMenuOpen((prev) => !prev);
+            }
+          }}
         >
-          <span className={styles.sourcePickerValue}>
+          {hasMultipleSources ? <SwapOutlined className={styles.sourceSwapIcon} /> : null}
+          <span className={styles.sourcePickerValue} title={viewingSource?.name}>
             {viewingSource?.name || "选择播放源"}
           </span>
           <span className={styles.sourcePickerAside}>
@@ -108,63 +150,73 @@ export default function PlaySourcePicker({
                 {viewingProbe.label}
               </span>
             ) : null}
-            <span className={styles.sourcePickerArrow} aria-hidden="true" />
+            {hasMultipleSources ? (
+              <>
+                <span className={styles.sourceSwitchBadge}>切换</span>
+                <span className={styles.sourcePickerArrow} aria-hidden="true" />
+              </>
+            ) : null}
           </span>
         </button>
 
-        {isSourceMenuOpen && (
+        {menuOpen && hasMultipleSources && (
           <div className={styles.sourcePickerMenu}>
-            {sources?.map((item: any) => {
+            {sourceList.map((item: any) => {
               const isViewing = viewingSourceId === item.id;
               const isPlaying = playingSourceId === item.id;
               const episodeCount = item.linkList?.length ?? 0;
               const probe = probeOf(item.id);
 
               return (
-                <div
+                <button
+                  type="button"
                   key={item.id}
                   className={`${styles.sourcePickerOption} ${isViewing ? styles.active : ""}`}
-                  onClick={() => onSelectViewingSource(item.id)}
+                  onClick={() => {
+                    onSelectViewingSource(item.id);
+                    setMenuOpen(false);
+                  }}
                 >
                   <span className={styles.sourcePickerOptionBody}>
-                    <span className={styles.sourcePickerOptionMain}>
-                      {item.name}
-                    </span>
+                    <span className={styles.sourcePickerOptionMain}>{item.name}</span>
                     <span className={styles.sourcePickerOptionSub}>
                       <span>{episodeCount} 集</span>
-                      {isPlaying ? <span className={styles.playingText}>正在播放</span> : null}
+                      {isPlaying ? <span className={styles.playingText}>播放中</span> : null}
                     </span>
                   </span>
                   {probe ? (
-                    <span className={`${styles.sourceMetric} ${probe.toneClass}`}>{probe.label}</span>
+                    <span className={`${styles.sourceMetric} ${probe.toneClass}`}>
+                      {probe.label}
+                    </span>
                   ) : null}
-                </div>
+                </button>
               );
             })}
           </div>
         )}
       </div>
 
-      <div className={styles.sourceTabs} ref={sourceTabsRef}>
-        {sources?.map((item: any) => {
+      <div className={styles.sourceTabs} ref={scrollerRef}>
+        {sourceList.map((item: any) => {
           const isActive = viewingSourceId === item.id;
           const probe = probeOf(item.id);
           const tabProbe = probe?.toneClass === styles.tonePending ? null : probe;
           return (
-            <div
+            <button
+              type="button"
               key={item.id}
-              ref={isActive ? activeTabRef : null}
+              aria-pressed={isActive}
               className={`${styles.tab} ${isActive ? styles.active : ""}`}
               onClick={() => onSelectViewingSource(item.id)}
               title={tabProbe ? `${item.name} · ${tabProbe.label}` : item.name}
             >
-              <span className={styles.tabName}>
-                {item.name}
-              </span>
+              <span className={styles.tabName}>{item.name}</span>
               {tabProbe ? (
-                <span className={`${styles.tabSpeed} ${tabProbe.toneClass}`}>{tabProbe.label}</span>
+                <span className={`${styles.tabSpeed} ${tabProbe.toneClass}`}>
+                  {tabProbe.label}
+                </span>
               ) : null}
-            </div>
+            </button>
           );
         })}
       </div>

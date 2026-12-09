@@ -57,14 +57,10 @@ export default function PlayPageView({
   const [theaterMode, setTheaterMode] = useState(false);
   const [playerError, setPlayerError] = useState(false);
   const [videoAspect, setVideoAspect] = useState<string | null>(null);
-  const [isSourceMenuOpen, setIsSourceMenuOpen] = useState(false);
   const [openingRelatedId, setOpeningRelatedId] = useState("");
 
   const activeEpRef = useRef<HTMLDivElement>(null);
-  const activeTabRef = useRef<HTMLDivElement>(null);
-  const sourceTabsRef = useRef<HTMLDivElement>(null);
   const episodeListRef = useRef<HTMLDivElement>(null);
-  const sourceMenuRef = useRef<HTMLDivElement>(null);
   const reportedPlaybackKeys = useRef<Set<string>>(new Set());
 
   const currentFilm = data?.detail;
@@ -144,52 +140,16 @@ export default function PlayPageView({
     playingSource && current && current.index < (playingSource?.linkList?.length ?? 0) - 1;
 
   useEffect(() => {
-    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
-      if (!sourceMenuRef.current?.contains(event.target as Node)) {
-        setIsSourceMenuOpen(false);
-      }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsSourceMenuOpen(false);
-      }
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("touchstart", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("touchstart", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, []);
-
-  useEffect(() => {
-    const scrollToTarget = (
-      container: HTMLElement | null,
-      target: HTMLElement | null,
-      isHorizontal = false,
-    ) => {
-      if (!container || !target) return;
-      container.scrollTo({
-        [isHorizontal ? "left" : "top"]: isHorizontal
-          ? target.offsetLeft - container.offsetWidth / 2 + target.offsetWidth / 2
-          : target.offsetTop - container.offsetHeight / 2 + target.offsetHeight / 2,
+    const epContainer = episodeListRef.current;
+    if (!epContainer) return;
+    if (visibleActiveEpisodeKey && activeEpRef.current) {
+      const target = activeEpRef.current;
+      epContainer.scrollTo({
+        top: target.offsetTop - epContainer.offsetHeight / 2 + target.offsetHeight / 2,
         behavior: "smooth",
       });
-    };
-
-    if (visibleActiveEpisodeKey) {
-      scrollToTarget(episodeListRef.current, activeEpRef.current);
-    } else if (episodeListRef.current) {
-      episodeListRef.current.scrollTo({ top: 0, behavior: "smooth" });
-    }
-
-    if (viewingSourceId) {
-      scrollToTarget(sourceTabsRef.current, activeTabRef.current, true);
+    } else {
+      epContainer.scrollTo({ top: 0, behavior: "smooth" });
     }
   }, [visibleActiveEpisodeKey, viewingSourceId]);
 
@@ -406,7 +366,6 @@ export default function PlayPageView({
           viewingSourceId={viewingSourceId}
           playingSourceId={playingSourceId}
           viewingSource={viewingSource}
-          isSourceMenuOpen={isSourceMenuOpen}
           visibleActiveEpisodeKey={visibleActiveEpisodeKey}
           currentEpisodeKey={currentEpisodeKey}
           theaterMode={theaterMode}
@@ -415,17 +374,12 @@ export default function PlayPageView({
           probingSourceIds={probingSourceIds}
           preferredSourceId={preferredSourceId}
           probeBySourceId={probeBySourceId}
-          sourceMenuRef={sourceMenuRef}
-          sourceTabsRef={sourceTabsRef}
-          activeTabRef={activeTabRef}
           episodeListRef={episodeListRef}
           activeEpRef={activeEpRef}
-          onToggleSourceMenu={() => setIsSourceMenuOpen((prev) => !prev)}
           onSelectViewingSource={(id) => {
             if (viewingSourceId !== id) {
               setViewingSourceId(id);
             }
-            setIsSourceMenuOpen(false);
           }}
           onSelectEpisode={(sourceId, index, item) => {
             lockManualSource();

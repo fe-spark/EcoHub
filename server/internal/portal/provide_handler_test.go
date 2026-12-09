@@ -883,4 +883,20 @@ func TestHandleProvideConfig_ReadsHeaderProvideKey(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "?key=header-key-1234") {
 		t.Fatalf("expected tvbox api url to embed ?key from X-Provide-Key header, got %s", w.Body.String())
 	}
+
+	wApp := httptest.NewRecorder()
+	cApp, _ := gin.CreateTestContext(wApp)
+	reqApp, _ := http.NewRequest(http.MethodGet, "/api/provide/app", nil)
+	reqApp.Host = "movie.example.com"
+	reqApp.Header.Set("X-Provide-Key", "header-key-1234")
+	cApp.Request = reqApp
+
+	ProvideHd.HandleProvideApp(cApp)
+	if wApp.Code != http.StatusOK {
+		t.Fatalf("expected app 200, got %d body=%s", wApp.Code, wApp.Body.String())
+	}
+	if !strings.Contains(wApp.Body.String(), "https://movie.example.com/api/provide/live?key=header-key-1234") &&
+		!strings.Contains(wApp.Body.String(), "http://movie.example.com/api/provide/live?key=header-key-1234") {
+		t.Fatalf("expected app live_url to embed ?key from X-Provide-Key header, got %s", wApp.Body.String())
+	}
 }

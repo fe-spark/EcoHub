@@ -1,3 +1,20 @@
+正式版 **v3.3.0**，镜像 `ghcr.io/fe-spark/ecohub:v3.3.0`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.3.0 更新内容
+
+- **电视直播**：新增直播源管理、前台多线路观看、自动测速优选及 TVBox 直播接入。
+- **解析与聚合**：兼容重定向配置，修复直播解析、超长字段入库与缓存边界，支持分页渲染。
+- **播放、统计与界面**：接入直播埋点并修正访问分析口径，优化播放控件、管理菜单与多端布局。
+
+---
+
 正式版 **v3.2.16**，镜像 `ghcr.io/fe-spark/ecohub:v3.2.16`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

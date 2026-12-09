@@ -50,7 +50,7 @@ export default function CategoryWorkspacePageView() {
 
   return (
     <ContentPageShell
-      title="分类管理"
+      title="分类规则"
       description="调整分类的排序，以及是否在前台显示。"
       headerActions={
         <ContentSourceSelect

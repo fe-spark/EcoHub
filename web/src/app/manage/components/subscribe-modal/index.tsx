@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Button, Input, Modal, QRCode, Space, Tag, Tooltip, Typography } from "antd";
 import { CopyOutlined, LinkOutlined, QrcodeOutlined } from "@ant-design/icons";
 import { ApiGet } from "@/lib/client-api";
+import { buildProvideSubscribeUrl, copyTextToClipboard, resolveProvideOrigin } from "@/lib/provide-url";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { useAppMessage } from "@/lib/useAppMessage";
 import styles from "./index.module.less";
@@ -54,68 +55,22 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
   );
 
   // 基础 Origin：优先使用配置的 siteUrl，兜底使用当前浏览器 location.origin
-  const origin = useMemo(() => {
-    if (activeSiteUrl && activeSiteUrl.trim()) {
-      return activeSiteUrl.trim().replace(/\/+$/, "");
-    }
-    if (typeof window !== "undefined") {
-      return window.location.origin;
-    }
-    return "";
-  }, [activeSiteUrl]);
+  const origin = useMemo(
+    () => resolveProvideOrigin(activeSiteUrl),
+    [activeSiteUrl],
+  );
 
-  const getUrl = (item: SubscribeItem) => {
-    if (!origin) return item.path;
-    if (item.withKey && isPrivate && currentKey) {
-      const delimiter = item.path.includes("?") ? "&" : "?";
-      return `${origin}${item.path}${delimiter}key=${encodeURIComponent(currentKey)}`;
-    }
-    return `${origin}${item.path}`;
-  };
+  const getUrl = (item: SubscribeItem) =>
+    buildProvideSubscribeUrl(item.path, {
+      siteUrl: activeSiteUrl,
+      privateAccess: isPrivate,
+      provideKey: currentKey,
+      withKey: item.withKey,
+    });
 
   const handleCopy = async (text: string, label: string, inputEl?: HTMLInputElement | null) => {
     if (!text) return;
-    let copied = false;
-    if (navigator?.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied && inputEl) {
-      try {
-        inputEl.focus();
-        inputEl.select();
-        inputEl.setSelectionRange(0, text.length);
-        copied = document.execCommand("copy");
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied) {
-      const textarea = document.createElement("textarea");
-      try {
-        textarea.value = text;
-        textarea.setAttribute("readonly", "");
-        textarea.style.position = "fixed";
-        textarea.style.left = "-9999px";
-        textarea.style.top = "-9999px";
-        textarea.style.opacity = "0";
-        document.body.appendChild(textarea);
-        textarea.focus();
-        textarea.select();
-        textarea.setSelectionRange(0, text.length);
-        copied = document.execCommand("copy");
-      } catch {
-        copied = false;
-      } finally {
-        if (textarea.parentNode) {
-          textarea.parentNode.removeChild(textarea);
-        }
-      }
-    }
+    const copied = await copyTextToClipboard(text, inputEl);
     if (copied) {
       message.success(`${label}已复制`);
     } else {
@@ -129,6 +84,13 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
       title: "TVBox / 影视仓配置",
       tag: "推荐",
       path: "/api/provide/tvbox",
+      withKey: true,
+    },
+    {
+      key: "live",
+      title: "直播源订阅",
+      tag: "IPTV",
+      path: "/api/provide/live",
       withKey: true,
     },
     {

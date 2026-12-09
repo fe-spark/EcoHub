@@ -6,6 +6,7 @@ import { Button, Card, Col, Empty, Row, Segmented, Skeleton, Space, Tag, Typogra
 import {
   AppstoreOutlined,
   CompassOutlined,
+  DesktopOutlined,
   FireOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -20,6 +21,7 @@ const CARD_BODY_FLEX_STYLE = { flex: 1, display: "flex", flexDirection: "column"
 interface TopRankingsSectionProps {
   sources: SourceCallRow[];
   playTops: TopItem[];
+  liveTops: TopItem[];
   searchTops: TopItem[];
   classifyTops: TopItem[];
   pageTops: TopItem[];
@@ -29,11 +31,12 @@ interface TopRankingsSectionProps {
   loading?: boolean;
 }
 
-type RankKind = "play" | "search" | "classify" | "page";
+type RankKind = "play" | "live" | "search" | "classify" | "page";
 
 export default function TopRankingsSection({
   sources,
   playTops,
+  liveTops,
   searchTops,
   classifyTops,
   pageTops,
@@ -44,6 +47,7 @@ export default function TopRankingsSection({
 }: TopRankingsSectionProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalKind, setModalKind] = useState<RankKind>("play");
+  const [primaryKind, setPrimaryKind] = useState<"play" | "live">("play");
   const [secondaryKind, setSecondaryKind] = useState<"classify" | "page">("classify");
 
   const openModal = (kind: RankKind) => {
@@ -85,6 +89,20 @@ export default function TopRankingsSection({
                 </Link>
                 {item.category && (
                   <Tag color="blue" style={{ margin: 0 }}>
+                    {item.category}
+                  </Tag>
+                )}
+              </Space>
+            );
+          } else if (kind === "live") {
+            const name = item.title || item.key;
+            labelNode = (
+              <Space size={6} style={{ minWidth: 0 }}>
+                <Link href="/live" target="_blank" style={{ fontWeight: 500 }}>
+                  {name}
+                </Link>
+                {item.category && (
+                  <Tag color="magenta" style={{ margin: 0 }}>
                     {item.category}
                   </Tag>
                 )}
@@ -156,18 +174,37 @@ export default function TopRankingsSection({
             className={styles.fullHeightCard}
             styles={{ body: CARD_BODY_FLEX_STYLE }}
             title={
-              <Space size={6}>
-                <VideoCameraOutlined style={{ color: "#fa8c16" }} />
-                <span>热门点播 TOP 10</span>
+              <Space size={8}>
+                {primaryKind === "play" ? (
+                  <VideoCameraOutlined style={{ color: "#fa8c16" }} />
+                ) : (
+                  <DesktopOutlined style={{ color: "#eb2f96" }} />
+                )}
+                <span>
+                  {primaryKind === "play" ? "热门点播 TOP 10" : "热门直播 TOP 10"}
+                </span>
               </Space>
             }
             extra={
-              <Button type="link" size="small" onClick={() => openModal("play")}>
-                查看完整榜
-              </Button>
+              <Space size={8}>
+                <Segmented
+                  size="small"
+                  value={primaryKind}
+                  options={[
+                    { label: "热门点播", value: "play" },
+                    { label: "热门直播", value: "live" },
+                  ]}
+                  onChange={(val) => setPrimaryKind(val as "play" | "live")}
+                />
+                <Button type="link" size="small" onClick={() => openModal(primaryKind)}>
+                  查看完整榜
+                </Button>
+              </Space>
             }
           >
-            {renderRankBody("play", playTops, "#fa8c16")}
+            {primaryKind === "play"
+              ? renderRankBody("play", playTops, "#fa8c16")
+              : renderRankBody("live", liveTops, "#eb2f96")}
           </Card>
         </Col>
 
@@ -202,7 +239,7 @@ export default function TopRankingsSection({
             className={styles.fullHeightCard}
             styles={{ body: CARD_BODY_FLEX_STYLE }}
             title={
-              <Space size={8} wrap>
+              <Space size={8}>
                 {activeSecondaryKind === "classify" ? (
                   <AppstoreOutlined style={{ color: "#52c41a" }} />
                 ) : (
@@ -211,6 +248,10 @@ export default function TopRankingsSection({
                 <span>
                   {activeSecondaryKind === "classify" ? "高频分类 TOP 10" : "热门页面 TOP 10"}
                 </span>
+              </Space>
+            }
+            extra={
+              <Space size={8}>
                 {module !== "tvbox" && (
                   <Segmented
                     size="small"
@@ -222,16 +263,14 @@ export default function TopRankingsSection({
                     onChange={(val) => setSecondaryKind(val as "classify" | "page")}
                   />
                 )}
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => openModal(activeSecondaryKind)}
+                >
+                  查看完整榜
+                </Button>
               </Space>
-            }
-            extra={
-              <Button
-                type="link"
-                size="small"
-                onClick={() => openModal(activeSecondaryKind)}
-              >
-                查看完整榜
-              </Button>
             }
           >
             {activeSecondaryKind === "classify"

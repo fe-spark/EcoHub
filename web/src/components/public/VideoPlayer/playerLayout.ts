@@ -124,3 +124,72 @@ export function bindMiniPlayer(
     miniObserver?.disconnect();
   };
 }
+
+interface LiveArtLike {
+  fullscreen: boolean;
+  controls: {
+    playAndPause?: HTMLElement;
+    remove: (name: string) => void;
+  };
+  setting?: {
+    show: boolean;
+  };
+  template: {
+    $video?: HTMLVideoElement;
+  };
+  emit: (name: string, ...args: any[]) => unknown;
+}
+
+export interface LiveModeOptions {
+  dbclickTime?: number;
+  dbclickFullscreen?: boolean;
+}
+
+/**
+ * 纯直播模式：移除底部播放/暂停按钮，拦截起播后的画面单击暂停（保留双击全屏与显隐控制条）。
+ */
+export function bindLivePlaybackMode(
+  art: LiveArtLike,
+  options?: LiveModeOptions,
+): () => void {
+  if (art.controls.playAndPause) {
+    art.controls.remove("playAndPause");
+  }
+
+  const video = art.template.$video;
+  if (!video) return () => {};
+
+  const dbclickTime = options?.dbclickTime ?? 300;
+  const dbclickFullscreen = options?.dbclickFullscreen ?? true;
+  let clickTimes: number[] = [];
+
+  const onVideoClickCapture = (event: MouseEvent) => {
+    // 尚未起播（如自动播放被浏览器策略拦截）时放行，保留点击画面直接起播能力
+    if (video.paused) return;
+    event.stopImmediatePropagation();
+    const now = Date.now();
+    clickTimes = clickTimes.filter((t) => now - t <= dbclickTime);
+    clickTimes.push(now);
+    if (clickTimes.length >= 2) {
+      clickTimes = [];
+      art.emit("dblclick", event);
+      const isCoarsePointer =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches;
+      if (dbclickFullscreen && !isCoarsePointer) {
+        art.fullscreen = !art.fullscreen;
+      }
+      return;
+    }
+    art.emit("click", event);
+    if (art.setting?.show) {
+      art.setting.show = false;
+    }
+  };
+
+  video.addEventListener("click", onVideoClickCapture, true);
+  return () => {
+    video.removeEventListener("click", onVideoClickCapture, true);
+  };
+}

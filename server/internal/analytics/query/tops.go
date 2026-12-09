@@ -114,6 +114,8 @@ func QueryTopsPage(day, kind, module, platform, q string, page, pageSize int) (t
 	switch kind {
 	case "play":
 		allItems, err = enrich.TakePlayTops(allItems, fetch)
+	case "live":
+		allItems = enrich.TakeLiveTops(allItems, fetch)
 	case "classify":
 		allItems, err = enrich.TakeClassifyTops(allItems, fetch)
 	}
@@ -144,6 +146,8 @@ func loadPersistedTops(dayStr, kind, module, platform string, limit int) ([]type
 	switch kind {
 	case "play":
 		return enrich.TakePlayTops(items, limit)
+	case "live":
+		return enrich.TakeLiveTops(items, limit), nil
 	case "classify":
 		return enrich.TakeClassifyTops(items, limit)
 	default:
@@ -180,7 +184,7 @@ func scopedTopKind(kind, module, platform string) string {
 		kind = "page"
 	}
 	switch kind {
-	case "page", "play", "search", "classify":
+	case "page", "play", "live", "search", "classify":
 		switch module {
 		case types.ModuleWeb:
 			return "web_" + kind
@@ -228,6 +232,20 @@ func topZSetKey(kind, module, platform, dayKey string) string {
 			return store.AppAllTopPlayKey(dayKey)
 		default:
 			return store.TopPlayKey(dayKey)
+		}
+	case "live":
+		switch module {
+		case types.ModuleWeb:
+			return store.WebTopLiveKey(dayKey)
+		case types.ModuleTvbox:
+			return store.TvboxTopLiveKey(dayKey)
+		case types.ModuleApp:
+			if platform != "" && platform != "all" {
+				return store.AppTopLiveKey(platform, dayKey)
+			}
+			return store.AppAllTopLiveKey(dayKey)
+		default:
+			return store.TopLiveKey(dayKey)
 		}
 	case "classify":
 		switch module {

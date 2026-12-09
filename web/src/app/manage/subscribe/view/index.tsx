@@ -93,7 +93,7 @@ export default function SubscribePageView() {
   const [sources, setSources] = useState<SourceOption[]>([]);
 
   const { message } = useAppMessage();
-  const { canWrite, isAdmin } = useManagePermission();
+  const { canWrite } = useManagePermission();
   const {
     primary,
     loading: primaryLoading,
@@ -101,7 +101,7 @@ export default function SubscribePageView() {
   } = usePrimarySource();
   const activePrimaryId = primary?.id || "";
   const loadedPrimaryRef = useRef<string | undefined>(undefined);
-  const canOperate = canWrite && isAdmin && Boolean(primarySourceId);
+  const canOperate = canWrite && Boolean(primarySourceId);
 
   const filterSources = Form.useWatch("filterSources", form) ?? false;
   const directSourceIds = Form.useWatch("directSourceIds", form) ?? [];
@@ -230,13 +230,13 @@ export default function SubscribePageView() {
     handleFormValuesChange({ [field]: [] }, form.getFieldsValue(true));
   };
 
-  const readonlyTag = !isAdmin ? (
-    <Tag color="default">仅超级管理员可修改</Tag>
+  const readonlyTag = !canWrite ? (
+    <Tag color="default">访客只读</Tag>
   ) : null;
 
   return (
     <div className={styles.page}>
-      <ManagePageHeader title="订阅管理" />
+      <ManagePageHeader title="多端订阅" />
 
       <Spin spinning={fetching}>
         <Form

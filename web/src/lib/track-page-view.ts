@@ -23,7 +23,7 @@ export function getOrCreateDeviceId(): string {
 }
 
 export interface TrackPageViewOptions {
-  action?: "browse" | "search" | "play" | "classify" | string;
+  action?: "browse" | "search" | "play" | "live" | "classify" | string;
   resource?: string;
   resource_title?: string;
   resource_poster?: string;

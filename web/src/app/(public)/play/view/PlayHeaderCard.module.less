@@ -211,7 +211,9 @@
 
 @media (max-width: 768px) {
   .detailCard {
-    padding: 16px;
+    margin-inline: calc(var(--public-safe-gutter, 16px) * -1);
+    width: calc(100% + var(--public-safe-gutter, 16px) * 2);
+    padding: 16px var(--public-safe-gutter, 16px);
     gap: 14px;
     border-radius: 0;
     border: none;

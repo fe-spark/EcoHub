@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"server/internal/analytics/config"
+	"server/internal/analytics/store"
+	"server/internal/analytics/types"
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/model/dto"
@@ -94,5 +96,38 @@ func TestConfigAndAuthHandlers(t *testing.T) {
 	_ = json.Unmarshal(w4.Body.Bytes(), &resp)
 	if w4.Code != http.StatusOK || resp.Code != dto.SUCCESS {
 		t.Fatalf("expected 200 SUCCESS for admin DataStats, got http=%d code=%d", w4.Code, resp.Code)
+	}
+
+	// 5. Status detects Redis-only data even when DB has 0 archived days
+	if err := db.Rdb.Set(db.Cxt, store.RolledDayMetaKey, "2026-12-08", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	w5 := httptest.NewRecorder()
+	c5, _ := gin.CreateTestContext(w5)
+	c5.Request = httptest.NewRequest(http.MethodGet, "/api/manage/analytics/status", nil)
+	Handler.Status(c5)
+	var stResp struct {
+		Code int              `json:"code"`
+		Data types.StatusInfo `json:"data"`
+	}
+	_ = json.Unmarshal(w5.Body.Bytes(), &stResp)
+	if stResp.Data.HasData || stResp.Data.TotalRows != 0 {
+		t.Fatalf("expected HasData=false with only watermark key, got %+v", stResp.Data)
+	}
+
+	if err := db.Rdb.HIncrBy(db.Cxt, store.DayAggKey("20261209"), "pv", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	w6 := httptest.NewRecorder()
+	c6, _ := gin.CreateTestContext(w6)
+	c6.Request = httptest.NewRequest(http.MethodGet, "/api/manage/analytics/status", nil)
+	Handler.Status(c6)
+	stResp = struct {
+		Code int              `json:"code"`
+		Data types.StatusInfo `json:"data"`
+	}{}
+	_ = json.Unmarshal(w6.Body.Bytes(), &stResp)
+	if !stResp.Data.HasData || stResp.Data.TotalRows != 0 {
+		t.Fatalf("expected HasData=true and TotalRows=0 with Redis-only data, got %+v", stResp.Data)
 	}
 }

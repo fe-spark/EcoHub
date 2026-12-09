@@ -388,6 +388,51 @@ html[data-theme="light"] .headerWrap {
   gap: 12px;
 }
 
+.liveBtn {
+  height: 40px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 999px;
+  background: var(--public-surface-3);
+  color: var(--public-text-2);
+  border: 1px solid var(--public-border-2);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  appearance: none;
+  font-family: inherit;
+
+  &:hover {
+    background: var(--public-surface-hover);
+    color: var(--primary-color);
+    border-color: rgba(var(--primary-color-rgb), 0.28);
+  }
+
+  &.active {
+    background: rgba(var(--primary-color-rgb), 0.12);
+    color: var(--primary-color);
+    border-color: rgba(var(--primary-color-rgb), 0.35);
+  }
+}
+
+.liveIcon {
+  font-size: 16px;
+}
+
+.actionDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--public-border-2);
+  flex-shrink: 0;
+}
+
 .actionBtn {
   width: 40px;
   height: 40px; // UNIFIED HEIGHT
@@ -515,6 +560,17 @@ html[data-theme="light"] .headerWrap {
   .headerWrap {
     height: 64px;
   }
+  .logoArea {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .siteName {
+    min-width: 0;
+    max-width: 100%;
+    .logoImg {
+      flex-shrink: 0;
+    }
+  }
   .navArea { display: none; }
   .mobileMenuTrigger {
     display: flex;
@@ -534,6 +590,10 @@ html[data-theme="light"] .headerWrap {
     color: var(--public-text-1);
     background: var(--public-surface-3);
     border: 1px solid var(--public-border-2);
+  }
+  .liveBtn {
+    height: 44px;
+    color: var(--public-text-1);
   }
   // 避免 relative 包装把 fixed 面板困在按钮宽度里
   .historyWrapper {
@@ -570,6 +630,7 @@ html[data-theme="light"] .headerWrap {
   }
 
   .mobileMenuTrigger {
+    flex-shrink: 0;
     width: 40px;
     height: 40px;
     font-size: 18px;
@@ -584,7 +645,7 @@ html[data-theme="light"] .headerWrap {
     }
 
     .logoText {
-      max-width: 140px;
+      max-width: 100%;
       font-size: 20px !important;
       font-weight: 900;
       letter-spacing: -1px;
@@ -600,6 +661,22 @@ html[data-theme="light"] .headerWrap {
     height: 40px;
     font-size: 17px;
     border-radius: 10px;
+  }
+
+  .liveBtn {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: 10px;
+  }
+
+  .liveIcon {
+    font-size: 17px;
+  }
+
+  .liveText,
+  .actionDivider {
+    display: none;
   }
 }
 

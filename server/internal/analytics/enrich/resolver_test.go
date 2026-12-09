@@ -138,3 +138,59 @@ func TestResolveFilmMetas_BatchesLargeIDList(t *testing.T) {
 		t.Fatalf("expected %d metas, got %d", total, len(metas))
 	}
 }
+
+func TestResolveLiveChannelMetas_EnabledSourceOnlyAndCached(t *testing.T) {
+	dsn := testutil.MemDSN(t)
+	gdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{}); err != nil {
+		t.Fatal(err)
+	}
+	gdb.Create(&model.LiveSource{ID: 1, Name: "启用源", Kind: "m3u", Enabled: true, Sort: 2})
+	gdb.Create(&model.LiveSource{ID: 2, Name: "停用源", Kind: "m3u", Enabled: true, Sort: 1})
+	gdb.Model(&model.LiveSource{}).Where("id = ?", 2).Update("enabled", false)
+
+	gdb.Create(&model.LiveChannel{
+		SourceID:  2,
+		GroupName: "已停用分组",
+		Name:      "CCTV1",
+		NormName:  "cctv1",
+		Logo:      "https://example.com/disabled.png",
+		StreamURL: "https://example.com/disabled.m3u8",
+		Enabled:   true,
+	})
+	gdb.Create(&model.LiveChannel{
+		SourceID:  1,
+		GroupName: "央视频道",
+		Name:      "CCTV1",
+		NormName:  "cctv1",
+		Logo:      "https://example.com/cctv1.png",
+		StreamURL: "https://example.com/cctv1.m3u8",
+		Enabled:   true,
+	})
+
+	prev := db.Mdb
+	db.Mdb = gdb
+	ResetCachesForTest()
+	t.Cleanup(func() {
+		db.Mdb = prev
+		ResetCachesForTest()
+	})
+
+	metas := ResolveLiveChannelMetas([]string{"CCTV1", "不存在频道"})
+	if metas["CCTV1"].GroupName != "央视频道" || metas["CCTV1"].Logo != "https://example.com/cctv1.png" {
+		t.Fatalf("expected enabled source live meta, got %+v", metas["CCTV1"])
+	}
+	if _, ok := metas["不存在频道"]; ok {
+		t.Fatalf("did not expect non-empty meta for unknown channel")
+	}
+
+	// 断开 DB 后重复查询应直接命中进程内缓存
+	db.Mdb = nil
+	cached := ResolveLiveChannelMetas([]string{"CCTV1"})
+	if cached["CCTV1"].GroupName != "央视频道" {
+		t.Fatalf("expected cached live meta when db is nil, got %+v", cached["CCTV1"])
+	}
+}

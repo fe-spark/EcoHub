@@ -12,6 +12,7 @@ import (
 	"server/internal/film/snapshot"
 	"server/internal/film/writer"
 	"server/internal/infra/db"
+	"server/internal/live"
 	"server/internal/model"
 	"server/internal/repobase"
 	"server/internal/sourcecatalog"
@@ -55,6 +56,8 @@ var (
 		model.TableAccessDailyStats,
 		model.TableAccessDailyTop,
 		model.TableFileInfo,
+		model.TableLiveChannel,
+		model.TableLiveSource,
 	}
 )
 
@@ -118,6 +121,7 @@ func clearAllRuntimeAndRedisCaches() {
 	taxonomy.TouchCategoryVersion()
 	taxonomy.TouchRuleVersion()
 
+	live.DropLiveCache()
 	if db.Rdb != nil {
 		db.Rdb.Del(
 			db.Cxt,

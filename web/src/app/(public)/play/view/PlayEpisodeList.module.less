@@ -91,18 +91,77 @@
   }
 }
 
-/* 选集分段（集数 > 100 时出现）：横向滑动，不换行 */
-.rangeTabs {
-  position: relative;
+/* 选集分段（集数 > 100 时出现）：横向滑动、滚轮滚动及左右箭头翻页 */
+.rangeTabsWrap {
   display: flex;
+  align-items: center;
   gap: 6px;
   margin-bottom: 10px;
-  overflow-x: auto;
+  min-width: 0;
   flex-shrink: 0;
+}
+
+.rangeTabs {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 
   &::-webkit-scrollbar {
     display: none;
+  }
+}
+
+.rangeMaskRight {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 24px), transparent 100%);
+}
+
+.rangeMaskLeft {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 100%);
+}
+
+.rangeMaskBoth {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+}
+
+.rangeArrowBtn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--public-border-1);
+  border-radius: 50%;
+  background: var(--public-surface-2);
+  color: var(--public-text-3);
+  font-size: 10px;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+
+  &:hover {
+    color: var(--primary-color);
+    border-color: rgba(var(--primary-color-rgb), 0.45);
+    background: rgba(var(--primary-color-rgb), 0.12);
   }
 }
 
@@ -153,23 +212,23 @@
 
   &.gridMode {
     display: grid;
-    // 桌面端 400px 侧栏下每行 4 列高密度按钮，340px 窄栏下自动回落为 3 列
-    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    // 桌面端 360px 侧栏下固定每行 3 列，影院模式及 ≤1024px 通栏布局自动填充
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-content: flex-start;
-    gap: 8px;
+    gap: 10px;
   }
 
   &.listMode {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
 }
 
 .epGridItem {
   height: 38px;
   min-width: 0;
-  padding: 0 6px;
+  padding: 0 8px;
   background: var(--public-surface-2);
   border: 1px solid var(--public-border-1);
   border-radius: 10px;
@@ -343,6 +402,10 @@
   max-height: clamp(280px, 46vh, 480px);
   max-height: clamp(280px, 46svh, 480px);
 
+  &.gridMode {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  }
+
   &.listMode {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -352,11 +415,6 @@
 }
 
 @media (max-width: 1200px) {
-  .episodeList.gridMode {
-    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
-    gap: 8px;
-  }
-
   .epGridItem {
     height: 36px;
     padding: 0 6px;
@@ -376,7 +434,7 @@
 
     &.gridMode {
       grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
-      gap: 8px;
+      gap: 10px;
     }
   }
 }
