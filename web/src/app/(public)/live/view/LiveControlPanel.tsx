@@ -10,6 +10,7 @@ import {
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { formatProbeLabel, type SourceProbeResult } from "@/lib/playSourceProbe";
+import LiveChannelLogo from "./LiveChannelLogo";
 import { isMixedHttpStream, type LiveProbeStream } from "./useLiveProbe";
 import type { LiveChannelItem } from "./types";
 import styles from "./LiveControlPanel.module.less";
@@ -62,20 +63,7 @@ export default function LiveControlPanel({
           <>
             <div className={styles.panelHeader}>
               <div className={styles.channelIdentity}>
-                {activeChannel.logo ? (
-                  <img
-                    src={activeChannel.logo}
-                    alt={activeChannel.name}
-                    className={styles.channelLogo}
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                  />
-                ) : (
-                  <span className={styles.logoFallback}>
-                    <VideoCameraOutlined />
-                  </span>
-                )}
+                <LiveChannelLogo src={activeChannel.logo} alt={activeChannel.name} size="md" />
                 <div className={styles.channelMeta}>
                   <div className={styles.channelTitleRow}>
                     <span className={styles.liveDot} aria-hidden="true" />

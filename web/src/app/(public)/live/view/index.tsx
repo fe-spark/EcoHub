@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import axios from "axios";
 import { Empty, Spin, Tag } from "antd";
 import { ReloadOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import VideoPlayer from "@/components/public/VideoPlayer";
@@ -15,7 +16,29 @@ import { isMixedHttpStream, useLiveProbe, type LiveProbeStream } from "./useLive
 import styles from "./index.module.less";
 
 const ALL_GROUP = "__all__";
-const LIVE_PAGE_SIZE = 80;
+// 对齐后端 maxLivePageSize=200，中小规模频道可单次拉全并在本地瞬时过滤
+const LIVE_PAGE_SIZE = 200;
+
+function filterLiveChannelsLocally(
+  allChannels: LiveChannelItem[],
+  groupFilter: string,
+  keywordFilter: string,
+): LiveChannelItem[] {
+  const grp = groupFilter === ALL_GROUP ? "" : groupFilter.trim();
+  const kw = keywordFilter.trim().toLowerCase();
+  if (!grp && !kw) return allChannels;
+  return allChannels.filter((ch) => {
+    if (grp && ch.groupName !== grp) return false;
+    if (
+      kw &&
+      !ch.name.toLowerCase().includes(kw) &&
+      !ch.groupName.toLowerCase().includes(kw)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
 
 function pickInitialStreamIndex(streams: LiveProbeStream[]): number {
   if (streams.length === 0) return 0;
@@ -46,6 +69,9 @@ export default function LivePageView() {
   activeChannelRef.current = activeChannel;
   const failedStreamsRef = useRef<Set<number>>(new Set());
   const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const allChannelsCacheRef = useRef<LiveChannelItem[] | null>(null);
+  const queryCacheRef = useRef<Map<string, LiveChannelsData>>(new Map());
   const lastTrackedChannelKeyRef = useRef("");
 
   useEffect(() => {
@@ -86,70 +112,133 @@ export default function LivePageView() {
     [message, runProbe],
   );
 
+  const applyChannelsSnapshot = useCallback(
+    (data: LiveChannelsData, targetPage: number, append: boolean) => {
+      const nextGroups = Array.isArray(data.groups) ? data.groups : [];
+      const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+      const nextTotalChannels =
+        typeof data.totalChannels === "number" ? data.totalChannels : nextChannels.length;
+      const nextTotal =
+        typeof data.total === "number" ? data.total : nextChannels.length;
+
+      setGroups(nextGroups);
+      setTotalChannels(nextTotalChannels);
+      setFilteredTotal(nextTotal);
+      setPage(data.page || targetPage);
+      setHasMore(Boolean(data.hasMore));
+      setChannels((prev) => {
+        if (!append) return nextChannels;
+        const seen = new Set(prev.map((item) => item.key));
+        return [...prev, ...nextChannels.filter((item) => !seen.has(item.key))];
+      });
+
+      if (!append) {
+        const current = activeChannelRef.current;
+        const matchedCurrent = current
+          ? nextChannels.find((c) => c.key === current.key)
+          : null;
+        if (matchedCurrent) {
+          setActiveChannel(matchedCurrent);
+        } else if (!current && nextChannels[0]) {
+          const first = nextChannels[0];
+          failedStreamsRef.current.clear();
+          setActiveChannel(first);
+          setStreamIndex(pickInitialStreamIndex(first.streams));
+        } else if (nextTotalChannels === 0) {
+          setActiveChannel(null);
+        }
+      }
+    },
+    [],
+  );
+
   const loadChannelsPage = useCallback(
     async (
       targetPage: number,
       append: boolean,
       groupFilter: string,
       keywordFilter: string,
+      forceRefresh = false,
     ) => {
+      const normalizedGroup = groupFilter === ALL_GROUP ? "" : groupFilter.trim();
+      const normalizedKeyword = keywordFilter.trim();
+      const cacheKey = `${normalizedGroup}::${normalizedKeyword}`;
+
+      if (!append && !forceRefresh) {
+        // 已有全量频道快照时，切分组与关键词搜索直接在本地 0ms 过滤
+        if (allChannelsCacheRef.current) {
+          const matched = filterLiveChannelsLocally(
+            allChannelsCacheRef.current,
+            groupFilter,
+            normalizedKeyword,
+          );
+          setFilteredTotal(matched.length);
+          setPage(1);
+          setHasMore(false);
+          setChannels(matched);
+          setLoading(false);
+          setLoadingMore(false);
+          return;
+        }
+        const cached = queryCacheRef.current.get(cacheKey);
+        if (cached) {
+          applyChannelsSnapshot(cached, 1, false);
+          setLoading(false);
+          setLoadingMore(false);
+          return;
+        }
+      }
+
       const seq = requestSeqRef.current + 1;
       requestSeqRef.current = seq;
       if (append) {
         setLoadingMore(true);
       } else {
+        abortControllerRef.current?.abort();
+        // 非追加加载立即清空旧列表，避免等待期间继续停留在上一个分组内容
+        setChannels([]);
+        setHasMore(false);
         setLoading(true);
       }
+      const controller = new AbortController();
+      if (!append) {
+        abortControllerRef.current = controller;
+      }
+
       try {
         const httpsOnly =
           typeof window !== "undefined" && window.location.protocol === "https:" ? "1" : "0";
-        const resp = await ApiGet<LiveChannelsData>("/live/channels", {
-          group: groupFilter === ALL_GROUP ? "" : groupFilter,
-          keyword: keywordFilter,
-          page: targetPage,
-          pageSize: LIVE_PAGE_SIZE,
-          httpsOnly,
-        });
+        const resp = await ApiGet<LiveChannelsData>(
+          "/live/channels",
+          {
+            group: normalizedGroup,
+            keyword: normalizedKeyword,
+            page: targetPage,
+            pageSize: LIVE_PAGE_SIZE,
+            httpsOnly,
+          },
+          undefined,
+          { signal: controller.signal },
+        );
         if (seq !== requestSeqRef.current) return;
         if (resp.code === 0 && resp.data) {
-          const nextGroups = Array.isArray(resp.data.groups) ? resp.data.groups : [];
-          const nextChannels = Array.isArray(resp.data.channels) ? resp.data.channels : [];
-          const nextTotalChannels =
-            typeof resp.data.totalChannels === "number" ? resp.data.totalChannels : nextChannels.length;
-          const nextTotal =
-            typeof resp.data.total === "number" ? resp.data.total : nextChannels.length;
-
-          setGroups(nextGroups);
-          setTotalChannels(nextTotalChannels);
-          setFilteredTotal(nextTotal);
-          setPage(resp.data.page || targetPage);
-          setHasMore(Boolean(resp.data.hasMore));
-          setChannels((prev) => {
-            if (!append) return nextChannels;
-            const seen = new Set(prev.map((item) => item.key));
-            return [...prev, ...nextChannels.filter((item) => !seen.has(item.key))];
-          });
-
           if (!append) {
-            const current = activeChannelRef.current;
-            const matchedCurrent = current
-              ? nextChannels.find((c) => c.key === current.key)
-              : null;
-            if (matchedCurrent) {
-              setActiveChannel(matchedCurrent);
-            } else if (!current && nextChannels[0]) {
-              const first = nextChannels[0];
-              failedStreamsRef.current.clear();
-              setActiveChannel(first);
-              setStreamIndex(pickInitialStreamIndex(first.streams));
-            } else if (nextTotalChannels === 0) {
-              setActiveChannel(null);
+            if (!normalizedGroup && !normalizedKeyword && !resp.data.hasMore) {
+              allChannelsCacheRef.current = Array.isArray(resp.data.channels)
+                ? resp.data.channels
+                : [];
+            } else {
+              queryCacheRef.current.set(cacheKey, resp.data);
             }
           }
+          applyChannelsSnapshot(resp.data, targetPage, append);
         } else {
           message.error(resp.msg || "加载失败");
         }
-      } catch {
+      } catch (error) {
+        if (axios.isCancel(error) || controller.signal.aborted) {
+          return;
+        }
         if (seq === requestSeqRef.current) {
           message.error("加载失败");
         }
@@ -160,12 +249,18 @@ export default function LivePageView() {
         }
       }
     },
-    [message],
+    [applyChannelsSnapshot, message],
   );
 
   useEffect(() => {
     void loadChannelsPage(1, false, activeGroup, debouncedKeyword);
   }, [activeGroup, debouncedKeyword, loadChannelsPage]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const activeChannelKey = activeChannel?.key ?? "";
 
@@ -293,7 +388,9 @@ export default function LivePageView() {
   }, [activeGroup, debouncedKeyword, hasMore, loadChannelsPage, loading, loadingMore, page]);
 
   const handleRefresh = useCallback(() => {
-    void loadChannelsPage(1, false, activeGroup, debouncedKeyword);
+    allChannelsCacheRef.current = null;
+    queryCacheRef.current.clear();
+    void loadChannelsPage(1, false, activeGroup, debouncedKeyword, true);
   }, [activeGroup, debouncedKeyword, loadChannelsPage]);
 
   const mixedBlocked = currentStream ? isMixedHttpStream(currentStream.url) : false;

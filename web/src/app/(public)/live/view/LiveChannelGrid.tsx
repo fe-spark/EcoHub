@@ -2,7 +2,8 @@
 
 import React, { useEffect, useRef } from "react";
 import { Empty, Input, Spin } from "antd";
-import { PlayCircleFilled, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import LiveChannelLogo from "./LiveChannelLogo";
 import LiveGroupRail from "./LiveGroupRail";
 import type { LiveChannelItem, LiveGroupItem } from "./types";
 import styles from "./LiveChannelGrid.module.less";
@@ -105,6 +106,7 @@ export default function LiveChannelGrid({
       {loading && channels.length === 0 ? (
         <div className={styles.stateBox}>
           <Spin />
+          <span className={styles.loadingText}>正在加载频道...</span>
         </div>
       ) : channels.length === 0 ? (
         <div className={styles.stateBox}>
@@ -123,20 +125,7 @@ export default function LiveChannelGrid({
                   onClick={() => onSelectChannel(ch)}
                 >
                   <div className={styles.cardLeft}>
-                    {ch.logo ? (
-                      <img
-                        src={ch.logo}
-                        alt={ch.name}
-                        className={styles.cardLogo}
-                        onError={(e) => {
-                          e.currentTarget.style.display = "none";
-                        }}
-                      />
-                    ) : (
-                      <span className={styles.cardLogoFallback}>
-                        <PlayCircleFilled />
-                      </span>
-                    )}
+                    <LiveChannelLogo src={ch.logo} alt={ch.name} size="sm" lazy />
                     <div className={styles.cardInfo}>
                       <span className={styles.cardName}>{ch.name}</span>
                       <span className={styles.cardGroup}>{ch.groupName || "未分组"}</span>

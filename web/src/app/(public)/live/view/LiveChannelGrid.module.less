@@ -101,10 +101,17 @@
 
 .stateBox {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 180px;
+  gap: 10px;
+  min-height: 220px;
   padding: 32px 16px;
+}
+
+.loadingText {
+  font-size: 13px;
+  color: var(--public-text-3);
 }
 
 .grid {
@@ -159,29 +166,6 @@
   gap: 10px;
   min-width: 0;
   flex: 1;
-}
-
-.cardLogo,
-.cardLogoFallback {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  flex-shrink: 0;
-  background: var(--public-surface-3);
-  border: 1px solid var(--public-border-1);
-}
-
-.cardLogo {
-  object-fit: contain;
-  padding: 2px;
-}
-
-.cardLogoFallback {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 16px;
-  color: var(--public-text-4);
 }
 
 .cardInfo {

@@ -1,0 +1,41 @@
+.logoBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--public-surface-3);
+  border: 1px solid var(--public-border-1);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.sizeSm {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.sizeMd {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.logoImg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.fallbackIconSm {
+  font-size: 16px;
+  color: var(--public-text-4);
+}
+
+.fallbackIconMd {
+  font-size: 18px;
+  color: var(--primary-color);
+}
