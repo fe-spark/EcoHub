@@ -1,38 +1,18 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Empty, Input, Spin, Switch, Tag } from "antd";
-import {
-  ReloadOutlined,
-  SearchOutlined,
-  ThunderboltOutlined,
-  VideoCameraOutlined,
-} from "@ant-design/icons";
+import { Empty, Spin, Tag } from "antd";
+import { ReloadOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import VideoPlayer from "@/components/public/VideoPlayer";
 import { ApiGet } from "@/lib/client-api";
-import { formatProbeLabel } from "@/lib/playSourceProbe";
 import { trackPageView } from "@/lib/track-page-view";
 import { useAppMessage } from "@/lib/useAppMessage";
-import LiveChannelSidebar, { type LiveChannelItem } from "./LiveChannelSidebar";
-import LiveGroupRail from "./LiveGroupRail";
+import LiveChannelGrid from "./LiveChannelGrid";
+import LiveControlPanel from "./LiveControlPanel";
 import { pickNextFallbackStreamIndex } from "./liveStreamSwitch";
+import type { LiveChannelItem, LiveChannelsData, LiveGroupItem } from "./types";
 import { isMixedHttpStream, useLiveProbe, type LiveProbeStream } from "./useLiveProbe";
 import styles from "./index.module.less";
-
-interface LiveGroupItem {
-  name: string;
-  count: number;
-}
-
-interface LiveChannelsData {
-  groups: LiveGroupItem[];
-  channels: LiveChannelItem[];
-  total: number;
-  totalChannels: number;
-  page: number;
-  pageSize: number;
-  hasMore: boolean;
-}
 
 const ALL_GROUP = "__all__";
 const LIVE_PAGE_SIZE = 80;
@@ -204,13 +184,40 @@ export default function LivePageView() {
     return activeChannel.streams[streamIndex] ?? activeChannel.streams[0];
   }, [activeChannel, streamIndex]);
 
-  const handleSelectChannel = (ch: LiveChannelItem) => {
-    if (ch.key === activeChannel?.key) return;
-    failedStreamsRef.current.clear();
-    setActiveChannel(ch);
-    setStreamIndex(pickInitialStreamIndex(ch.streams));
-    setPlaySeq((n) => n + 1);
-  };
+  const selectChannel = useCallback((ch: LiveChannelItem, scrollToTop = false) => {
+    if (ch.key !== activeChannelRef.current?.key) {
+      failedStreamsRef.current.clear();
+      setActiveChannel(ch);
+      setStreamIndex(pickInitialStreamIndex(ch.streams));
+      setPlaySeq((n) => n + 1);
+    }
+    if (scrollToTop && typeof window !== "undefined" && window.scrollY > 120) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, []);
+
+  const activeListIndex = useMemo(
+    () => channels.findIndex((item) => item.key === activeChannelKey),
+    [channels, activeChannelKey],
+  );
+  const canPrevChannel = activeListIndex > 0;
+  const canNextChannel =
+    channels.length > 0 && (activeListIndex === -1 || activeListIndex < channels.length - 1);
+
+  const handlePrevChannel = useCallback(() => {
+    if (activeListIndex > 0) {
+      selectChannel(channels[activeListIndex - 1]);
+    }
+  }, [activeListIndex, channels, selectChannel]);
+
+  const handleNextChannel = useCallback(() => {
+    if (channels.length === 0) return;
+    if (activeListIndex === -1) {
+      selectChannel(channels[0]);
+    } else if (activeListIndex < channels.length - 1) {
+      selectChannel(channels[activeListIndex + 1]);
+    }
+  }, [activeListIndex, channels, selectChannel]);
 
   const handleSelectStream = (idx: number) => {
     failedStreamsRef.current.delete(idx);
@@ -285,6 +292,10 @@ export default function LivePageView() {
     void loadChannelsPage(page + 1, true, activeGroup, debouncedKeyword);
   }, [activeGroup, debouncedKeyword, hasMore, loadChannelsPage, loading, loadingMore, page]);
 
+  const handleRefresh = useCallback(() => {
+    void loadChannelsPage(1, false, activeGroup, debouncedKeyword);
+  }, [activeGroup, debouncedKeyword, loadChannelsPage]);
+
   const mixedBlocked = currentStream ? isMixedHttpStream(currentStream.url) : false;
 
   return (
@@ -294,171 +305,91 @@ export default function LivePageView() {
           <span className={styles.titleIcon}>
             <VideoCameraOutlined />
           </span>
-          <h1 className={styles.title}>卫视直播</h1>
+          <h1 className={styles.title}>电视直播</h1>
           <Tag className={styles.countTag}>{totalChannels} 个频道</Tag>
         </div>
-        <div className={styles.topActions}>
-          <div className={styles.searchWrap}>
-            <Input
-              allowClear
-              prefix={<SearchOutlined />}
-              placeholder="搜索频道"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-            />
-          </div>
+      </div>
+
+      {loading && totalChannels === 0 ? (
+        <div className={styles.emptyBox}>
+          <Spin size="large" />
+          <span className={styles.loadingHint}>正在加载直播频道...</span>
+        </div>
+      ) : totalChannels === 0 ? (
+        <div className={styles.emptyBox}>
+          <Empty description="暂无可用直播频道" />
           <button
             type="button"
             className={styles.refreshBtn}
-            onClick={() => void loadChannelsPage(1, false, activeGroup, debouncedKeyword)}
+            onClick={handleRefresh}
             disabled={loading}
           >
             <ReloadOutlined spin={loading} />
             <span>刷新</span>
           </button>
         </div>
-      </div>
-
-      <LiveGroupRail
-        totalCount={totalChannels}
-        groups={groups}
-        activeGroup={activeGroup}
-        allGroupKey={ALL_GROUP}
-        onSelect={setActiveGroup}
-      />
-
-      <Spin spinning={loading}>
-        {totalChannels === 0 && !loading ? (
-          <div className={styles.emptyBox}>
-            <Empty description="暂无可用直播频道" />
-          </div>
-        ) : (
-          <div className={styles.workspace}>
-            <section className={styles.playerColumn}>
-              <div className={styles.playerBox}>
-                {currentStream && !mixedBlocked ? (
-                  <VideoPlayer
-                    key={`${activeChannel?.key}-${streamIndex}-${playSeq}-${currentStream.url}`}
-                    src={currentStream.url}
-                    streamType={currentStream.isM3u8 ? "m3u8" : "auto"}
-                    isLive
-                    autoplay
-                    onPlayStart={handlePlayStart}
-                    onError={handleStreamError}
-                  />
-                ) : (
-                  <div className={styles.playerFallback}>
-                    <VideoCameraOutlined className={styles.fallbackIcon} />
-                    <span>{mixedBlocked ? "HTTP 协议流不支持" : "未选择频道"}</span>
-                  </div>
-                )}
-              </div>
-
-              {activeChannel && (
-                <div className={styles.controlCard}>
-                  <div className={styles.controlHeader}>
-                    <div className={styles.channelMeta}>
-                      {activeChannel.logo ? (
-                        <img
-                          src={activeChannel.logo}
-                          alt={activeChannel.name}
-                          className={styles.channelLogo}
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : null}
-                      <div className={styles.channelText}>
-                        <div className={styles.channelName}>{activeChannel.name}</div>
-                        <div className={styles.channelGroup}>{activeChannel.groupName}</div>
-                      </div>
-                    </div>
-
-                    <div className={styles.controlTools}>
-                      <label className={styles.preferSwitchLabel}>
-                        <span>自动优选</span>
-                        <Switch size="small" checked={preferEnabled} onChange={handleTogglePrefer} />
-                      </label>
-                      {activeChannel.streams.some((s) => !isMixedHttpStream(s.url)) && (
-                        <button
-                          type="button"
-                          className={styles.toolBtn}
-                          disabled={isProbing}
-                          onClick={handleManualProbe}
-                        >
-                          <ThunderboltOutlined spin={isProbing} />
-                          <span>{isProbing ? "测速中" : "线路测速"}</span>
-                        </button>
-                      )}
-                      {currentStream && (
-                        <button
-                          type="button"
-                          className={styles.toolBtn}
-                          onClick={handleReconnect}
-                        >
-                          <ReloadOutlined />
-                          <span>重连</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className={styles.streamList}>
-                    {activeChannel.streams.map((st, idx) => {
-                      const probe = probeByIndex[idx];
-                      const testing = probingIndexes.includes(idx) && !probe;
-                      const mixed = isMixedHttpStream(st.url);
-                      const probeLabel = mixed ? "HTTP" : formatProbeLabel(probe, testing);
-                      const isBest =
-                        activeChannel.streams.length > 1 &&
-                        bestIndex === idx &&
-                        probe?.status === "ok";
-                      const badgeToneClass = mixed
-                        ? styles.badgeBad
-                        : isBest
-                          ? styles.badgeBest
-                          : probe?.status === "ok"
-                            ? styles.badgeOk
-                            : probe?.status === "timeout" || probe?.status === "unreachable"
-                              ? styles.badgeBad
-                              : styles.badgePending;
-
-                      return (
-                        <button
-                          key={`${st.sourceId}-${st.url}-${idx}`}
-                          type="button"
-                          className={`${styles.streamBtn} ${idx === streamIndex ? styles.streamBtnActive : ""}`}
-                          onClick={() => handleSelectStream(idx)}
-                          title={st.sourceName}
-                        >
-                          <span>线路 {idx + 1}</span>
-                          {probeLabel ? (
-                            <span className={`${styles.streamBadge} ${badgeToneClass}`}>
-                              {probeLabel}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
+      ) : (
+        <>
+          <div className={styles.stage}>
+            <div className={styles.playerBox}>
+              {currentStream && !mixedBlocked ? (
+                <VideoPlayer
+                  key={`${activeChannel?.key}-${streamIndex}-${playSeq}-${currentStream.url}`}
+                  src={currentStream.url}
+                  streamType={currentStream.isM3u8 ? "m3u8" : "auto"}
+                  isLive
+                  autoplay
+                  onPlayStart={handlePlayStart}
+                  onError={handleStreamError}
+                />
+              ) : (
+                <div className={styles.playerFallback}>
+                  <VideoCameraOutlined className={styles.fallbackIcon} />
+                  <span>{mixedBlocked ? "HTTP 协议流不支持" : "未选择频道"}</span>
                 </div>
               )}
-            </section>
+            </div>
 
-            <LiveChannelSidebar
-              channels={channels}
-              totalCount={filteredTotal}
-              activeChannelKey={activeChannelKey}
-              loading={loading}
-              loadingMore={loadingMore}
-              hasMore={hasMore}
-              scrollResetKey={`${activeGroup}::${debouncedKeyword}`}
-              onSelect={handleSelectChannel}
-              onLoadMore={handleLoadMore}
+            <LiveControlPanel
+              activeChannel={activeChannel}
+              currentStream={currentStream}
+              streamIndex={streamIndex}
+              preferEnabled={preferEnabled}
+              isProbing={isProbing}
+              probingIndexes={probingIndexes}
+              probeByIndex={probeByIndex}
+              bestIndex={bestIndex}
+              canPrevChannel={canPrevChannel}
+              canNextChannel={canNextChannel}
+              onPrevChannel={handlePrevChannel}
+              onNextChannel={handleNextChannel}
+              onSelectStream={handleSelectStream}
+              onTogglePrefer={handleTogglePrefer}
+              onManualProbe={handleManualProbe}
+              onReconnect={handleReconnect}
             />
           </div>
-        )}
-      </Spin>
+
+          <LiveChannelGrid
+            totalChannels={totalChannels}
+            filteredTotal={filteredTotal}
+            groups={groups}
+            activeGroup={activeGroup}
+            allGroupKey={ALL_GROUP}
+            channels={channels}
+            activeChannelKey={activeChannelKey}
+            keyword={keyword}
+            loading={loading}
+            loadingMore={loadingMore}
+            hasMore={hasMore}
+            onSelectGroup={setActiveGroup}
+            onKeywordChange={setKeyword}
+            onRefresh={handleRefresh}
+            onSelectChannel={(ch) => selectChannel(ch, true)}
+            onLoadMore={handleLoadMore}
+          />
+        </>
+      )}
     </div>
   );
 }

@@ -455,8 +455,8 @@ export default function Header({ navList }: { navList: NavItem[] }) {
                 type="button"
                 className={`${styles.liveBtn} ${isLiveActive ? styles.active : ""}`}
                 onClick={navigateToLive}
-                title="卫视直播"
-                aria-label="打开卫视直播"
+                title="电视直播"
+                aria-label="打开电视直播"
               >
                 <VideoCameraOutlined className={styles.liveIcon} />
                 <span className={styles.liveText}>直播</span>

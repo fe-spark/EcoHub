@@ -1,0 +1,329 @@
+.panelWrapper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  border-radius: 16px;
+  background: var(--public-surface-1);
+  border: 1px solid var(--public-border-1);
+  box-shadow: var(--public-shadow-md);
+  overflow: hidden;
+}
+
+.panelHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--public-border-1);
+  flex-shrink: 0;
+}
+
+.channelIdentity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.channelLogo,
+.logoFallback {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  background: var(--public-surface-2);
+  border: 1px solid var(--public-border-1);
+}
+
+.channelLogo {
+  object-fit: contain;
+  padding: 3px;
+}
+
+.logoFallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  color: var(--primary-color);
+}
+
+.channelMeta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.channelTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.liveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary-color);
+  box-shadow: 0 0 8px rgba(var(--primary-color-rgb), 0.65);
+  flex-shrink: 0;
+}
+
+.channelName {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--public-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channelSubRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.groupBadge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary-color);
+  background: rgba(var(--primary-color-rgb), 0.12);
+  white-space: nowrap;
+}
+
+.streamCountText {
+  font-size: 12px;
+  color: var(--public-text-4);
+}
+
+.quickNav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.navBtn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--public-border-2);
+  background: var(--public-surface-2);
+  color: var(--public-text-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.18s ease;
+
+  &:hover:not(:disabled) {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+.probeToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px 8px;
+  flex-shrink: 0;
+}
+
+.sectionLabel {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--public-text-1);
+}
+
+.probeActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.preferLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--public-text-3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.probeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--public-border-2);
+  background: var(--public-surface-2);
+  color: var(--public-text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+
+  &:hover:not(:disabled) {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.streamScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.streamCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--public-border-1);
+  background: var(--public-surface-2);
+  color: var(--public-text-2);
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.18s ease;
+
+  &:hover {
+    border-color: var(--primary-color);
+    color: var(--public-text-1);
+  }
+}
+
+.streamCardActive {
+  background: rgba(var(--primary-color-rgb), 0.14);
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.streamCardMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.streamIndex {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.streamSource {
+  font-size: 11px;
+  color: var(--public-text-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.streamBadge,
+.activeTag {
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.activeTag {
+  color: var(--primary-color);
+}
+
+.badgeBest {
+  color: #52c41a;
+}
+
+.badgeOk {
+  color: var(--primary-color);
+}
+
+.badgeBad,
+.badgePending {
+  color: var(--public-text-5);
+  font-weight: 500;
+}
+
+.emptyPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--public-text-4);
+  font-size: 13px;
+}
+
+.emptyIcon {
+  font-size: 28px;
+  color: var(--public-text-5);
+}
+
+@media (max-width: 1024px) {
+  .panelWrapper {
+    height: auto;
+  }
+
+  .panel {
+    position: relative;
+    inset: auto;
+    height: auto;
+  }
+
+  .streamScroll {
+    max-height: 240px;
+  }
+}
