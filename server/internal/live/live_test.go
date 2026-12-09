@@ -241,21 +241,21 @@ func TestLiveService_TruncatesOverlongFieldsAndPaginates(t *testing.T) {
 	}
 
 	// 验证分页与筛选
-	page1, err := LiveSvc.GetPublicChannelsPage("", "", 1, 2)
+	page1, err := LiveSvc.GetPublicChannelsPage("", "", 1, 2, false)
 	if err != nil {
 		t.Fatalf("GetPublicChannelsPage p1: %v", err)
 	}
 	if page1.Total != 3 || page1.TotalChannels != 3 || len(page1.Channels) != 2 || !page1.HasMore {
 		t.Fatalf("unexpected page1: %+v", page1)
 	}
-	page2, err := LiveSvc.GetPublicChannelsPage("", "", 2, 2)
+	page2, err := LiveSvc.GetPublicChannelsPage("", "", 2, 2, false)
 	if err != nil {
 		t.Fatalf("GetPublicChannelsPage p2: %v", err)
 	}
 	if len(page2.Channels) != 1 || page2.HasMore {
 		t.Fatalf("unexpected page2: %+v", page2)
 	}
-	filtered, err := LiveSvc.GetPublicChannelsPage("", "cctv", 1, 10)
+	filtered, err := LiveSvc.GetPublicChannelsPage("", "cctv", 1, 10, false)
 	if err != nil {
 		t.Fatalf("GetPublicChannelsPage filter: %v", err)
 	}
@@ -364,7 +364,7 @@ func TestLiveService_ParserEdgeCasesTXTSanitizeCursorAndMediaProxy(t *testing.T)
 		t.Fatalf("expected 541 channels, got %d", src.ChannelCount)
 	}
 
-	page1, err := LiveSvc.GetPublicChannelsPage("", "", 1, 10)
+	page1, err := LiveSvc.GetPublicChannelsPage("", "", 1, 10, false)
 	if err != nil {
 		t.Fatalf("GetPublicChannelsPage: %v", err)
 	}
@@ -386,7 +386,7 @@ func TestLiveService_ParserEdgeCasesTXTSanitizeCursorAndMediaProxy(t *testing.T)
 		Enabled:  true,
 		Template: "https://cdn-proxy.example/img?url={url}",
 	}, "https://hub.example")
-	pageWithProxy, err := LiveSvc.GetPublicChannelsPage("", "BBC", 1, 10)
+	pageWithProxy, err := LiveSvc.GetPublicChannelsPage("", "BBC", 1, 10, false)
 	if err != nil || len(pageWithProxy.Channels) != 1 {
 		t.Fatalf("GetPublicChannelsPage BBC: err=%v len=%d", err, len(pageWithProxy.Channels))
 	}
@@ -456,5 +456,56 @@ func TestLiveService_SaveSourceEnabledToggle(t *testing.T) {
 	}
 	if reloaded.Enabled {
 		t.Fatalf("expected edited disabled source to stay false in DB, got true")
+	}
+}
+
+func TestLiveService_HTTPSOnlyFilteringPreservesProvide(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	_, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
+		Name: "混合协议源",
+		Kind: model.LiveSourceKindManual,
+		Content: strings.Join([]string{
+			"央视,#genre#",
+			"CCTV1,http://plain.example/cctv1.m3u8#https://tls.example/cctv1.m3u8",
+			"CCTV11,http://plain.example/cctv11.m3u8",
+			"地方,#genre#",
+			"北京卫视,http://plain.example/btv.m3u8",
+		}, "\n"),
+		Enabled: true,
+		Sort:    1,
+	})
+	if err != nil || warn != "" {
+		t.Fatalf("SaveSource failed: err=%v warn=%s", err, warn)
+	}
+
+	// HTTP 部署环境不过滤：保留全部 3 个频道、2 个分组及 http:// 线路
+	httpPage, err := LiveSvc.GetPublicChannelsPage("", "", 1, 10, false)
+	if err != nil {
+		t.Fatalf("GetPublicChannelsPage http: %v", err)
+	}
+	if httpPage.TotalChannels != 3 || len(httpPage.Groups) != 2 || len(httpPage.Channels[0].Streams) != 2 {
+		t.Fatalf("expected unfiltered HTTP payload, got %+v", httpPage)
+	}
+
+	// HTTPS 部署环境自动过滤：仅保留 CCTV1 的 https 线路，纯 http 的 CCTV11 与空分组“地方”被移除
+	httpsPage, err := LiveSvc.GetPublicChannelsPage("", "", 1, 10, true)
+	if err != nil {
+		t.Fatalf("GetPublicChannelsPage https: %v", err)
+	}
+	if httpsPage.TotalChannels != 1 || len(httpsPage.Channels) != 1 || len(httpsPage.Groups) != 1 {
+		t.Fatalf("expected 1 filtered channel and 1 group, got %+v", httpsPage)
+	}
+	if httpsPage.Groups[0].Name != "央视" || httpsPage.Groups[0].Count != 1 {
+		t.Fatalf("unexpected group stats after https filter: %+v", httpsPage.Groups)
+	}
+	if len(httpsPage.Channels[0].Streams) != 1 || httpsPage.Channels[0].Streams[0].URL != "https://tls.example/cctv1.m3u8" {
+		t.Fatalf("expected only https stream left, got %+v", httpsPage.Channels[0].Streams)
+	}
+
+	// 订阅接口与底层缓存不受 HTTPS 过滤影响，TVBox 仍能拿到全部 http:// 与 https:// 线路
+	m3uOut, err := LiveSvc.BuildProvideLiveText("m3u")
+	if err != nil || !strings.Contains(m3uOut, "http://plain.example/cctv11.m3u8") || !strings.Contains(m3uOut, "http://plain.example/btv.m3u8") {
+		t.Fatalf("expected provide M3U to retain all http streams, err=%v out=%s", err, m3uOut)
 	}
 }

@@ -121,11 +121,14 @@ export default function LivePageView() {
         setLoading(true);
       }
       try {
+        const httpsOnly =
+          typeof window !== "undefined" && window.location.protocol === "https:" ? "1" : "0";
         const resp = await ApiGet<LiveChannelsData>("/live/channels", {
           group: groupFilter === ALL_GROUP ? "" : groupFilter,
           keyword: keywordFilter,
           page: targetPage,
           pageSize: LIVE_PAGE_SIZE,
+          httpsOnly,
         });
         if (seq !== requestSeqRef.current) return;
         if (resp.code === 0 && resp.data) {

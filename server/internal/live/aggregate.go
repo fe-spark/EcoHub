@@ -171,11 +171,15 @@ func (s *LiveService) GetPublicChannels() (model.LiveChannelsPayload, error) {
 	return res.payload, nil
 }
 
-// GetPublicChannelsPage 按分组、关键词和页码返回分页后的前台直播频道列表
-func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSize int) (model.LiveChannelsPagePayload, error) {
+// GetPublicChannelsPage 按分组、关键词和页码返回分页后的前台直播频道列表；
+// httpsOnly 为 true 时仅保留非明文 http:// 线路（用于 HTTPS 部署环境避免浏览器混合内容拦截）。
+func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSize int, httpsOnly bool) (model.LiveChannelsPagePayload, error) {
 	payload, err := s.GetPublicChannels()
 	if err != nil {
 		return model.LiveChannelsPagePayload{}, err
+	}
+	if httpsOnly {
+		payload = filterChannelsForHTTPS(payload)
 	}
 	if page < 1 {
 		page = 1
@@ -241,6 +245,47 @@ func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSiz
 		PageSize:      pageSize,
 		HasMore:       end < total,
 	}, nil
+}
+
+func isPlainHTTPStreamURL(raw string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "http://")
+}
+
+func filterChannelsForHTTPS(payload model.LiveChannelsPayload) model.LiveChannelsPayload {
+	if len(payload.Channels) == 0 {
+		return payload
+	}
+	channels := make([]model.LiveChannelVO, 0, len(payload.Channels))
+	groupCount := make(map[string]int, len(payload.Groups))
+	for _, ch := range payload.Channels {
+		allowed := make([]model.LiveStreamVO, 0, len(ch.Streams))
+		for _, st := range ch.Streams {
+			if isPlainHTTPStreamURL(st.URL) {
+				continue
+			}
+			allowed = append(allowed, st)
+		}
+		if len(allowed) == 0 {
+			continue
+		}
+		chCopy := ch
+		chCopy.Streams = allowed
+		channels = append(channels, chCopy)
+		groupCount[ch.GroupName]++
+	}
+	groups := make([]model.LiveGroupVO, 0, len(payload.Groups))
+	for _, grp := range payload.Groups {
+		if cnt := groupCount[grp.Name]; cnt > 0 {
+			groups = append(groups, model.LiveGroupVO{
+				Name:  grp.Name,
+				Count: cnt,
+			})
+		}
+	}
+	return model.LiveChannelsPayload{
+		Groups:   groups,
+		Channels: channels,
+	}
 }
 
 func buildPublicChannelsFromDB() (model.LiveChannelsPayload, error) {

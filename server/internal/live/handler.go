@@ -8,6 +8,7 @@ import (
 
 	"server/internal/model"
 	"server/internal/model/dto"
+	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -22,12 +23,41 @@ func (h *LiveHandler) GetPublicChannels(c *gin.Context) {
 	keyword := c.Query("keyword")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", strconv.Itoa(defaultLivePageSize)))
-	payload, err := LiveSvc.GetPublicChannelsPage(group, keyword, page, pageSize)
+	httpsOnly := resolveLiveHTTPSOnly(c)
+	payload, err := LiveSvc.GetPublicChannelsPage(group, keyword, page, pageSize, httpsOnly)
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}
 	dto.Success(payload, "获取直播频道成功", c)
+}
+
+func resolveLiveHTTPSOnly(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Query("httpsOnly"))) {
+	case "1", "true", "yes":
+		return true
+	case "0", "false", "no":
+		return false
+	}
+	if c.Request == nil {
+		return false
+	}
+	if c.Request.TLS != nil {
+		return true
+	}
+	if utils.IsTrustedForwardedPeer(c.Request.RemoteAddr) {
+		proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
+		if i := strings.IndexByte(proto, ','); i >= 0 {
+			proto = strings.TrimSpace(proto[:i])
+		}
+		if strings.EqualFold(proto, "https") {
+			return true
+		}
+	}
+	return false
 }
 
 // HandleProvideLive 订阅接口：输出 TVBox TXT 或 M3U 格式直播源
