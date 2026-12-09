@@ -169,7 +169,7 @@ func parseM3U(raw string) []ParsedChannel {
 		}
 
 		if pending != nil {
-			streamURL := cleanStreamToken(line)
+			streamURL := strings.TrimSpace(line)
 			if IsAllowedStreamURL(streamURL) {
 				name := strings.TrimSpace(pending.name)
 				if name == "" {
@@ -227,8 +227,7 @@ func parseTXT(raw string) []ParsedChannel {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if strings.HasSuffix(line, ",#genre#") {
-			grp := strings.TrimSpace(strings.TrimSuffix(line, ",#genre#"))
+		if grp, ok := parseTXTGenreHeader(line); ok {
 			if grp != "" {
 				currentGroup = grp
 			}
@@ -263,13 +262,27 @@ func parseTXT(raw string) []ParsedChannel {
 	return out
 }
 
+func parseTXTGenreHeader(line string) (string, bool) {
+	commaIdx := strings.LastIndex(line, ",")
+	if commaIdx < 0 {
+		return "", false
+	}
+	if !strings.EqualFold(strings.TrimSpace(line[commaIdx+1:]), "#genre#") {
+		return "", false
+	}
+	return strings.TrimSpace(line[:commaIdx]), true
+}
+
 func cleanStreamToken(raw string) string {
 	s := strings.TrimSpace(raw)
-	if idx := strings.Index(s, "$"); idx > 0 {
-		// 兼容 TVBox 常见 "http://.../index.m3u8$高清" 写法
-		candidate := strings.TrimSpace(s[:idx])
-		if IsAllowedStreamURL(candidate) {
-			return candidate
+	if idx := strings.LastIndex(s, "$"); idx > 0 {
+		// 兼容 TVBox TXT "http://.../index.m3u8$高清" 写法，同时避免误截断 URL 路径或查询参数中的 $
+		suffix := strings.TrimSpace(s[idx+1:])
+		if !strings.ContainsAny(suffix, "/?&=:") {
+			candidate := strings.TrimSpace(s[:idx])
+			if IsAllowedStreamURL(candidate) {
+				return candidate
+			}
 		}
 	}
 	return s

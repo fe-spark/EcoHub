@@ -10,6 +10,7 @@ import (
 
 	"server/internal/config"
 	"server/internal/infra/db"
+	"server/internal/mediaproxy"
 	"server/internal/model"
 
 	"github.com/alicebob/miniredis/v2"
@@ -313,5 +314,90 @@ func TestLiveService_CacheDropPreventsStaleWriteback(t *testing.T) {
 	}
 	if LiveSvc.HasEnabledChannels() {
 		t.Fatalf("expected HasEnabledChannels=false after deleting only source")
+	}
+}
+
+func TestLiveService_ParserEdgeCasesTXTSanitizeCursorAndMediaProxy(t *testing.T) {
+	setupLiveTestEnv(t)
+	mediaproxy.UpdateMediaProxyRuntime(model.MediaProxyConfig{Enabled: false}, "https://hub.example")
+	t.Cleanup(func() {
+		mediaproxy.InvalidateMediaProxyMemoryCache()
+	})
+
+	// 1. M3U 保留 URL 中的 $，允许频道名含逗号；TXT 支持 #GENRE# 与带空格的 , #genre#
+	parsedM3U := ParsePlaylist(
+		"#EXTM3U\n#EXTINF:-1 tvg-logo=\"https://img.example/bbc.png\" group-title=\"新闻, 资讯\",BBC, News\nhttps://cdn.example/live.m3u8?auth=a$b\n",
+		model.LiveSourceKindM3U,
+	)
+	if len(parsedM3U) != 1 || parsedM3U[0].StreamURL != "https://cdn.example/live.m3u8?auth=a$b" {
+		t.Fatalf("M3U 不应截断 URL 中的 $: %+v", parsedM3U)
+	}
+
+	parsedTXT := ParsePlaylist(
+		"央视频道, #GENRE#\nCCTV1,https://a.example/a$b/live.m3u8$高清\n",
+		model.LiveSourceKindTXT,
+	)
+	if len(parsedTXT) != 1 || parsedTXT[0].GroupName != "央视频道" || parsedTXT[0].StreamURL != "https://a.example/a$b/live.m3u8" {
+		t.Fatalf("TXT 解析 #GENRE# 或 $ 后缀异常: %+v", parsedTXT)
+	}
+
+	// 2. 写入含逗号频道名的 M3U 记录 + 超 500 条频道验证游标跨批读取不漏不重
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n")
+	b.WriteString("#EXTINF:-1 tvg-logo=\"https://img.example/bbc.png\" group-title=\"新闻, 资讯\",BBC, News\n")
+	b.WriteString("https://cdn.example/live.m3u8?auth=a$b\n")
+	for i := 1; i <= 540; i++ {
+		fmt.Fprintf(&b, "#EXTINF:-1 group-title=\"测试组\",频道%d\nhttps://cdn.example/ch/%d.m3u8\n", i, i)
+	}
+
+	src, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
+		Name:    "大批量手动源",
+		Kind:    model.LiveSourceKindManual,
+		Content: b.String(),
+		Enabled: true,
+		Sort:    1,
+	})
+	if err != nil || warn != "" {
+		t.Fatalf("SaveSource failed: err=%v warn=%s", err, warn)
+	}
+	if src.ChannelCount != 541 {
+		t.Fatalf("expected 541 channels, got %d", src.ChannelCount)
+	}
+
+	page1, err := LiveSvc.GetPublicChannelsPage("", "", 1, 10)
+	if err != nil {
+		t.Fatalf("GetPublicChannelsPage: %v", err)
+	}
+	if page1.TotalChannels != 541 {
+		t.Fatalf("expected TotalChannels=541 across cursor batches, got %d", page1.TotalChannels)
+	}
+
+	// 3. TXT 导出必须清洗分组与频道名中的逗号，避免断行/断链
+	txtOut, err := LiveSvc.BuildProvideLiveText("txt")
+	if err != nil {
+		t.Fatalf("BuildProvideLiveText txt: %v", err)
+	}
+	if !strings.Contains(txtOut, "新闻， 资讯,#genre#\nBBC， News,https://cdn.example/live.m3u8?auth=a$b\n") {
+		t.Fatalf("TXT 输出未正确替换逗号: %s", txtOut[:min(len(txtOut), 300)])
+	}
+
+	// 4. 开启媒体反代后，无需清直播缓存即可在分页与 M3U 导出中动态生效
+	mediaproxy.UpdateMediaProxyRuntime(model.MediaProxyConfig{
+		Enabled:  true,
+		Template: "https://cdn-proxy.example/img?url={url}",
+	}, "https://hub.example")
+	pageWithProxy, err := LiveSvc.GetPublicChannelsPage("", "BBC", 1, 10)
+	if err != nil || len(pageWithProxy.Channels) != 1 {
+		t.Fatalf("GetPublicChannelsPage BBC: err=%v len=%d", err, len(pageWithProxy.Channels))
+	}
+	if !strings.HasPrefix(pageWithProxy.Channels[0].Logo, "https://cdn-proxy.example/img?url=") {
+		t.Fatalf("expected dynamic wrapped logo after media proxy toggle, got %s", pageWithProxy.Channels[0].Logo)
+	}
+	m3uOut, err := LiveSvc.BuildProvideLiveText("m3u")
+	if err != nil {
+		t.Fatalf("BuildProvideLiveText m3u: %v", err)
+	}
+	if !strings.Contains(m3uOut, "https://cdn-proxy.example/img?url=") {
+		t.Fatalf("expected M3U logo to use updated media proxy")
 	}
 }

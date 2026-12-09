@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -283,11 +284,11 @@ func TestProvideService_GetTVBoxConfig_InjectsLivesWhenEnabled(t *testing.T) {
 		t.Fatalf("未配置直播源时不应下发 lives 字段")
 	}
 
-	// 添加直播源后自动注入 lives，并携带私有化 key
+	// 添加直播源后自动注入传统 TVBox（group: redirect + proxy://do=live）结构 lives，体积固定轻量且携带 key
 	if _, warn, err := live.LiveSvc.SaveSource(model.LiveSourceSaveReq{
 		Name:    "卫视源",
 		Kind:    model.LiveSourceKindManual,
-		Content: "卫视频道,#genre#\n湖南卫视,https://live.example/hn.m3u8",
+		Content: "卫视频道,#genre#\n湖南卫视,https://live.example/hn1.m3u8#https://live.example/hn2.m3u8",
 		Enabled: true,
 	}); err != nil || warn != "" {
 		t.Fatalf("SaveSource failed: err=%v warn=%s", err, warn)
@@ -306,9 +307,19 @@ func TestProvideService_GetTVBoxConfig_InjectsLivesWhenEnabled(t *testing.T) {
 	}
 	lives, ok := cfgWithLive["lives"].([]map[string]any)
 	if !ok || len(lives) != 1 {
-		t.Fatalf("期望注入 1 条 lives 配置, 实际: %#v", cfgWithLive["lives"])
+		t.Fatalf("期望注入 1 条 redirect lives 配置, 实际: %#v", cfgWithLive["lives"])
 	}
-	if lives[0]["url"] != "https://hub.example/api/provide/live?key=secret123" {
-		t.Fatalf("unexpected live url: %v", lives[0]["url"])
+	if lives[0]["group"] != "redirect" {
+		t.Fatalf("expected group redirect, got %v", lives[0]["group"])
+	}
+	channels, ok := lives[0]["channels"].([]map[string]any)
+	if !ok || len(channels) != 1 || channels[0]["name"] != "live" {
+		t.Fatalf("unexpected channels: %#v", lives[0]["channels"])
+	}
+	urls, _ := channels[0]["urls"].([]string)
+	wantExt := base64.StdEncoding.EncodeToString([]byte("https://hub.example/api/provide/live?key=secret123"))
+	wantURL := "proxy://do=live&type=txt&ext=" + wantExt
+	if len(urls) != 1 || urls[0] != wantURL {
+		t.Fatalf("unexpected channel urls: got=%#v want=%s", channels[0]["urls"], wantURL)
 	}
 }

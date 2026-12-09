@@ -18,7 +18,6 @@ import (
 const (
 	defaultLivePageSize = 80
 	maxLivePageSize     = 200
-	liveDBBatchSize     = 500
 )
 
 type liveBuildResult struct {
@@ -147,32 +146,29 @@ func (s *LiveService) GetPublicChannels() (model.LiveChannelsPayload, error) {
 		return cached, nil
 	}
 
-	const maxBuildRetries = 2
-	for attempt := 0; attempt < maxBuildRetries; attempt++ {
-		val, err, _ := liveSfGroup.Do("public-channels", func() (any, error) {
-			verBefore := liveCacheVer.Load()
-			if snap, ok := loadLiveMemCache(); ok {
-				return liveBuildResult{payload: snap}, nil
-			}
-			if cached, ok := readLiveRedisCache(); ok {
-				return liveBuildResult{payload: cached}, nil
-			}
-			payload, buildErr := buildPublicChannelsFromDB()
-			if buildErr != nil {
-				return liveBuildResult{}, buildErr
-			}
-			stale := storeLiveCacheIfCurrent(verBefore, payload)
-			return liveBuildResult{payload: payload, stale: stale}, nil
-		})
-		if err != nil {
-			return model.LiveChannelsPayload{}, err
+	val, err, _ := liveSfGroup.Do("public-channels", func() (any, error) {
+		verBefore := liveCacheVer.Load()
+		if snap, ok := loadLiveMemCache(); ok {
+			return liveBuildResult{payload: snap}, nil
 		}
-		res := val.(liveBuildResult)
-		if !res.stale {
-			return res.payload, nil
+		if cached, ok := readLiveRedisCache(); ok {
+			return liveBuildResult{payload: cached}, nil
 		}
+		payload, buildErr := buildPublicChannelsFromDB()
+		if buildErr != nil {
+			return liveBuildResult{}, buildErr
+		}
+		stale := storeLiveCacheIfCurrent(verBefore, payload)
+		return liveBuildResult{payload: payload, stale: stale}, nil
+	})
+	if err != nil {
+		return model.LiveChannelsPayload{}, err
 	}
-	return buildPublicChannelsFromDB()
+	res := val.(liveBuildResult)
+	if res.stale {
+		return buildPublicChannelsFromDB()
+	}
+	return res.payload, nil
 }
 
 // GetPublicChannelsPage 按分组、关键词和页码返回分页后的前台直播频道列表
@@ -227,6 +223,9 @@ func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSiz
 
 	pageItems := make([]model.LiveChannelVO, end-start)
 	copy(pageItems, matched[start:end])
+	for i := range pageItems {
+		pageItems[i].Logo = mediaproxy.WrapMediaURL(pageItems[i].Logo)
+	}
 
 	groups := payload.Groups
 	if groups == nil {
@@ -260,7 +259,7 @@ func buildPublicChannelsFromDB() (model.LiveChannelsPayload, error) {
 		return empty, nil
 	}
 
-	// 按源配置的优先级分批读取并归并同名频道，避免全表一次性读入内存
+	// 按源配置的优先级逐源读取并归并同名频道
 	channelIdxByKey := make(map[string]int, 128)
 	streamSeen := make(map[string]map[string]struct{}, 128)
 	channels := make([]model.LiveChannelVO, 0, 128)
@@ -268,82 +267,69 @@ func buildPublicChannelsFromDB() (model.LiveChannelsPayload, error) {
 	groupOrder := make([]string, 0, 16)
 
 	for _, src := range sources {
-		offset := 0
-		for {
-			var batch []model.LiveChannel
-			if err := db.Mdb.
-				Select("id, group_name, name, norm_name, logo, tvg_id, stream_url").
-				Where("source_id = ? AND enabled = ?", src.ID, true).
-				Order("sort asc, id asc").
-				Limit(liveDBBatchSize).
-				Offset(offset).
-				Find(&batch).Error; err != nil {
-				if isMissingLiveTableErr(err) {
-					return empty, nil
-				}
-				return empty, err
+		var rows []model.LiveChannel
+		if err := db.Mdb.
+			Select("group_name, name, norm_name, logo, tvg_id, stream_url").
+			Where("source_id = ? AND enabled = ?", src.ID, true).
+			Order("sort asc, id asc").
+			Find(&rows).Error; err != nil {
+			if isMissingLiveTableErr(err) {
+				return empty, nil
 			}
-			if len(batch) == 0 {
-				break
+			return empty, err
+		}
+
+		for _, ch := range rows {
+			norm := ch.NormName
+			if norm == "" {
+				norm = NormalizeChannelName(ch.Name)
+			}
+			if norm == "" {
+				norm = ch.Name
+			}
+			group := strings.TrimSpace(ch.GroupName)
+			if group == "" {
+				group = defaultLiveGroup
 			}
 
-			for _, ch := range batch {
-				norm := ch.NormName
-				if norm == "" {
-					norm = NormalizeChannelName(ch.Name)
-				}
-				if norm == "" {
-					norm = ch.Name
-				}
-				group := strings.TrimSpace(ch.GroupName)
-				if group == "" {
-					group = defaultLiveGroup
-				}
-
-				// 同归并键跨分组归入首次出现分组，避免同一卫视在不同源分入不同组被拆散
-				key := norm
-				idx, exists := channelIdxByKey[key]
-				if !exists {
-					idx = len(channels)
-					channelIdxByKey[key] = idx
-					streamSeen[key] = make(map[string]struct{}, 2)
-					channels = append(channels, model.LiveChannelVO{
-						Key:       key,
-						GroupName: group,
-						Name:      ch.Name,
-						Logo:      mediaproxy.WrapMediaURL(ch.Logo),
-						TvgID:     ch.TvgID,
-						Streams:   []model.LiveStreamVO{},
-					})
-					if _, seenGroup := groupCount[group]; !seenGroup {
-						groupOrder = append(groupOrder, group)
-					}
-					groupCount[group]++
-				} else {
-					if channels[idx].Logo == "" && ch.Logo != "" {
-						channels[idx].Logo = mediaproxy.WrapMediaURL(ch.Logo)
-					}
-					if channels[idx].TvgID == "" && ch.TvgID != "" {
-						channels[idx].TvgID = ch.TvgID
-					}
-				}
-
-				if _, dupURL := streamSeen[key][ch.StreamURL]; dupURL {
-					continue
-				}
-				streamSeen[key][ch.StreamURL] = struct{}{}
-				channels[idx].Streams = append(channels[idx].Streams, model.LiveStreamVO{
-					SourceID:   src.ID,
-					SourceName: src.Name,
-					URL:        ch.StreamURL,
-					IsM3u8:     IsLikelyM3U8(ch.StreamURL),
+			// 同归并键跨分组归入首次出现分组，避免同一卫视在不同源分入不同组被拆散
+			key := norm
+			idx, exists := channelIdxByKey[key]
+			if !exists {
+				idx = len(channels)
+				channelIdxByKey[key] = idx
+				streamSeen[key] = make(map[string]struct{}, 2)
+				channels = append(channels, model.LiveChannelVO{
+					Key:       key,
+					GroupName: group,
+					Name:      ch.Name,
+					Logo:      strings.TrimSpace(ch.Logo),
+					TvgID:     ch.TvgID,
+					Streams:   []model.LiveStreamVO{},
 				})
+				if _, seenGroup := groupCount[group]; !seenGroup {
+					groupOrder = append(groupOrder, group)
+				}
+				groupCount[group]++
+			} else {
+				if channels[idx].Logo == "" && ch.Logo != "" {
+					channels[idx].Logo = strings.TrimSpace(ch.Logo)
+				}
+				if channels[idx].TvgID == "" && ch.TvgID != "" {
+					channels[idx].TvgID = ch.TvgID
+				}
 			}
 
-			if len(batch) < liveDBBatchSize {
-				break
+			if _, dupURL := streamSeen[key][ch.StreamURL]; dupURL {
+				continue
 			}
-			offset += len(batch)
+			streamSeen[key][ch.StreamURL] = struct{}{}
+			channels[idx].Streams = append(channels[idx].Streams, model.LiveStreamVO{
+				SourceID:   src.ID,
+				SourceName: src.Name,
+				URL:        ch.StreamURL,
+				IsM3u8:     IsLikelyM3U8(ch.StreamURL),
+			})
 		}
 	}
 
@@ -398,21 +384,28 @@ func (s *LiveService) WriteProvideLiveText(w io.Writer, format string) error {
 	return writeProvideLivePayload(w, payload, format)
 }
 
+var (
+	lineBreakReplacer = strings.NewReplacer("\r", " ", "\n", " ")
+	txtFieldReplacer  = strings.NewReplacer("\r", " ", "\n", " ", ",", "，")
+)
+
 func writeProvideLivePayload(w io.Writer, payload model.LiveChannelsPayload, format string) error {
 	if strings.EqualFold(strings.TrimSpace(format), model.LiveSourceKindM3U) {
 		if _, err := io.WriteString(w, "#EXTM3U\n"); err != nil {
 			return err
 		}
 		for _, ch := range payload.Channels {
+			displayName := strings.TrimSpace(lineBreakReplacer.Replace(ch.Name))
+			wrappedLogo := mediaproxy.WrapMediaURL(ch.Logo)
 			for _, st := range ch.Streams {
 				if _, err := fmt.Fprintf(
 					w,
 					"#EXTINF:-1 tvg-id=%q tvg-name=%q tvg-logo=%q group-title=%q,%s\n%s\n",
-					ch.TvgID,
-					ch.Name,
-					ch.Logo,
-					ch.GroupName,
-					ch.Name,
+					strings.TrimSpace(lineBreakReplacer.Replace(ch.TvgID)),
+					displayName,
+					wrappedLogo,
+					strings.TrimSpace(lineBreakReplacer.Replace(ch.GroupName)),
+					displayName,
 					st.URL,
 				); err != nil {
 					return err
@@ -432,12 +425,13 @@ func writeProvideLivePayload(w io.Writer, payload model.LiveChannelsPayload, for
 				return err
 			}
 		}
-		if _, err := fmt.Fprintf(w, "%s,#genre#\n", grp.Name); err != nil {
+		if _, err := fmt.Fprintf(w, "%s,#genre#\n", strings.TrimSpace(txtFieldReplacer.Replace(grp.Name))); err != nil {
 			return err
 		}
 		for _, ch := range channelsByGroup[grp.Name] {
+			safeName := strings.TrimSpace(txtFieldReplacer.Replace(ch.Name))
 			for _, st := range ch.Streams {
-				if _, err := fmt.Fprintf(w, "%s,%s\n", ch.Name, st.URL); err != nil {
+				if _, err := fmt.Fprintf(w, "%s,%s\n", safeName, st.URL); err != nil {
 					return err
 				}
 			}
