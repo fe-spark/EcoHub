@@ -18,7 +18,7 @@ import { resolveDanmakuSettings, type DanmakuSettings } from "./danmakuSettings"
 import DanmakuControls, { type DanmakuPopoverKind } from "./DanmakuControls";
 import DanmakuCandidatePanel from "./DanmakuCandidatePanel";
 import { readAdFilterEnabled } from "@/lib/playAdFilterSettings";
-import { attachHlsStream, type HlsStreamController } from "./hlsPlayback";
+import { attachM3u8Stream, type HlsStreamController } from "./hlsPlayback";
 import { createAdFilterSettingItem } from "./adFilterSetting";
 import { createAdFilterToast, type AdFilterToastController } from "./adFilterToast";
 import styles from "./index.module.less";
@@ -167,51 +167,37 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
           // Artplayer 通过 setTimeout(0) 异步调用 customType 且销毁时不检查 isDestroy，
           // 若当前 effect 在触发前已清理（如 React StrictMode），直接跳过避免幽灵实例抢发请求
           if (disposed || art.isDestroy) return;
-          if (Hls.isSupported()) {
-            localHlsController?.destroy();
-            localHlsController = attachHlsStream({
-              video,
-              url,
-              initialTime: effectiveInitialTime,
-              adFilterEnabled: currentAdFilterEnabled,
-              isLive,
-              autoplay,
-              onAdFiltered: (result) => {
-                if (disposed || art.isDestroy) return;
-                const sec = Math.max(1, Math.round(result.removedDuration));
-                adFilterToast?.show({
-                  text: `已跳过 ${result.removedCount} 段插播广告 · 约 ${sec} 秒`,
-                  durationMs: 4000,
-                  waitForPlaying: true,
-                });
-              },
-              onAdFilterFallback: () => {
-                if (disposed || art.isDestroy) return;
-                adFilterToast?.show({
-                  text: "广告过滤异常，已自动切回原流",
-                  tone: "warn",
-                  durationMs: 4000,
-                });
-              },
-              onFatalError: (data) => {
-                if (disposed || art.isDestroy) return;
-                setHasError(true);
-                callbacks.current.onError?.(data);
-              },
-            });
-          } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-            if (currentAdFilterEnabled) {
-              console.info("[AdFilter] 当前环境使用原生 HLS 播放，前端 M3U8 过滤未介入", url);
-            }
-            video.src = url;
-            const onLoaded = () => {
-              if (effectiveInitialTime > 0) {
-                video.currentTime = effectiveInitialTime;
-              }
-              video.removeEventListener("loadedmetadata", onLoaded);
-            };
-            video.addEventListener("loadedmetadata", onLoaded);
-          }
+          localHlsController?.destroy();
+          localHlsController = attachM3u8Stream({
+            video,
+            url,
+            initialTime: effectiveInitialTime,
+            adFilterEnabled: currentAdFilterEnabled,
+            isLive,
+            autoplay,
+            onAdFiltered: (result) => {
+              if (disposed || art.isDestroy) return;
+              const sec = Math.max(1, Math.round(result.removedDuration));
+              adFilterToast?.show({
+                text: `已跳过 ${result.removedCount} 段插播广告 · 约 ${sec} 秒`,
+                durationMs: 4000,
+                waitForPlaying: true,
+              });
+            },
+            onAdFilterFallback: () => {
+              if (disposed || art.isDestroy) return;
+              adFilterToast?.show({
+                text: "广告过滤异常，已自动切回原流",
+                tone: "warn",
+                durationMs: 4000,
+              });
+            },
+            onFatalError: (data) => {
+              if (disposed || art.isDestroy) return;
+              setHasError(true);
+              callbacks.current.onError?.(data);
+            },
+          });
           video.setAttribute("playsinline", "true");
           video.setAttribute("webkit-playsinline", "true");
           if (/MicroMessenger/i.test(navigator.userAgent)) {

@@ -1,6 +1,9 @@
 import Hls, { type ErrorData } from "hls.js";
-import type { StripM3u8AdsResult } from "./algorithms/m3u8Filter";
-import { createAdFilterPlaylistLoader } from "./hlsAdFilterLoader";
+import {
+  extractRemovedHeaderFromNetworkDetails,
+  resolveWebHlsCleanUrl,
+  type AdFilterRemovedInfo,
+} from "./hlsCleanUrl";
 
 export interface AttachHlsStreamOptions {
   video: HTMLMediaElement;
@@ -9,7 +12,7 @@ export interface AttachHlsStreamOptions {
   adFilterEnabled: boolean;
   isLive?: boolean;
   autoplay?: boolean;
-  onAdFiltered?: (result: StripM3u8AdsResult) => void;
+  onAdFiltered?: (result: AdFilterRemovedInfo) => void;
   onAdFilterFallback?: () => void;
   onFatalError: (data: ErrorData) => void;
 }
@@ -17,6 +20,36 @@ export interface AttachHlsStreamOptions {
 export interface HlsStreamController {
   setAdFilterEnabled: (enabled: boolean) => void;
   destroy: () => void;
+}
+
+function buildStreamController(options: {
+  url: string;
+  initialTime: number;
+  isLive: boolean;
+  video: HTMLMediaElement;
+  isDestroyed: () => boolean;
+  getCurrentEnabled: () => boolean;
+  setCurrentEnabled: (v: boolean) => void;
+  resetFallback: () => void;
+  mount: (enable: boolean, seekTime: number, resumePlayback: boolean) => void;
+  onDestroy: () => void;
+}): HlsStreamController {
+  return {
+    setAdFilterEnabled: (nextEnabled: boolean) => {
+      if (options.isDestroyed() || options.isLive || nextEnabled === options.getCurrentEnabled()) {
+        return;
+      }
+      const prevTarget = resolveWebHlsCleanUrl(options.url, options.getCurrentEnabled(), options.isLive);
+      const nextTarget = resolveWebHlsCleanUrl(options.url, nextEnabled, options.isLive);
+      options.setCurrentEnabled(nextEnabled);
+      if (prevTarget === nextTarget) return;
+      options.resetFallback();
+      const resumeAt = options.video.currentTime > 0 ? options.video.currentTime : options.initialTime;
+      const shouldResume = !options.video.paused;
+      options.mount(nextEnabled, resumeAt, shouldResume);
+    },
+    destroy: options.onDestroy,
+  };
 }
 
 /**
@@ -52,16 +85,11 @@ export function attachHlsStream({
     const effectiveAdFilter = isLive ? false : enableAdFilter;
     currentAdFilterEnabled = effectiveAdFilter;
 
-    let filteredInSession = false;
+    const targetUrl = resolveWebHlsCleanUrl(url, effectiveAdFilter, isLive);
+    const usedCleanUrl = targetUrl !== url;
+    let notifiedInSession = false;
     let mediaRecoverTried = false;
     let networkRecoverTried = false;
-
-    const pLoader = effectiveAdFilter
-      ? createAdFilterPlaylistLoader(Hls, (result) => {
-          filteredInSession = true;
-          onAdFiltered?.(result);
-        })
-      : undefined;
 
     const hls = new Hls({
       enableWorker: true,
@@ -85,12 +113,22 @@ export function attachHlsStream({
       startLevel: -1,
       abrEwmaDefaultEstimate: 5000000,
       testBandwidth: true,
-      ...(pLoader ? { pLoader } : {}),
     });
 
     currentHls = hls;
-    hls.loadSource(url);
+    hls.loadSource(targetUrl);
     hls.attachMedia(video);
+
+    const handleLoadedHeaders = (_event: unknown, data: { networkDetails?: unknown }) => {
+      if (destroyed || notifiedInSession || !usedCleanUrl) return;
+      const info = extractRemovedHeaderFromNetworkDetails(data?.networkDetails);
+      if (info) {
+        notifiedInSession = true;
+        onAdFiltered?.(info);
+      }
+    };
+    hls.on(Hls.Events.MANIFEST_LOADED, handleLoadedHeaders);
+    hls.on(Hls.Events.LEVEL_LOADED, handleLoadedHeaders);
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       if (destroyed) return;
@@ -103,7 +141,7 @@ export function attachHlsStream({
     });
 
     const tryFallbackToUnfiltered = (): boolean => {
-      if (!effectiveAdFilter || !filteredInSession || adFilterFallbackTried) {
+      if (!usedCleanUrl || adFilterFallbackTried) {
         return false;
       }
       adFilterFallbackTried = true;
@@ -119,7 +157,9 @@ export function attachHlsStream({
       console.error("HLS Fatal Error:", data);
 
       if (
-        data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR &&
+        (data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR ||
+          data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+          data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT) &&
         tryFallbackToUnfiltered()
       ) {
         return;
@@ -152,17 +192,109 @@ export function attachHlsStream({
 
   mount(isLive ? false : adFilterEnabled, initialTime, isLive ? autoplay : false);
 
-  return {
-    setAdFilterEnabled: (nextEnabled: boolean) => {
-      if (destroyed || isLive || nextEnabled === currentAdFilterEnabled) return;
-      adFilterFallbackTried = false;
-      const resumeAt = video.currentTime > 0 ? video.currentTime : initialTime;
-      const shouldResume = !video.paused;
-      mount(nextEnabled, resumeAt, shouldResume);
+  return buildStreamController({
+    url,
+    initialTime,
+    isLive,
+    video,
+    isDestroyed: () => destroyed,
+    getCurrentEnabled: () => currentAdFilterEnabled,
+    setCurrentEnabled: (v) => {
+      currentAdFilterEnabled = v;
     },
-    destroy: () => {
+    resetFallback: () => {
+      adFilterFallbackTried = false;
+    },
+    mount,
+    onDestroy: () => {
       destroyed = true;
       destroyCurrent();
     },
+  });
+}
+
+/**
+ * Safari 等原生 HLS 环境接入服务端清洗地址，并支持开关切换与失败回退原流。
+ */
+export function attachNativeHlsStream({
+  video,
+  url,
+  initialTime,
+  adFilterEnabled,
+  isLive = false,
+  onAdFilterFallback,
+}: Omit<AttachHlsStreamOptions, "autoplay" | "onAdFiltered" | "onFatalError">): HlsStreamController {
+  let destroyed = false;
+  let currentAdFilterEnabled = isLive ? false : adFilterEnabled;
+  let adFilterFallbackTried = false;
+  let usedCleanUrl = false;
+  let pendingSeek = initialTime;
+  let pendingResume = false;
+
+  const onLoadedMetadata = () => {
+    if (destroyed) return;
+    if (!isLive && pendingSeek > 0) {
+      video.currentTime = pendingSeek;
+    }
+    if (pendingResume) {
+      pendingResume = false;
+      void video.play().catch(() => {});
+    }
   };
+
+  const onError = () => {
+    if (destroyed || !usedCleanUrl || adFilterFallbackTried) return;
+    adFilterFallbackTried = true;
+    const resumeAt = video.currentTime > 0 ? video.currentTime : pendingSeek;
+    const shouldResume = !video.paused;
+    onAdFilterFallback?.();
+    mount(false, resumeAt, shouldResume);
+  };
+
+  const mount = (enableAdFilter: boolean, seekTime: number, resumePlayback: boolean) => {
+    if (destroyed) return;
+    const effective = isLive ? false : enableAdFilter;
+    currentAdFilterEnabled = effective;
+    const targetUrl = resolveWebHlsCleanUrl(url, effective, isLive);
+    usedCleanUrl = targetUrl !== url;
+    pendingSeek = seekTime;
+    pendingResume = resumePlayback;
+    video.src = targetUrl;
+  };
+
+  video.addEventListener("loadedmetadata", onLoadedMetadata);
+  video.addEventListener("error", onError);
+  mount(currentAdFilterEnabled, initialTime, false);
+
+  return buildStreamController({
+    url,
+    initialTime,
+    isLive,
+    video,
+    isDestroyed: () => destroyed,
+    getCurrentEnabled: () => currentAdFilterEnabled,
+    setCurrentEnabled: (v) => {
+      currentAdFilterEnabled = v;
+    },
+    resetFallback: () => {
+      adFilterFallbackTried = false;
+    },
+    mount,
+    onDestroy: () => {
+      destroyed = true;
+      video.removeEventListener("loadedmetadata", onLoadedMetadata);
+      video.removeEventListener("error", onError);
+    },
+  });
+}
+
+/** 统一挂载 HLS 播放流：优先 Hls.js，不支持时回退原生 HLS（Safari/iOS）。 */
+export function attachM3u8Stream(options: AttachHlsStreamOptions): HlsStreamController | null {
+  if (Hls.isSupported()) {
+    return attachHlsStream(options);
+  }
+  if (options.video.canPlayType("application/vnd.apple.mpegurl")) {
+    return attachNativeHlsStream(options);
+  }
+  return null;
 }

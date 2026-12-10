@@ -13,6 +13,7 @@ import (
 	"server/internal/analytics"
 	"server/internal/config"
 	"server/internal/film"
+	"server/internal/hlsfilter"
 	"server/internal/infra/syslog"
 	"server/internal/live"
 	"server/internal/middleware"
@@ -86,6 +87,7 @@ func SetupRouter() *gin.Engine {
 		frontApi.GET(`/film/danmaku`, danmaku.DanmakuHd.GetDanmaku)
 		frontApi.POST(`/film/danmaku`, danmaku.DanmakuHd.PostDanmaku)
 		frontApi.GET(`/live/channels`, live.LiveHd.GetPublicChannels)
+		frontApi.GET(`/hls/clean`, hlsfilter.HlsFilterHd.Clean)
 	}
 
 	manageRoute := api.Group(`/manage`)
