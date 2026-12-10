@@ -10,7 +10,7 @@ Release **v3.3.2**, image `ghcr.io/fe-spark/ecohub:v3.3.2` (`:latest` also point
 ### v3.3.2 changes
 
 - **Server-side HLS ad filtering**: add `/api/hls/clean` with multi-signal + TS header ad detection, playlist rewriting, Gzip/Deflate decompression, browser UA passthrough fallback, and 10-minute VOD caching via singleflight.
-- **Web player integration**: remove legacy client-side filtering scripts and route VOD HLS streams through `/api/hls/clean` with `X-AdFilter-Removed` toast stats and automatic fallback to original streams on error.
+- **Web player integration**: remove legacy client-side filtering scripts, route VOD HLS streams through `/api/hls/clean` with `X-AdFilter-Removed` toast stats and instant fallback on proxy failure, and fix manifest failures hanging on `startLoad()` instead of reporting fatal errors.
 - **Security & diagnostics**: improve dual-stack ULA/public IP outbound checks, expose `X-AdFilter-Removed` in CORS, and emit warn-level diagnostics on 502 failures.
 
 ---

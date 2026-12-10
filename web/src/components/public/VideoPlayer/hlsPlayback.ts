@@ -22,6 +22,48 @@ export interface HlsStreamController {
   destroy: () => void;
 }
 
+export interface HlsFatalErrorContext {
+  details?: string;
+  type?: string;
+  networkRecoverTried: boolean;
+  mediaRecoverTried: boolean;
+}
+
+export type HlsErrorRecoveryAction =
+  | "fallback"
+  | "startLoad"
+  | "recoverMedia"
+  | "fatal";
+
+const MANIFEST_FATAL_DETAILS = new Set<string>([
+  Hls.ErrorDetails.MANIFEST_PARSING_ERROR,
+  Hls.ErrorDetails.MANIFEST_LOAD_ERROR,
+  Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT,
+]);
+
+/**
+ * 决策 HLS 致命错误的恢复动作：
+ * 初始清单失败时 hls.startLoad() 不会重新拉取清单，必须回退原流或立即上报致命错误，避免无限 loading。
+ */
+export function resolveHlsFatalErrorAction(
+  ctx: HlsFatalErrorContext,
+  canFallback: boolean,
+): HlsErrorRecoveryAction {
+  if (ctx.details && MANIFEST_FATAL_DETAILS.has(ctx.details)) {
+    return canFallback ? "fallback" : "fatal";
+  }
+  switch (ctx.type) {
+    case Hls.ErrorTypes.NETWORK_ERROR:
+      if (!ctx.networkRecoverTried) return "startLoad";
+      return canFallback ? "fallback" : "fatal";
+    case Hls.ErrorTypes.MEDIA_ERROR:
+      if (!ctx.mediaRecoverTried) return "recoverMedia";
+      return canFallback ? "fallback" : "fatal";
+    default:
+      return canFallback ? "fallback" : "fatal";
+  }
+}
+
 function buildStreamController(options: {
   url: string;
   initialTime: number;
@@ -109,7 +151,24 @@ export function attachHlsStream({
       nudgeMaxRetry: 5,
       fragLoadingMaxRetry: 5,
       levelLoadingMaxRetry: 5,
-      manifestLoadingMaxRetry: 3,
+      // 清洗代理失败时不长时间退避重试，单次失败后立即切回原流；原流也不拖长无意义重试
+      manifestLoadingMaxRetry: usedCleanUrl ? 0 : 1,
+      manifestLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: Infinity,
+          maxLoadTimeMs: 12000,
+          timeoutRetry: {
+            maxNumRetry: usedCleanUrl ? 0 : 1,
+            retryDelayMs: 500,
+            maxRetryDelayMs: 1000,
+          },
+          errorRetry: {
+            maxNumRetry: usedCleanUrl ? 0 : 1,
+            retryDelayMs: 1000,
+            maxRetryDelayMs: 2000,
+          },
+        },
+      },
       startLevel: -1,
       abrEwmaDefaultEstimate: 5000000,
       testBandwidth: true,
@@ -146,7 +205,7 @@ export function attachHlsStream({
       }
       adFilterFallbackTried = true;
       const resumeAt = video.currentTime > 0 ? video.currentTime : seekTime;
-      const shouldResume = !video.paused;
+      const shouldResume = !video.paused || resumePlayback || (!isLive && autoplay && video.currentTime === 0);
       onAdFilterFallback?.();
       mount(false, resumeAt, shouldResume);
       return true;
@@ -156,36 +215,31 @@ export function attachHlsStream({
       if (!data.fatal || destroyed) return;
       console.error("HLS Fatal Error:", data);
 
-      if (
-        (data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR ||
-          data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
-          data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT) &&
-        tryFallbackToUnfiltered()
-      ) {
-        return;
-      }
+      const action = resolveHlsFatalErrorAction(
+        {
+          details: data.details,
+          type: data.type,
+          networkRecoverTried,
+          mediaRecoverTried,
+        },
+        usedCleanUrl && !adFilterFallbackTried,
+      );
 
-      switch (data.type) {
-        case Hls.ErrorTypes.NETWORK_ERROR:
-          if (!networkRecoverTried) {
-            networkRecoverTried = true;
-            hls.startLoad();
-          } else if (!tryFallbackToUnfiltered()) {
-            onFatalError(data);
-          }
+      switch (action) {
+        case "fallback":
+          tryFallbackToUnfiltered();
           break;
-        case Hls.ErrorTypes.MEDIA_ERROR:
-          if (!mediaRecoverTried) {
-            mediaRecoverTried = true;
-            hls.recoverMediaError();
-          } else if (!tryFallbackToUnfiltered()) {
-            onFatalError(data);
-          }
+        case "startLoad":
+          networkRecoverTried = true;
+          hls.startLoad();
           break;
-        default:
-          if (!tryFallbackToUnfiltered()) {
-            onFatalError(data);
-          }
+        case "recoverMedia":
+          mediaRecoverTried = true;
+          hls.recoverMediaError();
+          break;
+        case "fatal":
+          onFatalError(data);
+          break;
       }
     });
   };
@@ -222,8 +276,10 @@ export function attachNativeHlsStream({
   initialTime,
   adFilterEnabled,
   isLive = false,
+  autoplay = false,
   onAdFilterFallback,
-}: Omit<AttachHlsStreamOptions, "autoplay" | "onAdFiltered" | "onFatalError">): HlsStreamController {
+  onFatalError,
+}: Omit<AttachHlsStreamOptions, "onAdFiltered">): HlsStreamController {
   let destroyed = false;
   let currentAdFilterEnabled = isLive ? false : adFilterEnabled;
   let adFilterFallbackTried = false;
@@ -243,10 +299,18 @@ export function attachNativeHlsStream({
   };
 
   const onError = () => {
-    if (destroyed || !usedCleanUrl || adFilterFallbackTried) return;
+    if (destroyed) return;
+    if (!usedCleanUrl || adFilterFallbackTried) {
+      onFatalError({
+        type: Hls.ErrorTypes.MEDIA_ERROR,
+        details: Hls.ErrorDetails.MANIFEST_LOAD_ERROR,
+        fatal: true,
+      } as ErrorData);
+      return;
+    }
     adFilterFallbackTried = true;
     const resumeAt = video.currentTime > 0 ? video.currentTime : pendingSeek;
-    const shouldResume = !video.paused;
+    const shouldResume = !video.paused || (!isLive && autoplay && video.currentTime === 0);
     onAdFilterFallback?.();
     mount(false, resumeAt, shouldResume);
   };
