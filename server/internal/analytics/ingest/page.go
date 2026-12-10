@@ -105,12 +105,17 @@ func BuildPageEvent(c *gin.Context, p types.TrackViewPayload) *types.Event {
 	routePath = TruncateRunes(routePath, maxPathLen)
 	page = TruncateRunes(page, maxPathLen)
 
+	collectSourceId := pageCollectSource(action, p.CollectSource, p.Resource)
+
 	pageKey := page
 	if pageKey == "" {
 		pageKey = routePath
 	}
 	if res := TruncateRunes(p.Resource, maxResourceLen); res != "" && action != types.ActionBrowse {
 		pageKey = action + ":" + pageKey + ":" + res
+	}
+	if action == types.ActionPlay && collectSourceId != "" {
+		pageKey = pageKey + ":" + collectSourceId
 	}
 	if PageTooFast(ip, pageKey) {
 		return nil
@@ -152,7 +157,7 @@ func BuildPageEvent(c *gin.Context, p types.TrackViewPayload) *types.Event {
 		ResourceTitle:   TruncateRunes(p.ResourceTitle, 128),
 		ResourcePoster:  enrich.SanitizePosterURL(TruncateRunes(p.ResourcePoster, 512)),
 		ResourceCat:     TruncateRunes(p.ResourceCat, 64),
-		CollectSourceId: pageCollectSource(action, p.CollectSource, p.Resource),
+		CollectSourceId: collectSourceId,
 		PlayMember:      playMember,
 		UVMember:        HashIP(ipKey + "|" + ua),
 	}

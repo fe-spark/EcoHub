@@ -240,7 +240,7 @@ func appendProvideEvent(pipe redis.Pipeliner, ctx context.Context, ts time.Time,
 
 	pushRecentEvent(pipe, ctx, TvboxRecentDayKey(day), evt)
 
-	if evt.Resource != "" && (evt.Action == types.ActionSearch || strings.Contains(evt.Query, "ac=search") || strings.Contains(evt.Query, "wd=")) {
+	if evt.Action == types.ActionSearch && evt.Resource != "" {
 		incrTopZSet(pipe, ctx, evt.Resource, TopSearchKey(day), TvboxTopSearchKey(day))
 	}
 	if evt.PlayMember != "" {

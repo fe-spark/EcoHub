@@ -92,8 +92,29 @@ func TestFromContext_ProvideAndCollectorLifecycle(t *testing.T) {
 	cPlay, _ := gin.CreateTestContext(httptest.NewRecorder())
 	cPlay.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ids=99", nil)
 	cPlay.Request.RemoteAddr = "10.0.0.2:9000"
-	if playEvt := FromContext(cPlay, 5*time.Millisecond); playEvt == nil || playEvt.PlayMember != "99" || playEvt.CollectSourceId != "src_primary" {
-		t.Fatalf("expected ids=99 provide request attributed to play and collect source, got %+v", playEvt)
+	if playEvt := FromContext(cPlay, 5*time.Millisecond); playEvt == nil || playEvt.PlayMember != "99" || playEvt.CollectSourceId != "" {
+		t.Fatalf("expected ids=99 provide request attributed to play without fake primary collect source, got %+v", playEvt)
+	}
+
+	ResetProvideSearchHitsForTest()
+	t.Cleanup(ResetProvideSearchHitsForTest)
+	cSearch1, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cSearch1.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?wd=%E5%87%A1%E4%BA%BA", nil)
+	cSearch1.Request.RemoteAddr = "10.0.0.2:9000"
+	if s1 := FromContext(cSearch1, 5*time.Millisecond); s1 == nil || s1.Action != types.ActionSearch || s1.Resource != "凡人" {
+		t.Fatalf("expected first tvbox search recorded as ActionSearch, got %+v", s1)
+	}
+	cSearchDup, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cSearchDup.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ac=detail&wd=%E5%87%A1%E4%BA%BA", nil)
+	cSearchDup.Request.RemoteAddr = "10.0.0.2:9000"
+	if sDup := FromContext(cSearchDup, 5*time.Millisecond); sDup == nil || sDup.Action != types.ActionProvide {
+		t.Fatalf("expected duplicate tvbox search within window downgraded to ActionProvide, got %+v", sDup)
+	}
+	cSearchPg2, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cSearchPg2.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?wd=%E5%BA%86%E4%BD%99%E5%B9%B4&pg=2", nil)
+	cSearchPg2.Request.RemoteAddr = "10.0.0.2:9000"
+	if sPg2 := FromContext(cSearchPg2, 5*time.Millisecond); sPg2 == nil || sPg2.Action != types.ActionProvide {
+		t.Fatalf("expected paginated tvbox search pg=2 downgraded to ActionProvide, got %+v", sPg2)
 	}
 
 	cLive, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -248,5 +269,39 @@ func TestBuildPageEvent_NormalizesPlayGroupCollectSource(t *testing.T) {
 	})
 	if evtUnknown == nil || evtUnknown.CollectSourceId != "" {
 		t.Fatalf("expected unknown/manual source to yield empty CollectSourceId, got %+v", evtUnknown)
+	}
+
+	// 4. App 播放页 2 秒内切换不同采集站线路不应被防抖吞掉，同线路重复上报仍应防抖
+	evtAppPrimary := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionPlay,
+		Resource:      "1004",
+		CollectSource: "subo",
+		Source:        "android",
+		Page:          "PlayPage",
+		Path:          "PlayPage",
+	})
+	if evtAppPrimary == nil || evtAppPrimary.CollectSourceId != "subo" {
+		t.Fatalf("expected initial android play subo accepted, got %+v", evtAppPrimary)
+	}
+	evtAppSwitch := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionPlay,
+		Resource:      "1004",
+		CollectSource: "feifan",
+		Source:        "android",
+		Page:          "PlayPage",
+		Path:          "PlayPage",
+	})
+	if evtAppSwitch == nil || evtAppSwitch.CollectSourceId != "feifan" {
+		t.Fatalf("expected rapid source switch to feifan not throttled, got %+v", evtAppSwitch)
+	}
+	if evtAppDup := BuildPageEvent(c, types.TrackViewPayload{
+		Action:        types.ActionPlay,
+		Resource:      "1004",
+		CollectSource: "feifan",
+		Source:        "android",
+		Page:          "PlayPage",
+		Path:          "PlayPage",
+	}); evtAppDup != nil {
+		t.Fatalf("expected duplicate feifan play within 2s throttled, got %+v", evtAppDup)
 	}
 }

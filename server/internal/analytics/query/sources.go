@@ -40,6 +40,10 @@ func QuerySourceCalls(day, module, platform string) ([]types.SourceCallRow, erro
 	}
 	module = normalizeModule(module)
 	platform = normalizePlatform(platform)
+	// TVBox 按 CMS 协议统一下发多条线路，无法获知实际播放线路，不展示伪造的主站分布
+	if module == types.ModuleTvbox {
+		return []types.SourceCallRow{}, nil
+	}
 
 	var (
 		counts       map[string]int64

@@ -33,9 +33,14 @@ func QueryDashboard(day, module, platform, logAction, logQ string) (types.Dashbo
 		}
 	}
 
-	sources, err := QuerySourceCalls(dayStr, normModule, normPlatform)
-	if err != nil {
-		return types.DashboardPayload{}, err
+	var sources []types.SourceCallRow
+	if normModule != types.ModuleTvbox {
+		sources, err = QuerySourceCalls(dayStr, normModule, normPlatform)
+		if err != nil {
+			return types.DashboardPayload{}, err
+		}
+	} else {
+		sources = []types.SourceCallRow{}
 	}
 
 	playTops, err := QueryTopsScope(dayStr, "play", normModule, normPlatform, enrich.TopKeepDefault)

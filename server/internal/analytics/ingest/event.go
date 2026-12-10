@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,10 +24,53 @@ import (
 )
 
 const (
-	maxPathLen     = 256
-	maxResourceLen = 32
-	ipHashBytes    = 16
+	maxPathLen               = 256
+	maxResourceLen           = 32
+	ipHashBytes              = 16
+	provideSearchMinInterval = 5 * time.Second
+	provideSearchMaxEntries  = 1024
 )
+
+type provideSearchGuard struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+var provideSearchDedup = provideSearchGuard{
+	last: map[string]time.Time{},
+}
+
+// ResetProvideSearchHitsForTest 清空 TVBox 搜索短时去重窗口（仅限测试）
+func ResetProvideSearchHitsForTest() {
+	provideSearchDedup.mu.Lock()
+	provideSearchDedup.last = map[string]time.Time{}
+	provideSearchDedup.mu.Unlock()
+}
+
+func provideSearchTooFast(uvMember, keyword string) bool {
+	kw := strings.ToLower(strings.TrimSpace(keyword))
+	if uvMember == "" || kw == "" {
+		return false
+	}
+	key := uvMember + ":" + kw
+	now := time.Now()
+	provideSearchDedup.mu.Lock()
+	defer provideSearchDedup.mu.Unlock()
+	if last, ok := provideSearchDedup.last[key]; ok && now.Sub(last) < provideSearchMinInterval {
+		return true
+	}
+	provideSearchDedup.last[key] = now
+	if len(provideSearchDedup.last) > provideSearchMaxEntries {
+		cutoff := now.Add(-provideSearchMinInterval)
+		for k, t := range provideSearchDedup.last {
+			if t.Before(cutoff) && k != key {
+				delete(provideSearchDedup.last, k)
+			}
+		}
+		evictOverflow(provideSearchDedup.last, key)
+	}
+	return false
+}
 
 var (
 	currentNodeName string
@@ -89,6 +133,16 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 	clientType := ClassifyHTTPClient(path, ua)
 	clientIP := strings.TrimSpace(c.ClientIP())
 	did := ResolveDeviceID(c, clientType, clientIP, ua)
+	uvMember := HashIP(clientIP + "|" + ua)
+
+	// TVBox 一次搜索常并发 list/detail 或带翻页 pg>1，仅首屏首次搜索计入搜索榜，其余保留在流水与 PV 中
+	if action == types.ActionSearch {
+		wd := strings.TrimSpace(query.Get("wd"))
+		pg, _ := strconv.Atoi(strings.TrimSpace(query.Get("pg")))
+		if wd == "" || pg > 1 || provideSearchTooFast(uvMember, wd) {
+			action = types.ActionProvide
+		}
+	}
 
 	return &types.Event{
 		Ts:              time.Now(),
@@ -105,12 +159,12 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 		IPPreview:       IPPreview(clientIP),
 		UAFamily:        uaFamily(path, ua),
 		OS:              detectOS(ua),
-		Resource:        httpResource(path, query),
+		Resource:        httpResource(path, query, action),
 		DeviceId:        TruncateRunes(did, 64),
 		Query:           TruncateRunes(sanitizeQuery(query), 500),
-		CollectSourceId: provideCollectSource(path, action),
+		CollectSourceId: "",
 		PlayMember:      playRankMember(path, query),
-		UVMember:        HashIP(clientIP + "|" + ua),
+		UVMember:        uvMember,
 	}
 }
 
@@ -267,8 +321,13 @@ func provideClassifyID(query url.Values) string {
 	return ""
 }
 
-func httpResource(path string, query url.Values) string {
+func httpResource(path string, query url.Values, action string) string {
 	if strings.HasPrefix(path, "/api/provide/vod") {
+		if action == types.ActionSearch {
+			if wd := strings.TrimSpace(query.Get("wd")); wd != "" {
+				return TruncateRunes(wd, maxResourceLen)
+			}
+		}
 		if ids := strings.TrimSpace(query.Get("ids")); ids != "" {
 			return TruncateRunes(ids, maxResourceLen)
 		}
@@ -320,13 +379,6 @@ func activeCollectSourceID() string {
 		return ""
 	}
 	return id
-}
-
-func provideCollectSource(path, action string) string {
-	if !strings.HasPrefix(path, "/api/provide/vod") || action != types.ActionPlay {
-		return ""
-	}
-	return activeCollectSourceID()
 }
 
 func normalizeCollectSourceID(raw string) string {

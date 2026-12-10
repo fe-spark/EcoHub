@@ -168,6 +168,7 @@ func TestQueryDashboardAndHistoricalScopedActionsAndSources(t *testing.T) {
 		WebSourceCallsJSON:      `{"src_a":5}`,
 		AppSourceCallsJSON:      `{"src_b":2}`,
 		PlatformSourceCallsJSON: `{"android":{"src_b":2}}`,
+		TvboxSourceCallsJSON:    `{"src_a":9}`,
 		PlatformModelsJSON:      `{"android":{"Pixel 9":3}}`,
 		VersionJSON:             `{"android":{"1.0.0":4}}`,
 		RolledAt:                now,
@@ -204,6 +205,10 @@ func TestQueryDashboardAndHistoricalScopedActionsAndSources(t *testing.T) {
 	iosSrcHist, err := QuerySourceCalls(yStr, "app", "ios")
 	if err != nil || len(iosSrcHist) != 0 {
 		t.Fatalf("expected empty ios source calls on historical day, got %+v err=%v", iosSrcHist, err)
+	}
+	tvboxSrcHist, err := QuerySourceCalls(yStr, "tvbox", "all")
+	if err != nil || len(tvboxSrcHist) != 0 {
+		t.Fatalf("expected empty tvbox source calls on historical day, got %+v err=%v", tvboxSrcHist, err)
 	}
 	andHistOv, err := QueryOverviewScope(yStr, "app", "android")
 	if err != nil || andHistOv.Models["Pixel 9"] != 3 {

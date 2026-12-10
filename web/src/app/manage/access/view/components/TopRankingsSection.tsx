@@ -168,7 +168,7 @@ export default function TopRankingsSection({
     <>
       {/* 严格 2×2 宽列栅格（lg=12），保证片名、分类标签和完整路径不拥挤截断 */}
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
+        <Col xs={24} lg={module === "tvbox" ? 24 : 12}>
           <Card
             size="small"
             className={styles.fullHeightCard}
@@ -208,11 +208,13 @@ export default function TopRankingsSection({
           </Card>
         </Col>
 
-        <Col xs={24} lg={12}>
-          <SourceCallsCard sources={sources} loading={loading} />
-        </Col>
+        {module !== "tvbox" && (
+          <Col xs={24} lg={12}>
+            <SourceCallsCard sources={sources} loading={loading} />
+          </Col>
+        )}
 
-        <Col xs={24} lg={12}>
+        <Col xs={24} lg={module === "tvbox" ? 24 : 12}>
           <Card
             size="small"
             className={styles.fullHeightCard}
@@ -233,7 +235,7 @@ export default function TopRankingsSection({
           </Card>
         </Col>
 
-        <Col xs={24} lg={12}>
+        <Col xs={24} lg={module === "tvbox" ? 24 : 12}>
           <Card
             size="small"
             className={styles.fullHeightCard}
