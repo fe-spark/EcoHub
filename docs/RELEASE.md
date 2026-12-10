@@ -1,3 +1,20 @@
+正式版 **v3.3.2**，镜像 `ghcr.io/fe-spark/ecohub:v3.3.2`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x / v3.3.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.3.2 更新内容
+
+- **云端 HLS 广告过滤**：新增 `/api/hls/clean` 服务端 M3U8 去广接口，支持多信号与 TS 探测、子清单地址重写、Gzip/Deflate 解压、浏览器 UA 透传兜底及 10 分钟点播缓存去重。
+- **Web 播放器接入**：移除前端本地重切片探测脚本并接入服务端清洗流，支持过滤统计提示（暴露 `X-AdFilter-Removed` 响应头）与异常自动切回原流。
+- **安全与网络兼容**：完善出网地址与代理双栈 ULA 校验，补充 `502` 告警级诊断日志。
+
+---
+
 正式版 **v3.3.1**，镜像 `ghcr.io/fe-spark/ecohub:v3.3.1`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)

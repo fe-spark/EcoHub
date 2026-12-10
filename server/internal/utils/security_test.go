@@ -50,4 +50,11 @@ func TestIsPublicOutboundIP(t *testing.T) {
 			t.Fatalf("expected %s to be allowed", s)
 		}
 	}
+
+	if !HasAnyPublicOutboundIP([]net.IP{net.ParseIP("198.18.1.209"), net.ParseIP("fdfe:dcba:9876::19d")}) {
+		t.Fatal("expected dual-stack with public IPv4 and ULA IPv6 to be allowed")
+	}
+	if HasAnyPublicOutboundIP([]net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("fdfe:dcba:9876::19d")}) {
+		t.Fatal("expected all-private IP list to be blocked")
+	}
 }

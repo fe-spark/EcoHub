@@ -9,12 +9,14 @@ import (
 
 	"server/internal/config"
 	"server/internal/infra/db"
+	"server/internal/middleware"
 	"server/internal/model"
 	"server/internal/siteops"
 	"server/internal/user"
 	"server/internal/utils"
 
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
@@ -353,5 +355,29 @@ func TestRouterHealthAndMaintenanceGate(t *testing.T) {
 	wStop, bodyStop := doReq(http.MethodGet, "/api/health")
 	if wStop.Code != http.StatusServiceUnavailable || bodyStop["phase"] != "stopping" {
 		t.Fatalf("stopping /api/health got status=%d body=%v", wStop.Code, bodyStop)
+	}
+}
+
+func TestCors_ExposesAdFilterRemovedHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(middleware.Cors())
+	r.GET("/api/hls/clean", func(c *gin.Context) {
+		c.Header("X-AdFilter-Removed", "2,10.0")
+		c.String(http.StatusOK, "#EXTM3U\n")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/hls/clean", nil)
+	req.Host = "example.com"
+	req.Header.Set("Origin", "http://example.com")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	exposed := rec.Header().Get("Access-Control-Expose-Headers")
+	if !strings.Contains(exposed, "X-AdFilter-Removed") {
+		t.Fatalf("expected Access-Control-Expose-Headers to contain X-AdFilter-Removed, got %q", exposed)
 	}
 }

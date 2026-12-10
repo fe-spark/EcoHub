@@ -119,12 +119,19 @@ func IsSafeOutboundURL(s string) bool {
 		// DNS 暂不可达时不放行已解析到的内网；若无法解析则交由实际 Dial 错误拦截
 		return true
 	}
+	// 只要存在至少一个公网/非私网 IP 即允许进入建连阶段（兼容代理 Fake-IP 双栈返回 ULA IPv6 的场景）；
+	// 实际 TCP 建连仍由 SafeOutboundDialControl 对真实拨号 IP 逐一校验。
+	return HasAnyPublicOutboundIP(ips)
+}
+
+// HasAnyPublicOutboundIP 判断解析结果中是否至少包含一个可安全出网的 IP。
+func HasAnyPublicOutboundIP(ips []net.IP) bool {
 	for _, ip := range ips {
-		if !IsPublicOutboundIP(ip) {
-			return false
+		if IsPublicOutboundIP(ip) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // CheckSafeOutboundRedirect 拦截重定向至内网或云元数据地址（SSRF 防护）。
