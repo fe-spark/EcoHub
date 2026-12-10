@@ -7,13 +7,13 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"server/internal/infra/syslog"
 	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
@@ -225,9 +225,10 @@ func (h *Handler) Clean(c *gin.Context) {
 		return
 	}
 
-	entry, err := h.svc.fetchAndClean(c.Request.Context(), rawURL, c.GetHeader("User-Agent"))
+	upstreamUA := resolveUpstreamUserAgent(c.GetHeader("User-Agent"))
+	entry, err := h.svc.fetchAndClean(c.Request.Context(), rawURL, upstreamUA)
 	if err != nil {
-		log.Printf("[hlsfilter] clean failed url=%s err=%v", sanitizeLogURL(rawURL), err)
+		syslog.Warnf("[hlsfilter] clean failed url=%s ua=%q err=%v", sanitizeLogURL(rawURL), upstreamUA, err)
 		c.Status(http.StatusBadGateway)
 		return
 	}
