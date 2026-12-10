@@ -1,6 +1,8 @@
 package hlsfilter
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"net/http"
@@ -356,7 +358,7 @@ func TestHandlerClean_LiveNoCacheOversizeAndSingleflightDetach(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, err1 = svc.fetchAndClean(ctx1, upstream.URL+"/slow.m3u8")
+		_, err1 = svc.fetchAndClean(ctx1, upstream.URL+"/slow.m3u8", "")
 	}()
 
 	select {
@@ -368,7 +370,7 @@ func TestHandlerClean_LiveNoCacheOversizeAndSingleflightDetach(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		res2, err2 = svc.fetchAndClean(context.Background(), upstream.URL+"/slow.m3u8")
+		res2, err2 = svc.fetchAndClean(context.Background(), upstream.URL+"/slow.m3u8", "")
 	}()
 
 	cancel1()
@@ -377,5 +379,68 @@ func TestHandlerClean_LiveNoCacheOversizeAndSingleflightDetach(t *testing.T) {
 
 	if err2 != nil || !strings.Contains(res2.content, upstream.URL+"/slow.ts") {
 		t.Fatalf("expected second singleflight caller to succeed despite first cancel, err1=%v err2=%v content=%q", err1, err2, res2.content)
+	}
+}
+
+func TestHandlerClean_BrowserHeadersAndGzipPlaylist(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	playlist := "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg0001.ts\n#EXT-X-ENDLIST\n"
+	var gzipBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzipBuf)
+	if _, err := gz.Write([]byte("\xef\xbb\xbf" + playlist)); err != nil {
+		t.Fatalf("gzip write failed: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("gzip close failed: %v", err)
+	}
+
+	var seenUAs []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenUAs = append(seenUAs, r.Header.Get("User-Agent"))
+		if !strings.Contains(r.Header.Get("User-Agent"), "Mozilla/5.0") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/gzip-raw.m3u8" {
+			// 部分源站未标注 Content-Encoding 但直接返回 gzip 载荷
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write(gzipBuf.Bytes())
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		_, _ = w.Write(gzipBuf.Bytes())
+	}))
+	defer upstream.Close()
+
+	svc := NewService(upstream.Client())
+	hd := NewHandler(svc)
+	r := gin.New()
+	r.GET("/api/hls/clean", hd.Clean)
+
+	// 标准浏览器 UA 优先透传，播放器非浏览器 UA 回退默认浏览器 UA
+	customBrowserUA := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Safari/537.36"
+	for idx, tc := range []struct {
+		path   string
+		reqUA  string
+		wantUA string
+	}{
+		{path: "/gzip.m3u8", reqUA: customBrowserUA, wantUA: customBrowserUA},
+		{path: "/gzip-raw.m3u8", reqUA: "EcoHub-OHOS", wantUA: defaultBrowserUserAgent},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/hls/clean?u="+upstream.URL+tc.path, nil)
+		req.Header.Set("User-Agent", tc.reqUA)
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d", tc.path, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), upstream.URL+"/seg0001.ts") {
+			t.Fatalf("expected absolutized segment for %s, got:\n%s", tc.path, rec.Body.String())
+		}
+		if seenUAs[idx] != tc.wantUA {
+			t.Fatalf("unexpected upstream UA for %s: got %q want %q", tc.path, seenUAs[idx], tc.wantUA)
+		}
 	}
 }

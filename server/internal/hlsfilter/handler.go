@@ -1,9 +1,13 @@
 package hlsfilter
 
 import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,11 +21,12 @@ import (
 )
 
 const (
-	maxPlaylistBytes = 4 * 1024 * 1024
-	cacheMaxEntries  = 512
-	cacheTTL         = 10 * time.Minute
-	fetchTimeout     = 10 * time.Second
-	sfCleanTimeout   = 20 * time.Second
+	maxPlaylistBytes        = 4 * 1024 * 1024
+	cacheMaxEntries         = 512
+	cacheTTL                = 10 * time.Minute
+	fetchTimeout            = 10 * time.Second
+	sfCleanTimeout          = 20 * time.Second
+	defaultBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 )
 
 type cachedPlaylist struct {
@@ -97,7 +102,18 @@ func (s *Service) setCached(key string, item cachedPlaylist) {
 	s.cache[key] = item
 }
 
-func (s *Service) fetchAndClean(ctx context.Context, targetURL string) (cachedPlaylist, error) {
+func resolveUpstreamUserAgent(rawUA string) string {
+	ua := strings.TrimSpace(rawUA)
+	if ua == "" || len(ua) > 512 || strings.ContainsAny(ua, "\r\n") {
+		return defaultBrowserUserAgent
+	}
+	if strings.HasPrefix(ua, "Mozilla/5.0") {
+		return ua
+	}
+	return defaultBrowserUserAgent
+}
+
+func (s *Service) fetchAndClean(ctx context.Context, targetURL, clientUA string) (cachedPlaylist, error) {
 	if cached, ok := s.getCached(targetURL); ok {
 		return cached, nil
 	}
@@ -115,9 +131,9 @@ func (s *Service) fetchAndClean(ctx context.Context, targetURL string) (cachedPl
 		if err != nil {
 			return cachedPlaylist{}, err
 		}
-		req.Header.Set("User-Agent", "EcoHub-Server")
+		req.Header.Set("User-Agent", resolveUpstreamUserAgent(clientUA))
 		req.Header.Set("Accept", "*/*")
-		req.Header.Set("Accept-Encoding", "identity")
+		req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 
 		resp, err := s.client.Do(req)
 		if err != nil {
@@ -128,16 +144,13 @@ func (s *Service) fetchAndClean(ctx context.Context, targetURL string) (cachedPl
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return cachedPlaylist{}, fmt.Errorf("upstream status %d", resp.StatusCode)
 		}
-		rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxPlaylistBytes+1))
+		rawBytes, err := readPlaylistBody(resp)
 		if err != nil {
 			return cachedPlaylist{}, err
 		}
-		if len(rawBytes) > maxPlaylistBytes {
-			return cachedPlaylist{}, fmt.Errorf("playlist exceeds %d bytes", maxPlaylistBytes)
-		}
-		text := string(rawBytes)
+		text := strings.TrimPrefix(string(rawBytes), "\xef\xbb\xbf")
 		if !strings.Contains(text, "#EXTM3U") {
-			return cachedPlaylist{}, fmt.Errorf("not an m3u8 playlist")
+			return cachedPlaylist{}, fmt.Errorf("not an m3u8 playlist (content-type=%q bytes=%d)", resp.Header.Get("Content-Type"), len(rawBytes))
 		}
 
 		finalURL := targetURL
@@ -212,8 +225,9 @@ func (h *Handler) Clean(c *gin.Context) {
 		return
 	}
 
-	entry, err := h.svc.fetchAndClean(c.Request.Context(), rawURL)
+	entry, err := h.svc.fetchAndClean(c.Request.Context(), rawURL, c.GetHeader("User-Agent"))
 	if err != nil {
+		log.Printf("[hlsfilter] clean failed url=%s err=%v", sanitizeLogURL(rawURL), err)
 		c.Status(http.StatusBadGateway)
 		return
 	}
@@ -240,4 +254,55 @@ func (h *Handler) Clean(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 	}
 	c.Data(http.StatusOK, "application/vnd.apple.mpegurl; charset=utf-8", []byte(body))
+}
+
+func readPlaylistBody(resp *http.Response) ([]byte, error) {
+	var reader io.Reader = io.LimitReader(resp.Body, maxPlaylistBytes+1)
+	encoding := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
+	switch encoding {
+	case "gzip":
+		gz, err := gzip.NewReader(reader)
+		if err != nil {
+			return nil, err
+		}
+		defer gz.Close()
+		reader = io.LimitReader(gz, maxPlaylistBytes+1)
+	case "deflate":
+		fr := flate.NewReader(reader)
+		defer fr.Close()
+		reader = io.LimitReader(fr, maxPlaylistBytes+1)
+	}
+
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxPlaylistBytes {
+		return nil, fmt.Errorf("playlist exceeds %d bytes", maxPlaylistBytes)
+	}
+
+	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+		gz, gErr := gzip.NewReader(bytes.NewReader(raw))
+		if gErr == nil {
+			defer gz.Close()
+			if unzipped, rErr := io.ReadAll(io.LimitReader(gz, maxPlaylistBytes+1)); rErr == nil {
+				if len(unzipped) > maxPlaylistBytes {
+					return nil, fmt.Errorf("playlist exceeds %d bytes", maxPlaylistBytes)
+				}
+				raw = unzipped
+			}
+		}
+	}
+	return raw, nil
+}
+
+func sanitizeLogURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	if u.User != nil {
+		u.User = nil
+	}
+	return u.String()
 }

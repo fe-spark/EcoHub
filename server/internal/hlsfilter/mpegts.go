@@ -9,11 +9,11 @@ import (
 )
 
 const (
-	tsPacketSize   = 188
-	tsSyncByte     = 0x47
-	streamTypeH264 = 0x1b
-	streamTypeH265 = 0x24
-	streamTypeMpeg = 0x02
+	tsPacketSize    = 188
+	tsSyncByte      = 0x47
+	streamTypeH264  = 0x1b
+	streamTypeH265  = 0x24
+	streamTypeMpeg  = 0x02
 	probeRangeBytes = 32 * 1024
 	maxVideoESBytes = 24 * 1024
 )
@@ -271,7 +271,7 @@ func fetchTsSegmentSignatureWithClient(ctx context.Context, client *http.Client,
 		return nil
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", probeRangeBytes-1))
-	req.Header.Set("User-Agent", "EcoHub-Server")
+	req.Header.Set("User-Agent", defaultBrowserUserAgent)
 	req.Header.Set("Accept-Encoding", "identity")
 
 	resp, err := client.Do(req)
