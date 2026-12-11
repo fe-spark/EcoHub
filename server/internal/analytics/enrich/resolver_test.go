@@ -41,7 +41,7 @@ func TestResolveClassifyMemberMemoryOnly_ZeroSQLWhenDBClosed(t *testing.T) {
 	}
 }
 
-func TestTakePlayTopsAndEnrichLogEvents(t *testing.T) {
+func TestEnrichLogEvents(t *testing.T) {
 	dsn := testutil.MemDSN(t)
 	gdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
@@ -64,18 +64,6 @@ func TestTakePlayTopsAndEnrichLogEvents(t *testing.T) {
 		ResetCachesForTest()
 	})
 	ResetCachesForTest()
-
-	tops, err := TakePlayTops([]types.TopItem{
-		{Key: "bad-key", Count: 9},
-		{Key: "101", Count: 5},
-		{Key: "9999", Count: 3},
-	}, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tops) != 1 || tops[0].Title != "测试影片" || tops[0].Poster != "https://img.example.com/101.jpg" {
-		t.Fatalf("unexpected play tops: %+v", tops)
-	}
 
 	logs, err := EnrichLogEvents([]types.Event{
 		{Action: types.ActionPlay, Resource: "101"},

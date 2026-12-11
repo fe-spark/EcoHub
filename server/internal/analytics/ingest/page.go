@@ -71,7 +71,7 @@ func ResetPageHitsForTest() {
 
 // TrackPagePayload 解析并异步入队前端页面埋点事件
 func TrackPagePayload(c *gin.Context, p types.TrackViewPayload) {
-	if !config.IsEnabled() {
+	if !config.IsCollecting() {
 		return
 	}
 	Collect(BuildPageEvent(c, p))
@@ -158,6 +158,8 @@ func BuildPageEvent(c *gin.Context, p types.TrackViewPayload) *types.Event {
 		ResourcePoster:  enrich.SanitizePosterURL(TruncateRunes(p.ResourcePoster, 512)),
 		ResourceCat:     TruncateRunes(p.ResourceCat, 64),
 		CollectSourceId: collectSourceId,
+		UserAgent:       ua,
+		Host:            c.Request.Host,
 		PlayMember:      playMember,
 		UVMember:        HashIP(ipKey + "|" + ua),
 	}

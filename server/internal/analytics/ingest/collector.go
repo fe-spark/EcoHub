@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"server/internal/analytics/config"
-	"server/internal/analytics/store"
+	"server/internal/analytics/telemetry"
 	"server/internal/analytics/types"
 	"server/internal/infra/syslog"
 )
@@ -36,7 +36,7 @@ func StartCollector() {
 	workerDone = done
 	collectorMu.Unlock()
 	go worker(ch, done)
-	syslog.Infof("[Analytics] 采集队列已启动 (enabled=%v)", config.IsEnabled())
+	syslog.Infof("[Analytics] Umami 转发队列已启动 (collecting=%v)", config.IsCollecting())
 }
 
 // Shutdown 停止接收新事件并等待缓冲队列在超时时间内排空落库
@@ -69,7 +69,7 @@ func Shutdown(timeout time.Duration) {
 
 // Collect 非阻塞投递埋点事件；队列满时累计 dropped 指标，绝不阻塞业务请求
 func Collect(evt *types.Event) {
-	if !config.IsEnabled() || evt == nil {
+	if !config.IsCollecting() || evt == nil {
 		return
 	}
 	collectorMu.RLock()
@@ -81,7 +81,6 @@ func Collect(evt *types.Event) {
 	select {
 	case ch <- evt:
 	default:
-		store.AddDropped(1)
 	}
 	collectorMu.RUnlock()
 }
@@ -108,7 +107,10 @@ func worker(ch <-chan *types.Event, done chan<- struct{}) {
 					syslog.Errorf("[Analytics] worker panic: %v", rec)
 				}
 			}()
-			store.WriteBatch(items)
+			cfg := config.CurrentConfig()
+			if cfg.Umami.Enabled && cfg.Umami.WebsiteId != "" {
+				telemetry.ForwardUmamiBatch(cfg.Umami, items)
+			}
 		}(batch)
 		batch = batch[:0]
 	}

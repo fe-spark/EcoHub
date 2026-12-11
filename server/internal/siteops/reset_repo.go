@@ -53,8 +53,6 @@ var (
 		model.TableNotifyConfig,
 		model.TableTVBoxConfig,
 		model.TableAnalyticsConfig,
-		model.TableAccessDailyStats,
-		model.TableAccessDailyTop,
 		model.TableFileInfo,
 		model.TableLiveChannel,
 		model.TableLiveSource,

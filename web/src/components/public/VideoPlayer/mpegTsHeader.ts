@@ -265,10 +265,11 @@ export async function fetchTsSegmentSignature(
       if (res.ok) {
         return await readHeadAndParseTs(res);
       }
-    } catch {
+    } catch (err) {
       if (signal.aborted) return null;
+      // HTTP 状态不记住源站。TypeError 才记（预检被拦和断网都是 TypeError，分不开）。
+      if (origin && err instanceof TypeError) rangeBlockedOrigins.add(origin);
     }
-    if (origin) rangeBlockedOrigins.add(origin);
   }
 
   // 无自定义头 GET 属于浏览器 CORS 简单请求，不触发 OPTIONS 预检；读满 32KB 立即中止传输

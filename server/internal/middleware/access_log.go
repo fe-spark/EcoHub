@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net"
 	"net/url"
 	"strings"
@@ -21,18 +22,30 @@ func AccessLog() gin.HandlerFunc {
 		elapsed := time.Since(start)
 		status := c.Writer.Status()
 
-		if analytics.IsEnabled() {
+		if analytics.IsCollecting() {
 			evt := analytics.FromContext(c, elapsed)
 			if evt != nil {
 				analytics.Collect(evt)
 			}
 		}
 
+		uri := sanitizeAccessLogURI(c.Request.URL.RequestURI())
+		if status >= 500 {
+			analytics.CaptureServerError(
+				c.Request.Method,
+				uri,
+				status,
+				elapsed,
+				fmt.Sprintf("HTTP %d %s %s", status, c.Request.Method, uri),
+				"",
+			)
+		} else {
+			analytics.CaptureSlowRequest(c.Request.Method, uri, status, elapsed)
+		}
+
 		if analytics.ShouldSkip(c.Request.Method, c.Request.URL.Path, status) {
 			return
 		}
-
-		uri := sanitizeAccessLogURI(c.Request.URL.RequestURI())
 		latMs := elapsed.Milliseconds()
 		ipLog := analytics.IPPreview(clientIP)
 		if status >= 400 {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Hls from "hls.js";
 import {
+  extractBestVariantUrl,
   filterVodPlaylistWithProbe,
   resolveHlsFatalErrorAction,
   shouldFilterPlaylistContext,
@@ -46,6 +47,20 @@ test("分片等非清单类网络错误先尝试 startLoad，再次失败则回�
   assert.equal(
     resolveHlsFatalErrorAction({ ...ctx, networkRecoverTried: true }, false),
     "fatal",
+  );
+});
+
+test("extractBestVariantUrl 取最高码率分轨", () => {
+  const master = [
+    "#EXTM3U",
+    "#EXT-X-STREAM-INF:BANDWIDTH=800000",
+    "800/index.m3u8",
+    "#EXT-X-STREAM-INF:BANDWIDTH=2400000",
+    "2400/index.m3u8",
+  ].join("\n");
+  assert.equal(
+    extractBestVariantUrl(master, "https://cdn.example/vod/master.m3u8"),
+    "https://cdn.example/vod/2400/index.m3u8",
   );
 });
 

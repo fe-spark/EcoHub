@@ -24,6 +24,8 @@ func DefaultProxyConfig() model.ProxyConfig {
 			Notify:  true,
 			Upgrade: true,
 			Danmaku: false, // 弹幕默认直连，见 model.ProxyModuleScope.Danmaku
+			Sentry:  false,
+			Umami:   false,
 		},
 	}
 }
@@ -169,5 +171,25 @@ func ResolveDanmakuProxy() (bool, string, error) {
 		return false, "", err
 	}
 	ok, proxyURL := proxyChannel(cfg, cfg.Modules.Danmaku)
+	return ok, proxyURL, nil
+}
+
+// ResolveSentryProxy 判断 Sentry 上报是否启用代理
+func ResolveSentryProxy() (bool, string, error) {
+	cfg, err := GetProxyConfig()
+	if err != nil {
+		return false, "", err
+	}
+	ok, proxyURL := proxyChannel(cfg, cfg.Modules.Sentry)
+	return ok, proxyURL, nil
+}
+
+// ResolveUmamiProxy 判断 Umami 上报是否启用代理
+func ResolveUmamiProxy() (bool, string, error) {
+	cfg, err := GetProxyConfig()
+	if err != nil {
+		return false, "", err
+	}
+	ok, proxyURL := proxyChannel(cfg, cfg.Modules.Umami)
 	return ok, proxyURL, nil
 }

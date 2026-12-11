@@ -205,7 +205,7 @@ func (s *InitService) AnalyticsConfigInit() error {
 	if err != nil {
 		return fmt.Errorf("读取数据分析配置失败: %w", err)
 	}
-	analytics.SetEnabled(cfg.Enabled)
+	analytics.SyncRuntime(cfg)
 	return nil
 }
 

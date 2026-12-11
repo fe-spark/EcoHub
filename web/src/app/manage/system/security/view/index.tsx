@@ -24,7 +24,6 @@ import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useManagePermission } from "@/lib/manage-permission";
 import ResetSiteDataCard from "@/app/manage/components/reset-site-data-card";
-import ClearAccessDataCard from "@/app/manage/components/clear-access-data-card";
 import ManagePageHeader from "@/app/manage/components/page-header";
 import styles from "./index.module.less";
 
@@ -66,7 +65,7 @@ const MODULE_OPTIONS: { key: keyof ConfigBackupModules; label: string }[] = [
   { key: "mappingRules", label: "映射规则" },
   { key: "proxy", label: "网络代理" },
   { key: "tmdb", label: "TMDB刮削" },
-  { key: "analytics", label: "数据分析" },
+  { key: "analytics", label: "监控统计" },
   { key: "tvbox", label: "TVBox配置" },
 ];
 
@@ -152,7 +151,7 @@ function summarizeBackup(backup: ConfigBackup | null): string {
     parts.push("通知配置");
   }
   if (backup.analytics) {
-    parts.push("数据分析");
+    parts.push("监控统计");
   }
   if (Array.isArray(backup.tvboxConfigs) && backup.tvboxConfigs.length > 0) {
     parts.push(`TVBox配置 ${backup.tvboxConfigs.length}`);
@@ -349,8 +348,6 @@ export default function DataSecurityPageView({ embedded = false }: DataSecurityP
           ) : null}
         </Flex>
       </Card>
-
-      <ClearAccessDataCard />
 
       <ResetSiteDataCard />
 

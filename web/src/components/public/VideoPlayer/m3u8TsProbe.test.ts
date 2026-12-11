@@ -114,6 +114,23 @@ test("fetchTsSegmentSignature 在 Range 触发跨域拦截时回退无自定义�
   assert.equal(calls, 3);
 });
 
+test("fetchTsSegmentSignature 的 HTTP 失败不记住源站", async () => {
+  const tsBytes = buildSyntheticTsBytes(1, 0x1b, [0x64, 0x00, 0x1f]);
+  let rangeCalls = 0;
+  const mockFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const headers = init?.headers as Record<string, string> | undefined;
+    if (headers?.Range) {
+      rangeCalls++;
+      return new Response(null, { status: 404 });
+    }
+    return new Response(new Uint8Array(tsBytes), { status: 200 });
+  }) as typeof fetch;
+
+  await fetchTsSegmentSignature("https://http-fail.example/001.ts", new AbortController().signal, mockFetch);
+  await fetchTsSegmentSignature("https://http-fail.example/002.ts", new AbortController().signal, mockFetch);
+  assert.equal(rangeCalls, 2);
+});
+
 test("stripM3u8AdsWithTsProbe 支持仅含片头广告的两段式 M3U8 列表", async () => {
   const m3u8 = buildFragmentedHexPlaylist([
     { count: 2, dur: 5, prefix: "adad" },

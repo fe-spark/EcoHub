@@ -168,6 +168,54 @@ export default function ProxyModulesScope({
             </Flex>
           </div>
         </Col>
+        <Col xs={24} sm={12}>
+          <div
+            className={styles.moduleCard}
+            style={{
+              opacity: isEnabled ? 1 : 0.55,
+              transition: "opacity 0.2s ease",
+            }}
+          >
+            <Flex justify="space-between" align="center">
+              <div>
+                <div className={styles.moduleTitle}>Sentry 监控</div>
+                <div className={styles.moduleDesc}>
+                  {isEnabled ? "经由代理上报错误与慢请求" : "全局代理未开启，Sentry 直连访问"}
+                </div>
+              </div>
+              <Form.Item name={["modules", "sentry"]} valuePropName="checked" noStyle>
+                <Switch
+                  size="small"
+                  disabled={!isEnabled || !canOperate}
+                />
+              </Form.Item>
+            </Flex>
+          </div>
+        </Col>
+        <Col xs={24} sm={12}>
+          <div
+            className={styles.moduleCard}
+            style={{
+              opacity: isEnabled ? 1 : 0.55,
+              transition: "opacity 0.2s ease",
+            }}
+          >
+            <Flex justify="space-between" align="center">
+              <div>
+                <div className={styles.moduleTitle}>Umami 统计</div>
+                <div className={styles.moduleDesc}>
+                  {isEnabled ? "经由代理转发访问统计事件" : "全局代理未开启，Umami 直连访问"}
+                </div>
+              </div>
+              <Form.Item name={["modules", "umami"]} valuePropName="checked" noStyle>
+                <Switch
+                  size="small"
+                  disabled={!isEnabled || !canOperate}
+                />
+              </Form.Item>
+            </Flex>
+          </div>
+        </Col>
       </Row>
     </div>
   );

@@ -117,6 +117,7 @@ export function attachHlsStream({
 }: AttachHlsStreamOptions): HlsStreamController {
   let destroyed = false;
   let currentAdFilterEnabled = isLive ? false : adFilterEnabled;
+  let adFilterFallbackTried = false;
   let currentHls: Hls | null = null;
 
   const destroyCurrent = () => {
@@ -213,10 +214,19 @@ export function attachHlsStream({
           networkRecoverTried,
           mediaRecoverTried,
         },
-        false,
+        effectiveAdFilter && !adFilterFallbackTried,
       );
 
       switch (action) {
+        case "fallback":
+          adFilterFallbackTried = true;
+          onAdFilterFallback?.();
+          mount(
+            false,
+            video.currentTime > 0 ? video.currentTime : seekTime,
+            !video.paused || resumePlayback || (!isLive && autoplay && video.currentTime === 0),
+          );
+          break;
         case "startLoad":
           networkRecoverTried = true;
           hls.startLoad();
@@ -226,14 +236,12 @@ export function attachHlsStream({
           hls.recoverMediaError();
           break;
         case "fatal":
-        case "fallback":
           onFatalError(data);
           break;
       }
     });
   };
 
-  void onAdFilterFallback;
   mount(isLive ? false : adFilterEnabled, initialTime, isLive ? autoplay : false);
 
   return buildStreamController({
@@ -246,7 +254,9 @@ export function attachHlsStream({
     setCurrentEnabled: (v) => {
       currentAdFilterEnabled = v;
     },
-    resetFallback: () => {},
+    resetFallback: () => {
+      adFilterFallbackTried = false;
+    },
     mount,
     onDestroy: () => {
       destroyed = true;
@@ -255,13 +265,28 @@ export function attachHlsStream({
   });
 }
 
-function extractFirstVariantUrl(masterText: string, masterUrl: string): string | null {
+/** 主清单取码率最高的媒体分轨。无 BANDWIDTH 时保留先出现的那条。 */
+export function extractBestVariantUrl(masterText: string, masterUrl: string): string | null {
+  let bestBw = -1;
+  let bestUri: string | null = null;
+  let pendingBw = -1;
   for (const raw of masterText.replace(/\r\n/g, "\n").split("\n")) {
     const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    return resolveM3u8UrlRef(masterUrl, line);
+    if (!line) continue;
+    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      const matched = /BANDWIDTH=(\d+)/i.exec(line);
+      pendingBw = matched ? Number(matched[1]) : 0;
+      continue;
+    }
+    if (line.startsWith("#")) continue;
+    const resolved = resolveM3u8UrlRef(masterUrl, line);
+    if (bestUri === null || pendingBw > bestBw) {
+      bestBw = pendingBw;
+      bestUri = resolved;
+    }
+    pendingBw = -1;
   }
-  return null;
+  return bestUri;
 }
 
 /**
@@ -286,6 +311,7 @@ export function attachNativeHlsStream({
   let mountSeq = 0;
   let pendingSeek = initialTime;
   let pendingResume = false;
+  let session: AbortController | null = null;
 
   const revokeBlob = () => {
     if (activeBlobUrl) {
@@ -325,6 +351,9 @@ export function attachNativeHlsStream({
 
   const mount = (enableAdFilter: boolean, seekTime: number, resumePlayback: boolean) => {
     if (destroyed) return;
+    session?.abort();
+    const current = new AbortController();
+    session = current;
     const seq = ++mountSeq;
     revokeBlob();
     const effective = !isLive && enableAdFilter && (isVodHttpM3u8Url(url, isLive) || url.trim().startsWith("/"));
@@ -338,21 +367,31 @@ export function attachNativeHlsStream({
     }
 
     void (async () => {
+      const fetchHop = (target: string) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4000);
+        const onAbort = () => ctrl.abort();
+        current.signal.addEventListener("abort", onAbort, { once: true });
+        return fetch(target, { signal: ctrl.signal }).finally(() => {
+          clearTimeout(timer);
+          current.signal.removeEventListener("abort", onAbort);
+        });
+      };
       try {
         let curUrl = url;
         let text = "";
         for (let hop = 0; hop < 2; hop++) {
-          const resp = await fetch(curUrl);
+          const resp = await fetchHop(curUrl);
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           text = await resp.text();
           curUrl = resp.url || curUrl;
           if (!isMasterPlaylist(text)) break;
-          const next = extractFirstVariantUrl(text, curUrl);
+          const next = extractBestVariantUrl(text, curUrl);
           if (!next || next === curUrl) break;
           curUrl = next;
         }
         if (destroyed || seq !== mountSeq) return;
-        const result = await stripM3u8AdsWithTsProbe(text, curUrl, { absolutize: true });
+        const result = await stripM3u8AdsWithTsProbe(text, curUrl, { absolutize: true, signal: current.signal });
         if (destroyed || seq !== mountSeq) return;
         if (!isMasterPlaylist(text) && isVodMediaPlaylist(text)) {
           onAdFiltered?.({
@@ -367,7 +406,7 @@ export function attachNativeHlsStream({
           video.src = activeBlobUrl;
           return;
         }
-        video.src = curUrl;
+        video.src = url;
       } catch {
         if (!destroyed && seq === mountSeq) {
           video.src = url;
@@ -397,6 +436,7 @@ export function attachNativeHlsStream({
     onDestroy: () => {
       destroyed = true;
       mountSeq++;
+      session?.abort();
       revokeBlob();
       video.removeEventListener("loadedmetadata", onLoadedMetadata);
       video.removeEventListener("error", onError);

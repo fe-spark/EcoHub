@@ -11,7 +11,7 @@ import { useRouter } from "next/navigation";
 import { ApiGet } from "@/lib/client-api";
 import styles from "./index.module.less";
 
-export type ProxyModuleType = "tmdb" | "notify" | "spider" | "upgrade" | "danmaku";
+export type ProxyModuleType = "tmdb" | "notify" | "spider" | "upgrade" | "danmaku" | "sentry" | "umami";
 
 interface ProxyConfigResp {
   enabled: boolean;
@@ -22,6 +22,8 @@ interface ProxyConfigResp {
     notify?: boolean;
     upgrade?: boolean;
     danmaku?: boolean;
+    sentry?: boolean;
+    umami?: boolean;
   };
 }
 
@@ -47,8 +49,9 @@ export default function ProxyOutletBanner({
         const resp = await ApiGet<ProxyConfigResp>("/manage/proxy/config");
         if (!unmounted && resp.code === 0 && resp.data) {
           const gEnabled = Boolean(resp.data.enabled && resp.data.proxyUrl?.trim());
-          // 弹幕模块默认关闭，其余默认开启，与服务端默认值一致
-          const mEnabled = Boolean(resp.data.modules?.[module] ?? module !== "danmaku");
+          // 弹幕、Sentry、Umami 模块默认关闭，其余默认开启，与服务端默认值一致
+          const defaultOn = module !== "danmaku" && module !== "sentry" && module !== "umami";
+          const mEnabled = Boolean(resp.data.modules?.[module] ?? defaultOn);
           setGlobalEnabled(gEnabled);
           setModuleEnabled(mEnabled);
           setProxyUrl(resp.data.proxyUrl || "");

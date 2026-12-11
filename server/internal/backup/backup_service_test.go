@@ -143,7 +143,11 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 		t.Fatalf("save notify config: %v", err)
 	}
 	analyticsCfg := model.AnalyticsConfig{
-		Enabled: true,
+		Umami: model.UmamiConfig{
+			Enabled:   true,
+			WebsiteId: "site-uuid-backup",
+			Host:      "https://cloud.umami.is",
+		},
 	}
 	if err := analytics.SaveConfig(analyticsCfg); err != nil {
 		t.Fatalf("save analytics config: %v", err)
@@ -222,7 +226,7 @@ func TestExportConfig_CompleteAndClean(t *testing.T) {
 	if len(backup.MappingRules) != 1 || backup.MappingRules[0].Raw != "中国大陆" {
 		t.Fatalf("mapping rules export mismatch: %+v", backup.MappingRules)
 	}
-	if backup.Analytics == nil || !backup.Analytics.Enabled {
+	if backup.Analytics == nil || !backup.Analytics.Umami.Enabled || backup.Analytics.Umami.WebsiteId != "site-uuid-backup" {
 		t.Fatalf("analytics export mismatch: %+v", backup.Analytics)
 	}
 }

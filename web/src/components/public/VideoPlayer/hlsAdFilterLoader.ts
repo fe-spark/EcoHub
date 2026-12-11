@@ -91,15 +91,6 @@ export async function filterVodPlaylistWithProbe(
 ): Promise<string> {
   if (isMasterPlaylist(text) || !isVodMediaPlaylist(text)) return text;
   const result = await stripM3u8AdsWithTsProbe(text, manifestUrl, { absolutize, signal });
-  if (typeof window !== "undefined") {
-    console.info("[AdFilter]", {
-      url: manifestUrl,
-      removedCount: result.removedCount,
-      removedDuration: result.removedDuration,
-      hasDiscontinuity: text.includes("#EXT-X-DISCONTINUITY"),
-      hasKey: /#EXT-X-KEY:(?!.*METHOD=NONE)/i.test(text),
-    });
-  }
   if (!signal.aborted) {
     onChecked({ removedCount: result.removedCount, removedDuration: result.removedDuration });
   }

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"server/internal/analytics"
+	"server/internal/model"
 	"strings"
 	"testing"
 
@@ -11,11 +12,17 @@ import (
 )
 
 func TestAccessLogMiddleware(t *testing.T) {
-	origEnabled := analytics.IsEnabled()
+	origCollecting := analytics.IsCollecting()
 	t.Cleanup(func() {
-		analytics.SetEnabled(origEnabled)
+		if origCollecting {
+			analytics.SyncRuntime(model.AnalyticsConfig{Umami: model.UmamiConfig{Enabled: true, WebsiteId: "site-uuid-orig"}})
+		} else {
+			analytics.SyncRuntime(model.DefaultAnalyticsConfig())
+		}
 	})
-	analytics.SetEnabled(true)
+	analytics.SyncRuntime(model.AnalyticsConfig{
+		Umami: model.UmamiConfig{Enabled: true, WebsiteId: "site-uuid-test"},
+	})
 
 	r := gin.New()
 	r.Use(AccessLog())
@@ -57,7 +64,7 @@ func TestAccessLogMiddleware(t *testing.T) {
 	})
 
 	t.Run("access log disabled", func(t *testing.T) {
-		analytics.SetEnabled(false)
+		analytics.SyncRuntime(model.DefaultAnalyticsConfig())
 		req := httptest.NewRequest(http.MethodGet, "/api/test-ok", nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)

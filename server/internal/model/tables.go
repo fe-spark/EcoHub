@@ -23,8 +23,6 @@ const (
 	TableHomeRecommendGroup = "home_recommend_group"
 	TableHomeRecommendItem  = "home_recommend_item"
 	TableFileInfo           = "files"
-	TableAccessDailyStats   = "access_daily_stats"
-	TableAccessDailyTop     = "access_daily_top"
 	TableSchemaMigration    = "schema_migrations"
 	TableTMDBConfig         = "tmdb_config"
 	TableProxyConfig        = "proxy_config"
@@ -79,8 +77,6 @@ var AllModels = []any{
 	&MappingRule{},
 	&CategoryMapping{},
 	&SourceCategory{},
-	&AccessDailyStats{},
-	&AccessDailyTop{},
 	&SchemaMigration{},
 	&TMDBConfigRecord{},
 	&ProxyConfigRecord{},

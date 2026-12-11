@@ -85,7 +85,7 @@ function ManageLayoutInner({
   const isFixedTabbedPage =
     pathname.startsWith("/manage/system/website") ||
     pathname.startsWith("/manage/banners") ||
-    (!isMobile && pathname.startsWith("/manage/access")) ||
+    (!isMobile && pathname === "/manage/system") ||
     (!isMobile && pathname.startsWith("/manage/system/logs"));
   const selectedKey = resolveMenuKey(pathname);
   const [openKeys, setOpenKeys] = useState<string[]>(() => resolveParentMenuKeys(menuItems, resolveMenuKey(pathname)));
@@ -96,42 +96,6 @@ function ManageLayoutInner({
       setOpenKeys((prev) => Array.from(new Set([...prev, ...parentKeys])));
     }
   }, [selectedKey]);
-  const [accessVisible, setAccessVisible] = useState<boolean | null>(null);
-
-  const fetchAccessVisible = useCallback(() => {
-    // 数据分析仅超级管理员可见，非超管不发起状态探测以免触发无权限请求
-    if (!userInfo?.isAdmin) {
-      setAccessVisible(false);
-      return;
-    }
-    ApiGet<{ enabled: boolean }>("/manage/analytics/status")
-      .then((resp) => {
-        if (resp.code === 0 && resp.data) {
-          setAccessVisible(Boolean(resp.data.enabled));
-        } else {
-          setAccessVisible(false);
-        }
-      })
-      .catch(() => {
-        setAccessVisible(false);
-      });
-  }, [userInfo?.isAdmin]);
-
-  useEffect(() => {
-    fetchAccessVisible();
-    const handleConfigChange = (e: Event) => {
-      const customEvent = e as CustomEvent<{ enabled: boolean }>;
-      if (customEvent?.detail?.enabled !== undefined) {
-        setAccessVisible(Boolean(customEvent.detail.enabled));
-      } else {
-        fetchAccessVisible();
-      }
-    };
-    window.addEventListener("ecohub:access-config-changed", handleConfigChange);
-    return () => {
-      window.removeEventListener("ecohub:access-config-changed", handleConfigChange);
-    };
-  }, [fetchAccessVisible]);
 
   useEffect(() => {
     ApiGet("/manage/user/info").then((resp) => {
@@ -143,10 +107,9 @@ function ManageLayoutInner({
 
   useEffect(() => {
     if (
-      pathname.startsWith("/manage/access") ||
-      (pathname !== "/manage/system" &&
-        pathname.startsWith("/manage/system") &&
-        !pathname.startsWith("/manage/system/website"))
+      pathname !== "/manage/system" &&
+      pathname.startsWith("/manage/system") &&
+      !pathname.startsWith("/manage/system/website")
     ) {
       if (userInfo && !userInfo.isAdmin) {
         router.replace("/manage");
@@ -191,11 +154,10 @@ function ManageLayoutInner({
   const visibleMenuItems = useMemo(() => {
     const isAdmin = Boolean(userInfo?.isAdmin);
     return menuItems.filter((item) => {
-      if (item?.key === "/manage/access") return Boolean(isAdmin && accessVisible);
       if (item?.key === "sub-integrations" || item?.key === "sub-system") return isAdmin;
       return true;
     });
-  }, [userInfo?.isAdmin, accessVisible]);
+  }, [userInfo?.isAdmin]);
   // 选中项加粗：给当前选中的菜单项挂本地类
   const menuItemsWithSelected = useMemo(() => {
     const mark = (items: typeof visibleMenuItems): typeof visibleMenuItems =>

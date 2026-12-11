@@ -62,8 +62,10 @@ const DEFAULT_CONFIG: ProxyConfigValues = {
     tmdb: true,
     notify: true,
     upgrade: true,
-    // 弹幕默认直连：自建 danmu-api 常在内网，旧配置没有此字段时也按关闭处理
+    // 弹幕、Sentry、Umami 默认直连，旧配置没有此字段时也按关闭处理
     danmaku: false,
+    sentry: false,
+    umami: false,
   },
 };
 
@@ -103,6 +105,8 @@ export default function ProxyConfigPageView({ embedded = false }: ProxyConfigPag
             notify: resp.data.modules?.notify ?? true,
             upgrade: resp.data.modules?.upgrade ?? true,
             danmaku: resp.data.modules?.danmaku ?? false,
+            sentry: resp.data.modules?.sentry ?? false,
+            umami: resp.data.modules?.umami ?? false,
           },
         };
         setHasAuth(Boolean(resp.data.hasAuth));

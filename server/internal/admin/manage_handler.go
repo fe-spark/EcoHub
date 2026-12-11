@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"server/internal/admin/upgrade"
+	"server/internal/analytics"
 	"server/internal/danmaku"
 	"server/internal/httpx"
 	"server/internal/mediaproxy"
@@ -77,6 +78,7 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 		cfg.Danmaku.AppSecret = ""
 		cfg.Danmaku.ApiURL = ""
 	}
+	cfg.Telemetry = analytics.PublicTelemetryConfig()
 	dto.Success(cfg, "网站基本信息获取成功", c)
 }
 

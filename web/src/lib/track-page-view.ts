@@ -1,3 +1,5 @@
+import { isAnalyticsEnabled } from "@/lib/telemetry";
+
 const DEBOUNCE_MS = 2000;
 const DEVICE_ID_KEY = "eh_device_id";
 
@@ -47,7 +49,7 @@ export function trackPageView(
   resourcePoster?: string,
   resourceCat?: string,
 ) {
-  if (typeof window === "undefined") {
+  if (typeof window === "undefined" || !isAnalyticsEnabled()) {
     return;
   }
 
