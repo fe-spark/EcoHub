@@ -178,6 +178,32 @@ export default function ProxyModulesScope({
           >
             <Flex justify="space-between" align="center">
               <div>
+                <div className={styles.moduleTitle}>广告过滤</div>
+                <div className={styles.moduleDesc}>
+                  {isEnabled
+                    ? "云端清洗 M3U8 清单与分片探测（默认直连）"
+                    : "全局代理未开启，广告过滤直连访问"}
+                </div>
+              </div>
+              <Form.Item name={["modules", "hlsFilter"]} valuePropName="checked" noStyle>
+                <Switch
+                  size="small"
+                  disabled={!isEnabled || !canOperate}
+                />
+              </Form.Item>
+            </Flex>
+          </div>
+        </Col>
+        <Col xs={24} sm={12}>
+          <div
+            className={styles.moduleCard}
+            style={{
+              opacity: isEnabled ? 1 : 0.55,
+              transition: "opacity 0.2s ease",
+            }}
+          >
+            <Flex justify="space-between" align="center">
+              <div>
                 <div className={styles.moduleTitle}>Sentry 监控</div>
                 <div className={styles.moduleDesc}>
                   {isEnabled ? "经由代理上报错误与慢请求" : "全局代理未开启，Sentry 直连访问"}

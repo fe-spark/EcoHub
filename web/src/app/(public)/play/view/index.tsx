@@ -53,6 +53,7 @@ export default function PlayPageView({
   const [playInitialTime, setPlayInitialTime] = useState(
     initialPlaybackState.playInitialTime,
   );
+  const progressUrlMarkRef = useRef<string | null>(null);
   const [autoplay, setAutoplay] = useState(true);
   const [theaterMode, setTheaterMode] = useState(false);
   const [playerError, setPlayerError] = useState(false);
@@ -203,6 +204,22 @@ export default function PlayPageView({
           ? duration
           : previousRecord?.duration || 0;
 
+      if (typeof currentTime === "number" && Number.isFinite(currentTime) && typeof window !== "undefined") {
+        const sec = Math.max(0, Math.floor(currentTime));
+        // 起播瞬间的 0 不覆盖地址栏里的续播参数；拖到开头后的 0 要写进去
+        if (!(sec === 0 && progressUrlMarkRef.current == null)) {
+          const mark = `${current.index}:${sec}`;
+          if (progressUrlMarkRef.current !== mark) {
+            progressUrlMarkRef.current = mark;
+            const path = buildPlayPath(String(filmId), playingSourceId, current.index, sec);
+            const here = `${window.location.pathname}${window.location.search}`;
+            if (here !== path) {
+              window.history.replaceState(window.history.state, "", path);
+            }
+          }
+        }
+      }
+
       historyMap[historyKey] = {
         ...(previousRecord ?? {}),
         id: currentFilm.id,
@@ -221,8 +238,12 @@ export default function PlayPageView({
 
       writeHistoryMap(historyMap);
     },
-    [currentFilm, current, playingSourceId, playingSource],
+    [filmId, currentFilm, current, playingSourceId, playingSource],
   );
+
+  useEffect(() => {
+    progressUrlMarkRef.current = null;
+  }, [playingSourceId, current?.index]);
 
   useEffect(() => {
     persistHistory();

@@ -35,9 +35,10 @@ var nonSequentialFormats = map[string]bool{
 
 // StripResult 表示单次 M3U8 去广结果。
 type StripResult struct {
-	Content         string
-	RemovedCount    int
-	RemovedDuration float64
+	Content          string
+	RemovedCount     int
+	RemovedDuration  float64
+	ProbeIncomplete  bool
 }
 
 // PassesRemovalSafetyCheck 执行删片比例与时长熔断校验，防止误删正片。

@@ -62,8 +62,9 @@ const DEFAULT_CONFIG: ProxyConfigValues = {
     tmdb: true,
     notify: true,
     upgrade: true,
-    // 弹幕、Sentry、Umami 默认直连，旧配置没有此字段时也按关闭处理
+    // 弹幕、广告过滤、Sentry、Umami 默认直连，旧配置没有此字段时也按关闭处理
     danmaku: false,
+    hlsFilter: false,
     sentry: false,
     umami: false,
   },
@@ -105,6 +106,7 @@ export default function ProxyConfigPageView({ embedded = false }: ProxyConfigPag
             notify: resp.data.modules?.notify ?? true,
             upgrade: resp.data.modules?.upgrade ?? true,
             danmaku: resp.data.modules?.danmaku ?? false,
+            hlsFilter: resp.data.modules?.hlsFilter ?? false,
             sentry: resp.data.modules?.sentry ?? false,
             umami: resp.data.modules?.umami ?? false,
           },

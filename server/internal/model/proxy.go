@@ -10,9 +10,10 @@ type ProxyModuleScope struct {
 	Upgrade bool `json:"upgrade"` // GitHub 版本检查
 	// Danmaku 弹幕抓取（弹弹play 兼容接口）。默认关闭：旧配置没有此字段时解析为 false，
 	// 保持升级前的直连行为，也避免自建在内网的 danmu-api 被转发到代理上。
-	Danmaku bool `json:"danmaku"`
-	Sentry  bool `json:"sentry"` // Sentry 错误与性能上报（默认直连）
-	Umami   bool `json:"umami"`  // Umami 行为与流量转发（默认直连）
+	Danmaku   bool `json:"danmaku"`
+	HlsFilter bool `json:"hlsFilter"` // 云端 HLS 广告过滤（默认直连）
+	Sentry    bool `json:"sentry"`    // Sentry 错误与性能上报（默认直连）
+	Umami     bool `json:"umami"`     // Umami 行为与流量转发（默认直连）
 }
 
 // ProxyConfig 统一网络代理配置

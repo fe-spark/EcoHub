@@ -13,7 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"server/internal/infra/db"
+	"server/internal/model"
+	"server/internal/repobase"
+	"server/internal/testutil"
+	"server/internal/utils"
+
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func buildMainSegs(count, start int, dur int, prefix string) []string {
@@ -211,8 +220,51 @@ func TestParseMpegTsHeaderAndProbe(t *testing.T) {
 	if res.RemovedCount != 2 {
 		t.Fatalf("expected TS probe to remove 2 midroll segments, got %d", res.RemovedCount)
 	}
+	if res.ProbeIncomplete {
+		t.Fatalf("expected ProbeIncomplete=false when context completed")
+	}
 	if strings.Contains(res.Content, "bbbb") {
 		t.Fatalf("midroll ad segments should be removed")
+	}
+
+	// 当文本规则未删片、TS 探测删出片段但过程中 context 已取消/超时时，必须标记 ProbeIncomplete=true
+	var partialLines []string
+	partialLines = append(partialLines, "#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:10")
+	segName := func(i int) string {
+		return fmt.Sprintf("%08x%08x.ts", (i+1)*7919, (i+1)*104729)
+	}
+	for i := 0; i < 8; i++ {
+		partialLines = append(partialLines, "#EXTINF:6,", segName(i))
+	}
+	partialLines = append(partialLines, "#EXT-X-DISCONTINUITY", "#EXTINF:5,", "deadbeefcafebabe.ts", "#EXTINF:5,", "feedfacecafebabe.ts", "#EXT-X-DISCONTINUITY")
+	for i := 8; i < 16; i++ {
+		partialLines = append(partialLines, "#EXTINF:6,", segName(i))
+	}
+	partialLines = append(partialLines, "#EXT-X-DISCONTINUITY")
+	for i := 16; i < 24; i++ {
+		partialLines = append(partialLines, "#EXTINF:6,", segName(i))
+	}
+	partialLines = append(partialLines, "#EXT-X-ENDLIST")
+
+	block2First := segName(8)
+	block3First := segName(16)
+	timeoutCtx, cancelTimeout := context.WithCancel(context.Background())
+	partialTimeoutProbe := func(pCtx context.Context, segURL string) *TsSegmentSignature {
+		if strings.Contains(segURL, "deadbeef") {
+			cancelTimeout()
+			return &TsSegmentSignature{HasPTS: true, PTS: 0.5, CodecSig: "h264:42c01e"}
+		}
+		if strings.Contains(segURL, block2First) {
+			return &TsSegmentSignature{HasPTS: true, PTS: 48.0, CodecSig: "h264:640028"}
+		}
+		if strings.Contains(segURL, block3First) {
+			return &TsSegmentSignature{HasPTS: true, PTS: 96.0, CodecSig: "h264:640028"}
+		}
+		return &TsSegmentSignature{HasPTS: true, PTS: 0.0, CodecSig: "h264:640028"}
+	}
+	partialRes := StripM3u8AdsWithTsProbe(timeoutCtx, strings.Join(partialLines, "\n"), "https://cdn.example/vod/index.m3u8", partialTimeoutProbe, nil)
+	if partialRes.RemovedCount != 2 || !partialRes.ProbeIncomplete {
+		t.Fatalf("expected ProbeIncomplete=true when probe context cancels after partial removal, got removed=%d incomplete=%v", partialRes.RemovedCount, partialRes.ProbeIncomplete)
 	}
 }
 
@@ -442,5 +494,58 @@ func TestHandlerClean_BrowserHeadersAndGzipPlaylist(t *testing.T) {
 		if seenUAs[idx] != tc.wantUA {
 			t.Fatalf("unexpected upstream UA for %s: got %q want %q", tc.path, seenUAs[idx], tc.wantUA)
 		}
+	}
+}
+
+func TestDefaultHlsFilterClient_FollowsProxyModuleConfig(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(testutil.MemDSN(t)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.AutoMigrate(&model.ProxyConfigRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	prevM, prevR := db.Mdb, db.Rdb
+	db.Mdb, db.Rdb = gdb, nil
+	t.Cleanup(func() { db.Mdb, db.Rdb = prevM, prevR })
+
+	var proxyHits atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		_, _ = fmt.Fprint(w, "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg0001.ts\n#EXT-X-ENDLIST\n")
+	}))
+	defer proxySrv.Close()
+
+	// 1. 模块关闭时走默认直连 Transport，不走代理
+	if err := repobase.SaveProxyConfig(model.ProxyConfig{
+		Enabled:  true,
+		ProxyURL: proxySrv.URL,
+		Modules:  model.ProxyModuleScope{Spider: true, HlsFilter: false},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultHlsFilterClient().Transport; got != utils.GetOrCreateProxyTransport("") {
+		t.Fatalf("expected direct shared transport when hlsFilter module is off")
+	}
+
+	// 2. 全局与 hlsFilter 模块均开启时，通过配置代理出站
+	if err := repobase.SaveProxyConfig(model.ProxyConfig{
+		Enabled:  true,
+		ProxyURL: proxySrv.URL,
+		Modules:  model.ProxyModuleScope{HlsFilter: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewDefaultService()
+	entry, err := svc.fetchAndClean(context.Background(), "http://vod.example.invalid/index.m3u8", "")
+	if err != nil {
+		t.Fatalf("expected fetchAndClean via proxy to succeed, got err=%v", err)
+	}
+	if proxyHits.Load() != 1 {
+		t.Fatalf("expected 1 proxy hit, got %d", proxyHits.Load())
+	}
+	if !strings.Contains(entry.content, "http://vod.example.invalid/seg0001.ts") {
+		t.Fatalf("unexpected cleaned playlist:\n%s", entry.content)
 	}
 }

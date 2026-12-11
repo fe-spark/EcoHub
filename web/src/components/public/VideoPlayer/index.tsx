@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Artplayer from "artplayer";
-import Hls from "hls.js";
 import { Button, Result } from "antd";
 import { CloseCircleFilled, ReloadOutlined } from "@ant-design/icons";
 import { useSiteConfig } from "@/components/common/SiteGuard";
@@ -19,7 +18,7 @@ import DanmakuControls, { type DanmakuPopoverKind } from "./DanmakuControls";
 import DanmakuCandidatePanel from "./DanmakuCandidatePanel";
 import { readAdFilterEnabled } from "@/lib/playAdFilterSettings";
 import { attachM3u8Stream, type HlsStreamController } from "./hlsPlayback";
-import { formatAdFilterSummary } from "./m3u8AdFilter";
+import { formatAdFilterSummary } from "./adFilterCloud";
 import { createAdFilterSettingItem } from "./adFilterSetting";
 import { createAdFilterToast, type AdFilterToastController } from "./adFilterToast";
 import styles from "./index.module.less";
@@ -72,6 +71,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   onVideoSize,
 }) => {
   const { config: siteConfig } = useSiteConfig();
+  const hasManagedHistory = filmId != null && filmId !== "";
   const danmakuEnabled = !isLive && Boolean(siteConfig?.danmaku?.enabled);
   const autoSniffEnabled = danmakuEnabled && Boolean(siteConfig?.danmaku?.autoSniff);
   const danmakuMetaRef = useRef({ filmId, filmTitle, episode });
@@ -116,10 +116,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setHasError(false);
 
     if (isLive || lastPlaybackRef.current.src !== src) {
-      lastPlaybackRef.current = { src, time: 0 };
+      lastPlaybackRef.current = { src, time: -1 };
     }
     const effectiveInitialTime =
-      !isLive && lastPlaybackRef.current.src === src && lastPlaybackRef.current.time > 0
+      !isLive && lastPlaybackRef.current.src === src && lastPlaybackRef.current.time >= 0
         ? lastPlaybackRef.current.time
         : isLive
           ? 0
@@ -148,7 +148,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       mutex: true,
       backdrop: false,
       playsInline: true,
-      autoPlayback: !isLive && effectiveInitialTime <= 0,
+      // 影片播放页（有 filmId）已由观看记录与地址栏 currentTime 接管续播，关闭内置 autoPlayback 避免重复存储与提示冲突
+      autoPlayback: !isLive && !hasManagedHistory && effectiveInitialTime <= 0,
       airplay: true,
       useSSR: typeof window === "undefined",
       settings: isLive
@@ -178,8 +179,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
             autoplay,
             onAdFiltered: (result) => {
               if (disposed || art.isDestroy) return;
+              const text = formatAdFilterSummary(result);
+              if (!text) return;
               adFilterToast?.show({
-                text: formatAdFilterSummary(result),
+                text,
                 durationMs: 4000,
               });
             },
@@ -197,12 +200,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               callbacks.current.onError?.(data);
             },
           });
-          video.setAttribute("playsinline", "true");
-          video.setAttribute("webkit-playsinline", "true");
-          if (/MicroMessenger/i.test(navigator.userAgent)) {
-            video.setAttribute("x5-video-player-type", "h5");
-            video.setAttribute("x5-video-player-fullscreen", "true");
-          }
         },
       },
     });
@@ -263,9 +260,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
     danmakuCtrlRef.current = danmakuCtrl;
 
+    // Artplayer 的 playsInline 只设置 DOM 属性 playsInline / webkit-playsinline，不写 HTML attribute；
+    // 这里仅补齐旧版 iOS WebView 与微信/QQ X5 内核依赖的 HTML 属性
     if (art.template?.$video) {
       const v = art.template.$video;
-      v.setAttribute("playsinline", "true");
       v.setAttribute("webkit-playsinline", "true");
       v.setAttribute("x5-playsinline", "true");
       v.setAttribute("x5-video-player-type", "h5");
@@ -283,12 +281,19 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
     });
     art.on("video:ended", () => callbacks.current.onEnded?.());
-    art.on("video:timeupdate", () => {
-      if (!isLive && art.currentTime > 0) {
-        lastPlaybackRef.current = { src, time: art.currentTime };
+    let reachedPlaybackOrSeek = effectiveInitialTime <= 0;
+    const reportProgress = (allowZero: boolean) => {
+      const cur = art.currentTime || 0;
+      if (cur > 0) {
+        reachedPlaybackOrSeek = true;
+      }
+      if (!isLive && (cur > 0 || (allowZero && reachedPlaybackOrSeek))) {
+        lastPlaybackRef.current = { src, time: cur };
       }
       callbacks.current.onTimeUpdate?.(art.currentTime, art.duration);
-    });
+    };
+    art.on("video:timeupdate", () => reportProgress(reachedPlaybackOrSeek));
+    art.on("video:seeked", () => reportProgress(true));
 
     art.on("error", (err) => {
       if (
@@ -345,7 +350,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       danmakuCtrlRef.current = null;
       playerRef.current = null;
     };
-  }, [retryCount, src, isLive, streamType, danmakuEnabled, autoSniffEnabled]);
+  }, [retryCount, src, isLive, hasManagedHistory, streamType, danmakuEnabled, autoSniffEnabled]);
 
   useEffect(() => {
     if (playerRef.current && poster) playerRef.current.poster = poster;

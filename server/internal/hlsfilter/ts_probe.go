@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	defaultProbeTimeoutMs           = 5000
+	defaultProbeTimeoutMs           = 12000
 	defaultMaxProbes                = 32
 	probeConcurrency                = 8
 	offsetMatchToleranceSec         = 1.5
@@ -375,7 +375,10 @@ func StripM3u8AdsWithTsProbe(ctx context.Context, m3u8Text, baseURL string, prob
 			break
 		}
 	}
-	if !hasAnyPTS || probeCtx.Err() != nil {
+	if !hasAnyPTS {
+		if probeCtx.Err() != nil {
+			textResult.ProbeIncomplete = true
+		}
 		return textResult
 	}
 
@@ -464,6 +467,9 @@ func StripM3u8AdsWithTsProbe(ctx context.Context, m3u8Text, baseURL string, prob
 		}
 	}
 	if tsRemovedCount == 0 {
+		if probeCtx.Err() != nil {
+			textResult.ProbeIncomplete = true
+		}
 		return textResult
 	}
 
@@ -475,6 +481,9 @@ func StripM3u8AdsWithTsProbe(ctx context.Context, m3u8Text, baseURL string, prob
 		combinedRemovedCount,
 		combinedRemovedDuration,
 	) {
+		if probeCtx.Err() != nil {
+			textResult.ProbeIncomplete = true
+		}
 		return textResult
 	}
 
@@ -482,5 +491,6 @@ func StripM3u8AdsWithTsProbe(ctx context.Context, m3u8Text, baseURL string, prob
 		Content:         RebuildM3u8Playlist(parsed, eol, hasTrailingNewline),
 		RemovedCount:    combinedRemovedCount,
 		RemovedDuration: math.Round(combinedRemovedDuration*1000) / 1000,
+		ProbeIncomplete: probeCtx.Err() != nil,
 	}
 }

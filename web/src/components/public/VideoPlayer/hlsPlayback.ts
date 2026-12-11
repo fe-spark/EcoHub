@@ -1,19 +1,11 @@
 import Hls, { type ErrorData } from "hls.js";
 import {
-  isMasterPlaylist,
-  isVodHttpM3u8Url,
-  isVodMediaPlaylist,
-  resolveM3u8UrlRef,
+  buildHlsCleanUrl,
+  fetchCleanPlaylistInfo,
+  readCleanPlaylistInfo,
   type AdFilterRemovedInfo,
-} from "./m3u8AdFilter";
-import {
-  createFilteredPlaylistLoader,
-  filterVodPlaylistWithProbe,
-  shouldFilterPlaylistContext,
-} from "./hlsAdFilterLoader";
-import { stripM3u8AdsWithTsProbe } from "./m3u8TsProbe";
+} from "./adFilterCloud";
 
-export { filterVodPlaylistWithProbe, shouldFilterPlaylistContext };
 
 export interface AttachHlsStreamOptions {
   video: HTMLMediaElement;
@@ -101,8 +93,12 @@ function buildStreamController(options: {
   };
 }
 
+function playlistText(xhr: XMLHttpRequest): string {
+  return xhr.responseType === "text" ? xhr.responseText : "";
+}
+
 /**
- * 初始化并挂载 Hls.js 播放实例，客户端 pLoader 直接过滤点播 M3U8 广告片段并支持开关热切换。
+ * 初始化并挂载 Hls.js。开启过滤时改播 /api/hls/clean，只读响应头做统计，失败切回原流。
  */
 export function attachHlsStream({
   video,
@@ -130,7 +126,7 @@ export function attachHlsStream({
   const mount = (enableAdFilter: boolean, seekTime: number, resumePlayback: boolean) => {
     if (destroyed) return;
     destroyCurrent();
-    const effectiveAdFilter = !isLive && enableAdFilter;
+    const cleanUrl = !isLive && enableAdFilter ? buildHlsCleanUrl(url) : null;
     currentAdFilterEnabled = !isLive && enableAdFilter;
 
     let notifiedInSession = false;
@@ -139,6 +135,7 @@ export function attachHlsStream({
 
     const hls = new Hls({
       enableWorker: true,
+      startPosition: !isLive && seekTime > 0 ? seekTime : -1,
       maxBufferSize: 60 * 1024 * 1024,
       maxBufferLength: isLive ? 20 : 30,
       maxMaxBufferLength: isLive ? 30 : 60,
@@ -153,35 +150,35 @@ export function attachHlsStream({
       highBufferWatchdogPeriod: 2,
       nudgeOffset: 0.1,
       nudgeMaxRetry: 5,
-      fragLoadingMaxRetry: 5,
-      levelLoadingMaxRetry: 5,
-      manifestLoadingMaxRetry: 1,
       manifestLoadPolicy: {
         default: {
           maxTimeToFirstByteMs: Infinity,
-          maxLoadTimeMs: 12000,
+          // 云端清洗含上游拉取和 TS 探测，单次等待对齐服务端 20s，失败后再切原流
+          maxLoadTimeMs: cleanUrl ? 20000 : 12000,
           timeoutRetry: {
-            maxNumRetry: 1,
+            maxNumRetry: cleanUrl ? 0 : 1,
             retryDelayMs: 500,
             maxRetryDelayMs: 1000,
           },
           errorRetry: {
-            maxNumRetry: 1,
+            maxNumRetry: cleanUrl ? 0 : 1,
             retryDelayMs: 1000,
             maxRetryDelayMs: 2000,
           },
         },
       },
-      ...(effectiveAdFilter
+      ...(cleanUrl
         ? {
-            pLoader: createFilteredPlaylistLoader((text, manifestUrl, signal) =>
-              filterVodPlaylistWithProbe(text, manifestUrl, false, signal, (info) => {
-                if (!destroyed && !notifiedInSession) {
-                  notifiedInSession = true;
-                  onAdFiltered?.(info);
-                }
-              }),
-            ),
+            xhrSetup(xhr: XMLHttpRequest, requestUrl: string) {
+              if (!requestUrl.includes("/api/hls/clean")) return;
+              xhr.addEventListener("load", () => {
+                if (destroyed || notifiedInSession || xhr.status < 200 || xhr.status >= 300) return;
+                const info = readCleanPlaylistInfo(xhr.getResponseHeader("X-AdFilter-Removed"), playlistText(xhr));
+                if (!info) return;
+                notifiedInSession = true;
+                onAdFiltered?.(info);
+              });
+            },
           }
         : {}),
       startLevel: -1,
@@ -190,14 +187,11 @@ export function attachHlsStream({
     });
 
     currentHls = hls;
-    hls.loadSource(url);
+    hls.loadSource(cleanUrl ?? url);
     hls.attachMedia(video);
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       if (destroyed) return;
-      if (!isLive && seekTime > 0) {
-        video.currentTime = seekTime;
-      }
       if (resumePlayback) {
         void video.play().catch(() => {});
       }
@@ -214,7 +208,7 @@ export function attachHlsStream({
           networkRecoverTried,
           mediaRecoverTried,
         },
-        effectiveAdFilter && !adFilterFallbackTried,
+        Boolean(cleanUrl) && !adFilterFallbackTried,
       );
 
       switch (action) {
@@ -265,32 +259,8 @@ export function attachHlsStream({
   });
 }
 
-/** 主清单取码率最高的媒体分轨。无 BANDWIDTH 时保留先出现的那条。 */
-export function extractBestVariantUrl(masterText: string, masterUrl: string): string | null {
-  let bestBw = -1;
-  let bestUri: string | null = null;
-  let pendingBw = -1;
-  for (const raw of masterText.replace(/\r\n/g, "\n").split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (line.startsWith("#EXT-X-STREAM-INF:")) {
-      const matched = /BANDWIDTH=(\d+)/i.exec(line);
-      pendingBw = matched ? Number(matched[1]) : 0;
-      continue;
-    }
-    if (line.startsWith("#")) continue;
-    const resolved = resolveM3u8UrlRef(masterUrl, line);
-    if (bestUri === null || pendingBw > bestBw) {
-      bestBw = pendingBw;
-      bestUri = resolved;
-    }
-    pendingBw = -1;
-  }
-  return bestUri;
-}
-
 /**
- * Safari 等原生 HLS 环境客户端拉取并清洗 M3U8，通过 Blob URL 播放，异常时回退原流。
+ * Safari 原生 HLS 直接播放 /api/hls/clean。读不到清单响应头，并行请求同一地址只为提示。
  */
 export function attachNativeHlsStream({
   video,
@@ -306,20 +276,11 @@ export function attachNativeHlsStream({
   let destroyed = false;
   let currentAdFilterEnabled = isLive ? false : adFilterEnabled;
   let adFilterFallbackTried = false;
-  let usedBlobUrl = false;
-  let activeBlobUrl: string | null = null;
+  let usingClean = false;
   let mountSeq = 0;
   let pendingSeek = initialTime;
   let pendingResume = false;
   let session: AbortController | null = null;
-
-  const revokeBlob = () => {
-    if (activeBlobUrl) {
-      URL.revokeObjectURL(activeBlobUrl);
-      activeBlobUrl = null;
-    }
-    usedBlobUrl = false;
-  };
 
   const onLoadedMetadata = () => {
     if (destroyed) return;
@@ -334,7 +295,7 @@ export function attachNativeHlsStream({
 
   const onError = () => {
     if (destroyed) return;
-    if (!usedBlobUrl || adFilterFallbackTried) {
+    if (!usingClean || adFilterFallbackTried) {
       onFatalError({
         type: Hls.ErrorTypes.MEDIA_ERROR,
         details: Hls.ErrorDetails.MANIFEST_LOAD_ERROR,
@@ -355,64 +316,20 @@ export function attachNativeHlsStream({
     const current = new AbortController();
     session = current;
     const seq = ++mountSeq;
-    revokeBlob();
-    const effective = !isLive && enableAdFilter && (isVodHttpM3u8Url(url, isLive) || url.trim().startsWith("/"));
+    const cleanUrl = !isLive && enableAdFilter ? buildHlsCleanUrl(url) : null;
+    usingClean = Boolean(cleanUrl);
     currentAdFilterEnabled = !isLive && enableAdFilter;
     pendingSeek = seekTime;
     pendingResume = resumePlayback;
-
-    if (!effective) {
-      video.src = url;
-      return;
+    if (cleanUrl) {
+      void fetchCleanPlaylistInfo(cleanUrl, current.signal)
+        .then((info) => {
+          if (!info || destroyed || seq !== mountSeq) return;
+          onAdFiltered?.(info);
+        })
+        .catch(() => {});
     }
-
-    void (async () => {
-      const fetchHop = (target: string) => {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 4000);
-        const onAbort = () => ctrl.abort();
-        current.signal.addEventListener("abort", onAbort, { once: true });
-        return fetch(target, { signal: ctrl.signal }).finally(() => {
-          clearTimeout(timer);
-          current.signal.removeEventListener("abort", onAbort);
-        });
-      };
-      try {
-        let curUrl = url;
-        let text = "";
-        for (let hop = 0; hop < 2; hop++) {
-          const resp = await fetchHop(curUrl);
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          text = await resp.text();
-          curUrl = resp.url || curUrl;
-          if (!isMasterPlaylist(text)) break;
-          const next = extractBestVariantUrl(text, curUrl);
-          if (!next || next === curUrl) break;
-          curUrl = next;
-        }
-        if (destroyed || seq !== mountSeq) return;
-        const result = await stripM3u8AdsWithTsProbe(text, curUrl, { absolutize: true, signal: current.signal });
-        if (destroyed || seq !== mountSeq) return;
-        if (!isMasterPlaylist(text) && isVodMediaPlaylist(text)) {
-          onAdFiltered?.({
-            removedCount: result.removedCount,
-            removedDuration: result.removedDuration,
-          });
-        }
-        if (result.removedCount > 0) {
-          const blob = new Blob([result.content], { type: "application/vnd.apple.mpegurl" });
-          activeBlobUrl = URL.createObjectURL(blob);
-          usedBlobUrl = true;
-          video.src = activeBlobUrl;
-          return;
-        }
-        video.src = url;
-      } catch {
-        if (!destroyed && seq === mountSeq) {
-          video.src = url;
-        }
-      }
-    })();
+    video.src = cleanUrl ?? url;
   };
 
   video.addEventListener("loadedmetadata", onLoadedMetadata);
@@ -437,7 +354,6 @@ export function attachNativeHlsStream({
       destroyed = true;
       mountSeq++;
       session?.abort();
-      revokeBlob();
       video.removeEventListener("loadedmetadata", onLoadedMetadata);
       video.removeEventListener("error", onError);
     },
