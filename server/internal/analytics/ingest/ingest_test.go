@@ -38,8 +38,9 @@ func TestBuildPageEvent_SecurityAndRateLimit(t *testing.T) {
 		ResourceTitle: "测试电影",
 		Path:          "/play?id=123",
 		Source:        "web",
+		Screen:        "390x844",
 	})
-	if evt == nil || evt.PlayMember != "123" || evt.ClientType != "web" {
+	if evt == nil || evt.PlayMember != "123" || evt.ClientType != "web" || evt.Screen != "390x844" || evt.ClientIP != "127.0.0.1" {
 		t.Fatalf("unexpected page event: %+v", evt)
 	}
 

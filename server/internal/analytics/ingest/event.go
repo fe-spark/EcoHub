@@ -163,6 +163,7 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 		DeviceId:        TruncateRunes(did, 64),
 		Query:           TruncateRunes(sanitizeQuery(query), 500),
 		CollectSourceId: "",
+		ClientIP:        clientIP,
 		UserAgent:       ua,
 		Host:            c.Request.Host,
 		PlayMember:      playRankMember(path, query),

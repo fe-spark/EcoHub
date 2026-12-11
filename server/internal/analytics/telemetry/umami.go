@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -162,6 +163,13 @@ func buildUmamiPayload(websiteID string, evt *types.Event) map[string]any {
 	if distinctID := firstNonEmptyStr(evt.DeviceId, evt.UVMember, evt.IPPreview); distinctID != "" {
 		payload["id"] = distinctID
 	}
+	if screen := normalizeScreen(evt.Screen); screen != "" {
+		payload["screen"] = screen
+	}
+	// 内网地址 Umami 会记成未知，也不应离开本机。
+	if ip := publicClientIP(evt.ClientIP); ip != "" {
+		payload["ip"] = ip
+	}
 
 	// 页面浏览记为标准 Pageview，交互行为（play/live/search/classify/provide/config/test）记为自定义事件
 	if action != "" && action != types.ActionBrowse {
@@ -204,6 +212,27 @@ func resolveUmamiUserAgent(evt *types.Event) string {
 	default:
 		return defaultUmamiFallbackUA
 	}
+}
+
+func normalizeScreen(raw string) string {
+	w, h, ok := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), "x")
+	if !ok {
+		return ""
+	}
+	wi, err1 := strconv.Atoi(w)
+	hi, err2 := strconv.Atoi(h)
+	if err1 != nil || err2 != nil || wi <= 0 || hi <= 0 || wi > 10000 || hi > 10000 {
+		return ""
+	}
+	return strconv.Itoa(wi) + "x" + strconv.Itoa(hi)
+}
+
+func publicClientIP(raw string) string {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return ""
+	}
+	return ip.String()
 }
 
 func normalizeHostname(raw string) string {

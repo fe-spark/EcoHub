@@ -158,6 +158,8 @@ func BuildPageEvent(c *gin.Context, p types.TrackViewPayload) *types.Event {
 		ResourcePoster:  enrich.SanitizePosterURL(TruncateRunes(p.ResourcePoster, 512)),
 		ResourceCat:     TruncateRunes(p.ResourceCat, 64),
 		CollectSourceId: collectSourceId,
+		Screen:          strings.TrimSpace(p.Screen),
+		ClientIP:        ip,
 		UserAgent:       ua,
 		Host:            c.Request.Host,
 		PlayMember:      playMember,
