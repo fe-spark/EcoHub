@@ -9,13 +9,11 @@ import (
 )
 
 const (
-	// AnalyticsKeyPrefix 访问分析 Redis 前缀
+	// AnalyticsKeyPrefix 旧版访问分析 Redis 前缀，供升级迁移清理历史缓存键使用
 	AnalyticsKeyPrefix = RedisKeyPrefix + ":Analytics:"
 )
 
 var (
-	// AnalyticsRecentLimit 最近访问流水条数上限，默认 100
-	AnalyticsRecentLimit = 100
 	// TrustedProxies 默认仅信任本地环回代理；生产部署通过 ECOHUB_TRUSTED_PROXIES 显式配置受信任反代 CIDR/IP。
 	TrustedProxies = []string{"127.0.0.1", "::1"}
 	// AnalyticsIPSalt 基于 JwtSecret 派生的 IP 脱敏盐
