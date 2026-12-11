@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { useEffect, useState } from "react";
 import { Button, Input } from "antd";
 import {
   UserOutlined,
@@ -11,7 +10,7 @@ import {
   GithubOutlined,
 } from "@ant-design/icons";
 import { PROJECT_GITHUB_URL, DEFAULT_SITE_NAME } from "@/lib/project";
-import { ApiPost } from "@/lib/client-api";
+import { ApiGet, ApiPost } from "@/lib/client-api";
 import { isSafeInternalRedirect } from "@/lib/server-api-error";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useSiteConfig } from "@/components/common/SiteGuard";
@@ -19,11 +18,20 @@ import styles from "./index.module.less";
 
 const fieldClassNames = { affixWrapper: styles.field };
 
-export default function LoginPageView() {
+export default function LoginPageView({ registration = false }: { registration?: boolean }) {
   const [userName, setUserName] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const router = useRouter();
+  const [mode, setMode] = useState<string | null>(null);
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+
+  useEffect(() => {
+    ApiGet<{ registrationMode: string }>("/register/config")
+      .then((response) => setMode(response.code === 0 ? response.data.registrationMode : "closed"))
+      .catch(() => setMode("closed"));
+  }, []);
+  const registering = registration && mode !== null && mode !== "closed";
   const { message } = useAppMessage();
   const { config: siteInfo } = useSiteConfig();
 
@@ -33,18 +41,35 @@ export default function LoginPageView() {
       return;
     }
 
+    if (registering && password !== confirmPassword) {
+      message.warning("两次输入的密码不一致");
+      return;
+    }
+    if (registering && mode === "invite" && !inviteCode.trim()) {
+      message.warning("请输入邀请码");
+      return;
+    }
     setLoading(true);
     try {
-      const resp = await ApiPost("/login", { userName, password });
+      const resp = await ApiPost<{ isViewer?: boolean; signedIn?: boolean }>(registering ? "/register" : "/login", { userName, password, ...(registering ? { inviteCode } : {}) });
       if (resp.code === 0) {
-        message.success("登录成功");
+        if (registering && !resp.data?.signedIn) {
+          message.success("注册成功，请登录");
+          window.location.assign("/login");
+          return;
+        }
+        message.success(registering ? "注册成功" : "登录成功");
         const searchParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
         const redirect = searchParams?.get("redirect");
-        const targetUrl = isSafeInternalRedirect(redirect) ? redirect : "/manage";
+        const viewer = registering || resp.data?.isViewer;
+        const safeRedirect = isSafeInternalRedirect(redirect) && (!viewer || !redirect.startsWith("/manage"));
+        const targetUrl = safeRedirect ? redirect : (viewer ? "/" : "/manage");
         window.location.href = targetUrl;
       } else {
         message.error(resp.msg || "登录失败");
       }
+    } catch {
+      // The shared API client displays the request error.
     } finally {
       setLoading(false);
     }
@@ -57,10 +82,14 @@ export default function LoginPageView() {
       <div className={styles.card}>
         <div className={styles.brand}>
           <div className={styles.siteName}>{displaySiteName}</div>
-          <div className={styles.subTitle}>Management System</div>
+          <div className={styles.subTitle}>{registering ? "注册观影账号" : "登录"}</div>
         </div>
 
-        <div className={styles.form}>
+        {registration && mode === "closed" ? (
+          <div className={styles.form}>站点暂未开放注册。<a href="/login">返回登录</a></div>
+        ) : registration && mode === null ? (
+          <div className={styles.form} role="status">正在加载注册设置…</div>
+        ) : <div className={styles.form}>
           <Input
             size="large"
             placeholder="用户名 / 邮箱"
@@ -80,6 +109,14 @@ export default function LoginPageView() {
             onChange={(e) => setPassword(e.target.value)}
             onPressEnter={handleLogin}
           />
+          {registering && (
+            <Input.Password size="large" placeholder="确认密码" value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)} autoComplete="new-password" onPressEnter={handleLogin} />
+          )}
+          {registering && mode === "invite" && (
+            <Input size="large" placeholder="邀请码" value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value)} onPressEnter={handleLogin} />
+          )}
           <Button
             type="primary"
             size="large"
@@ -88,9 +125,14 @@ export default function LoginPageView() {
             className={styles.btn}
             block
           >
-            SIGN IN
+            {registering ? "注册并登录" : "登录"}
           </Button>
-        </div>
+          {mode !== null && mode !== "closed" && (
+            <Button type="link" href={registering ? "/login" : "/register"}>
+              {registering ? "已有账号，返回登录" : "注册观影账号"}
+            </Button>
+          )}
+        </div>}
 
         <div className={styles.footer}>
           <span>

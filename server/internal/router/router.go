@@ -71,6 +71,19 @@ func SetupRouter() *gin.Engine {
 	api.POST(`/login`, user.UserHd.Login)
 	api.POST(`/logout`, middleware.AuthToken(), user.UserHd.Logout)
 
+	api.GET("/register/config", user.UserHd.RegistrationMode)
+	api.POST("/register", user.UserHd.Register)
+	account := api.Group("/account", middleware.AuthToken(), middleware.PersonalAccountAccess())
+	account.GET("/info", user.UserHd.UserInfo)
+	account.POST("/profile", user.UserHd.ViewerProfile)
+	account.GET("/history", user.UserHd.WatchHistory)
+	account.PUT("/history/:mid", user.UserHd.SaveWatchProgress)
+	account.DELETE("/history/:mid", user.UserHd.RemoveWatchProgress)
+	account.DELETE("/history", user.UserHd.ClearWatchHistory)
+	account.GET("/favorites", user.UserHd.Favorites)
+	account.PUT("/favorites/:mid", user.UserHd.AddFavorite)
+	account.DELETE("/favorites/:mid", user.UserHd.RemoveFavorite)
+
 	// 前台业务接口，开启私有化模式时需携带有效登录态
 	frontApi := api.Group("/", middleware.PrivateAccessGuard())
 	{
@@ -91,7 +104,7 @@ func SetupRouter() *gin.Engine {
 	}
 
 	manageRoute := api.Group(`/manage`)
-	manageRoute.Use(middleware.AuthToken(), middleware.WriteAccess())
+	manageRoute.Use(middleware.AuthToken(), middleware.ManageAccess(), middleware.WriteAccess())
 	{
 		manageRoute.GET(`/index`, admin.ManageHd.ManageIndex)
 		manageRoute.GET(`/version`, admin.ManageHd.AppVersion)
@@ -191,6 +204,13 @@ func SetupRouter() *gin.Engine {
 			mappingRoute.POST(`/rule/delete`, mapping.MappingHd.MappingRuleDelete)
 			mappingRoute.POST(`/rule/reload`, mapping.MappingHd.MappingRuleReload)
 		}
+
+		viewerAdmin := manageRoute.Group("/viewer", middleware.AdminAccess())
+		viewerAdmin.GET("/settings", user.UserHd.ViewerSettings)
+		viewerAdmin.PUT("/settings", user.UserHd.SaveViewerSettings)
+		viewerAdmin.GET("/invites", user.UserHd.ViewerInvites)
+		viewerAdmin.POST("/invites", user.UserHd.CreateViewerInvites)
+		viewerAdmin.DELETE("/invites/:id", user.UserHd.RevokeViewerInvite)
 
 		// 用户相关
 		userRoute := manageRoute.Group(`/user`)

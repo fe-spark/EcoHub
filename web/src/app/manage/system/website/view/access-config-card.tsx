@@ -41,6 +41,7 @@ export interface AccessConfigPayload {
   hint: string;
   privateAccess: boolean;
   provideKey: string;
+  subscriptionsDisabled: boolean;
 }
 
 const DEFAULT_ACCESS_CONFIG: AccessConfigPayload = {
@@ -48,6 +49,7 @@ const DEFAULT_ACCESS_CONFIG: AccessConfigPayload = {
   hint: "网站升级中, 暂时无法访问 !!!",
   privateAccess: false,
   provideKey: "",
+  subscriptionsDisabled: false,
 };
 
 const MAX_HINT_LEN = 256;
@@ -62,6 +64,7 @@ function normalizeAccessConfig(
     hint: String(raw?.hint ?? "").trim() || DEFAULT_ACCESS_CONFIG.hint,
     privateAccess: Boolean(raw?.privateAccess),
     provideKey: String(raw?.provideKey ?? "").trim(),
+    subscriptionsDisabled: Boolean(raw?.subscriptionsDisabled),
   };
 }
 
@@ -101,11 +104,11 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
         isDirty: () => hasDirty,
         validate: () => {
           const trimmedKey = draft.provideKey.trim();
-          if (draft.privateAccess && !trimmedKey) {
+          if (draft.privateAccess && !draft.subscriptionsDisabled && !trimmedKey) {
             message.error("开启私有化访问时，订阅密钥不能为空");
             return false;
           }
-          if (draft.privateAccess && trimmedKey.length < MIN_PROVIDE_KEY_LEN) {
+          if (draft.privateAccess && !draft.subscriptionsDisabled && trimmedKey.length < MIN_PROVIDE_KEY_LEN) {
             message.error(`开启私有化访问时，订阅密钥长度不能少于 ${MIN_PROVIDE_KEY_LEN} 位`);
             return false;
           }
@@ -114,7 +117,7 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
         save: () => save(),
         discard,
       }),
-      [hasDirty, draft.privateAccess, draft.provideKey, save, discard, message],
+      [hasDirty, draft.privateAccess, draft.subscriptionsDisabled, draft.provideKey, save, discard, message],
     );
 
     const currentValues = draft;
@@ -207,8 +210,23 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
               />
             </Flex>
 
-            {/* 订阅密钥 */}
-            {currentValues.privateAccess && (
+            <Flex align="center" justify="space-between" gap={16}>
+              <Flex vertical gap={4}>
+                <Typography.Text strong>第三方订阅</Typography.Text>
+                <Typography.Text type="secondary">关闭后，TVBox、CMS 和使用旧订阅接口的软件均无法拉取片库。</Typography.Text>
+              </Flex>
+              <Switch aria-label="允许第三方订阅" disabled={!editable} checked={!currentValues.subscriptionsDisabled}
+                onChange={(allowed) => {
+                  setIsTouched(true);
+                  setDraft((prev) => ({
+                    ...prev,
+                    subscriptionsDisabled: !allowed,
+                    provideKey: allowed && prev.privateAccess && !prev.provideKey.trim() ? generateRandomKey(16) : prev.provideKey,
+                  }));
+                }} />
+            </Flex>
+
+            {currentValues.privateAccess && !currentValues.subscriptionsDisabled && (
               <div className={styles.field}>
                 <Flex justify="space-between" align="baseline">
                   <Typography.Text strong>

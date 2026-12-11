@@ -5,7 +5,10 @@ import { useRouter } from "next/navigation";
 import { LoadingOutlined } from "@ant-design/icons";
 import VideoPlayer from "@/components/public/VideoPlayer";
 import { useAppMessage } from "@/lib/useAppMessage";
-import { readHistoryMap, writeHistoryMap } from "@/lib/historyStorage";
+import { readHistoryMap, writeHistoryMap, type HistoryRecord } from "@/lib/historyStorage";
+import { useViewerAccount } from "@/lib/viewer-account";
+import { useCloudProgress } from "@/lib/use-cloud-progress";
+import { FavoriteButton } from "@/components/public/ViewerLibrary";
 import { buildPlayPath } from "@/lib/playNavigation";
 import { trackPageView } from "@/lib/track-page-view";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
@@ -29,6 +32,7 @@ interface PlayPageViewProps {
   data: any;
   filmId: string;
   initialTime?: string;
+  historyRevision?: string;
   emptyMessage?: string;
 }
 
@@ -36,11 +40,14 @@ export default function PlayPageView({
   data,
   filmId,
   initialTime,
+  historyRevision,
   emptyMessage,
 }: PlayPageViewProps) {
   const router = useRouter();
   const { navigate } = useContentNavigate();
   const { message } = useAppMessage();
+  const account = useViewerAccount();
+  const saveCloudProgress = useCloudProgress(filmId, historyRevision);
   const initialPlaybackState = buildInitialPlaybackState(data, initialTime);
 
   const [playingSourceId, setPlayingSourceId] = useState(
@@ -191,7 +198,8 @@ export default function PlayPageView({
     (currentTime?: number, duration?: number) => {
       if (!currentFilm || !current || !playingSourceId) return;
 
-      const historyMap = readHistoryMap();
+      if (account && currentTime === undefined) return;
+      const historyMap = account ? {} : readHistoryMap();
       const historyKey = String(currentFilm.id);
       const previousRecord = historyMap[historyKey];
       const nextCurrentTime =
@@ -203,7 +211,7 @@ export default function PlayPageView({
           ? duration
           : previousRecord?.duration || 0;
 
-      historyMap[historyKey] = {
+      const record: HistoryRecord = {
         ...(previousRecord ?? {}),
         id: currentFilm.id,
         name: currentFilm.name,
@@ -219,9 +227,14 @@ export default function PlayPageView({
         devices: window.innerWidth <= 768,
       };
 
-      writeHistoryMap(historyMap);
+      if (account) {
+        saveCloudProgress(record);
+      } else {
+        historyMap[historyKey] = record;
+        writeHistoryMap(historyMap);
+      }
     },
-    [currentFilm, current, playingSourceId, playingSource],
+    [account, currentFilm, current, playingSourceId, playingSource, saveCloudProgress],
   );
 
   useEffect(() => {
@@ -400,6 +413,7 @@ export default function PlayPageView({
       </div>
 
       {/* 播放器下方：杂志级影视档案卡（含竖版海报 + 元数据 + 简介） */}
+      {account && <FavoriteButton mid={filmId} />}
       <PlayHeaderCard
         key={filmId}
         name={currentFilm.name}

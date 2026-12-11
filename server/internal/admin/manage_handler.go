@@ -61,7 +61,7 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 		return
 	}
 	if !httpx.IsAdminRequest(c) {
-		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c, cfg.ProvideKey) {
+		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c, cfg.ProvideKey, cfg.SubscriptionsDisabled) {
 			cfg = model.BasicConfig{
 				SiteName:      cfg.SiteName,
 				Logo:          cfg.Logo,
@@ -134,7 +134,7 @@ func (h *ManageHandler) UpdateSiteAccess(c *gin.Context) {
 		dto.Failed(fmt.Sprint("请求参数异常: ", err), c)
 		return
 	}
-	cleanKey, err := model.ValidateProvideKey(ac.PrivateAccess, ac.ProvideKey)
+	cleanKey, err := model.ValidateProvideKey(ac.PrivateAccess && !ac.SubscriptionsDisabled, ac.ProvideKey)
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return

@@ -20,6 +20,7 @@ import {
 } from "@/lib/historyStorage";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import HistoryCard from "./HistoryCard";
+import { accountRequest, readCloudHistory, useViewerAccount } from "@/lib/viewer-account";
 import styles from "./index.module.less";
 
 type DeviceFilter = "all" | "desktop" | "mobile";
@@ -47,21 +48,37 @@ function getTimelineGroup(timestamp?: number): TimelineGroup {
 export default function HistoryPageView() {
   const { navigate } = useContentNavigate();
   const { message } = useAppMessage();
+  const account = useViewerAccount();
   const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>("all");
 
-  const loadHistory = useCallback(() => {
-    setHistoryList(readHistoryList());
-  }, []);
+  const loadHistory = useCallback(async () => {
+    try {
+      setHistoryList(account ? await readCloudHistory(account) : readHistoryList());
+    } catch {
+      message.error("无法读取同步历史，请刷新重试");
+    } finally {
+      setHydrated(true);
+    }
+  }, [account, message]);
 
   useEffect(() => {
-    loadHistory();
-    setHydrated(true);
+    void loadHistory();
   }, [loadHistory]);
 
-  const handleDelete = (id: string | number) => {
+  const handleDelete = async (id: string | number) => {
+    if (account) {
+      try {
+        await accountRequest(account, "/history/" + encodeURIComponent(id), { method: "DELETE" });
+        setHistoryList((rows) => rows.filter((item) => item.id !== id));
+        message.success("已删除");
+      } catch {
+        message.error("删除失败，请重试");
+      }
+      return;
+    }
     const historyMap = readHistoryMap();
     delete historyMap[String(id)];
     writeHistoryMap(historyMap);
@@ -69,8 +86,14 @@ export default function HistoryPageView() {
     message.success("已删除");
   };
 
-  const handleClearAll = () => {
-    clearHistoryMap();
+  const handleClearAll = async () => {
+    try {
+      if (account) await accountRequest(account, "/history", { method: "DELETE" });
+      else clearHistoryMap();
+    } catch {
+      message.error("清空失败，请重试");
+      return;
+    }
     setHistoryList([]);
     message.success("已清空观看历史");
   };

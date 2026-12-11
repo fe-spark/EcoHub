@@ -155,12 +155,12 @@ func checkProvideKeyWithLimit(c *gin.Context, key, expectedKey string) (matched 
 }
 
 // HasValidPrivateRequestAuth 校验当前请求是否携带有效订阅密钥（含失败限流）或有效登录态，不写响应。
-func HasValidPrivateRequestAuth(c *gin.Context, expectedKey string) bool {
+func HasValidPrivateRequestAuth(c *gin.Context, expectedKey string, subscriptionsDisabled ...bool) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
 	expectedKey = strings.TrimSpace(expectedKey)
-	if key := extractProvideKey(c); key != "" {
+	if key := extractProvideKey(c); key != "" && (len(subscriptionsDisabled) == 0 || !subscriptionsDisabled[0]) {
 		matched, _, _ := checkProvideKeyWithLimit(c, key, expectedKey)
 		return matched
 	}
@@ -276,16 +276,22 @@ func PrivateAccessGuard() gin.HandlerFunc {
 // 3. 若配置了 ProvideKey，使用恒定时间校验 ?key= 或 Header X-Provide-Key，并限制错误频次
 func ProvideKeyGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		privateAccess, expectedKey, err := repobase.AccessGuardConfig()
+		cfg, err := repobase.GetSiteBasic()
 		if err != nil {
 			dto.Failed("站点配置读取失败", c)
 			c.Abort()
 			return
 		}
-		if !privateAccess {
+		if cfg.SubscriptionsDisabled {
+			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "站点已关闭第三方订阅", c)
+			c.Abort()
+			return
+		}
+		if !cfg.PrivateAccess {
 			c.Next()
 			return
 		}
+		expectedKey := strings.TrimSpace(cfg.ProvideKey)
 		if expectedKey == "" {
 			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "该软件源已开启私有化访问，但管理员未设置订阅密钥，请联系管理员", c)
 			c.Abort()

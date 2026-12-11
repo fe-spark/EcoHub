@@ -170,14 +170,17 @@ func GetUserPage(page *dto.Page, userName string, role, status int) ([]model.Use
 	return list, err
 }
 
-// AddUser 添加新用户
-func AddUser(u *model.User) error {
-	return db.Mdb.Create(u).Error
-}
-
 // DeleteUser 删除用户
 func DeleteUser(id uint) error {
-	return db.Mdb.Delete(&model.User{}, id).Error
+	return db.Mdb.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&model.User{}, id).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&model.WatchProgress{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", id).Delete(&model.Favorite{}).Error
+	})
 }
 
 // UserAccountGate 读取账号状态和角色。状态 0 为正常。

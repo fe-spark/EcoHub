@@ -1,4 +1,6 @@
 import PlayPageView from "./view";
+import { cookies } from "next/headers";
+import type { CloudHistoryItem } from "@/lib/viewer-account";
 import TrackPageView from "@/components/public/TrackPageView";
 import {
   isServerUnauthorizedError,
@@ -33,13 +35,31 @@ export default async function PlayPage({
 }) {
   const resolved = await searchParams;
   const filmId = String(firstParam(resolved.id) || "").trim();
-  const sourceId = firstParam(resolved.source);
-  const episodeIdx = firstParam(resolved.episode);
-  const initialTime = firstParam(resolved.currentTime);
+  let sourceId = firstParam(resolved.source);
+  let episodeIdx = firstParam(resolved.episode);
+  let initialTime = firstParam(resolved.currentTime);
   const numericId = Number(filmId);
 
   if (!(Number.isFinite(numericId) && numericId > 0)) {
     return <PlayPageView data={null} filmId="" emptyMessage="未找到影片参数，请返回列表重新进入播放页。" />;
+  }
+
+  let historyRevision: string | undefined;
+  if ((await cookies()).has("ecohub_auth_token")) {
+    try {
+      const response = await serverGet<CloudHistoryItem[]>("/account/history", { mid: filmId });
+      if (response.code === 0) {
+        const saved = response.data[0];
+        historyRevision = saved?.revision ?? "";
+        if (saved && !initialTime && (!sourceId || sourceId === "0") && (!episodeIdx || episodeIdx === "0")) {
+          sourceId = saved.sourceId;
+          episodeIdx = String(saved.episodeIndex);
+          initialTime = String(saved.currentTime);
+        }
+      }
+    } catch {
+      // Playback is still available when personal history cannot be read.
+    }
   }
 
   let playPageData: any = null;
@@ -71,8 +91,6 @@ export default async function PlayPage({
     filmDetail?.isCustomPicture && filmDetail?.customPicture
       ? filmDetail.customPicture
       : filmDetail?.picture || "";
-  const currentSourceId =
-    sourceId || playPageData?.currentPlayFrom || playPageData?.detail?.list?.[0]?.id || "";
 
   return (
     <>
@@ -83,7 +101,7 @@ export default async function PlayPage({
         resourcePoster={filmPoster}
         resourceCat={filmDetail?.descriptor?.cName || ""}
       />
-      <PlayPageView key={filmId} data={playPageData} filmId={filmId} initialTime={initialTime} />
+      <PlayPageView key={filmId} data={playPageData} filmId={filmId} initialTime={initialTime} historyRevision={historyRevision} />
     </>
   );
 }

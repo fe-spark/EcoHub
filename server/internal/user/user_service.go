@@ -2,6 +2,10 @@ package user
 
 import (
 	"errors"
+	"time"
+
+	"gorm.io/gorm"
+	"server/internal/infra/db"
 
 	"server/internal/infra/syslog"
 	"server/internal/model"
@@ -48,6 +52,9 @@ func (s *UserService) UserLogin(account, password string) (token string, err err
 		return "", err
 	}
 	err = SaveUserToken(token, u.ID, u.Role)
+	if err == nil {
+		_ = db.Mdb.Model(&model.User{}).Where("id = ?", u.ID).UpdateColumn("last_login_at", time.Now()).Error
+	}
 	return
 }
 
@@ -113,22 +120,8 @@ func (s *UserService) GetUserPage(page *dto.Page, userName string, role, status 
 
 // AddUser 添加用户
 func (s *UserService) AddUser(u model.User) error {
-	// 检查用户名是否重复
-	exist, err := GetUserByNameOrEmail(u.UserName)
-	if err != nil {
-		return err
-	}
-	if exist != nil {
-		return errors.New("用户名已存在")
-	}
-	if u.Email != "" {
-		exist, err = GetUserByNameOrEmail(u.Email)
-		if err != nil {
-			return err
-		}
-		if exist != nil && exist.ID != 0 {
-			return errors.New("邮箱已被其它账号使用")
-		}
+	if db.Mdb == nil {
+		return errors.New("数据库未连接")
 	}
 	salt, err := utils.GenerateSalt()
 	if err != nil {
@@ -136,7 +129,30 @@ func (s *UserService) AddUser(u model.User) error {
 	}
 	u.Salt = salt
 	u.Password = utils.PasswordEncrypt(u.Password, u.Salt)
-	return AddUser(&u)
+	if u.Password == "" {
+		return errors.New("无法生成密码哈希")
+	}
+	return db.Mdb.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockViewerSettings(tx); err != nil {
+			return err
+		}
+		var count int64
+		if err := tx.Model(&model.User{}).Where("user_name = ? OR email = ?", u.UserName, u.UserName).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return errNameTaken
+		}
+		if u.Email != "" {
+			if err := tx.Model(&model.User{}).Where("user_name = ? OR email = ?", u.Email, u.Email).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return errors.New("邮箱已被其它账号使用")
+			}
+		}
+		return tx.Create(&u).Error
+	})
 }
 
 // UpdateProfile 个人资料修改（含修改密码的原密码校验）
@@ -159,6 +175,56 @@ func (s *UserService) UpdateProfile(userID uint, req model.UserUpdatePayload) er
 	req.Role = nil
 	req.Status = nil
 	return s.UpdateUser(userID, oldUser.Role, req)
+}
+
+// UpdateViewerProfile only writes personal fields. In particular, a profile
+// request racing an admin's status change should never restore the old status.
+func (s *UserService) UpdateViewerProfile(userID uint, req model.UserUpdatePayload) error {
+	current, err := GetUserById(userID)
+	if err != nil || current.ID == 0 || current.Status != 0 {
+		return errors.New("账号不可用")
+	}
+	updates := map[string]any{}
+	if req.NickName != nil {
+		updates["nick_name"] = *req.NickName
+	}
+	if req.Avatar != nil {
+		updates["avatar"] = *req.Avatar
+	}
+	query := db.Mdb.Model(&model.User{}).Where("id = ? AND status = 0", userID)
+	changingPassword := req.Password != nil && *req.Password != ""
+	if changingPassword {
+		if req.OldPassword == nil {
+			return errors.New("修改密码必须提供原密码")
+		}
+		if matched, _ := utils.VerifyPassword(*req.OldPassword, current.Salt, current.Password); !matched {
+			return errors.New("原密码校验失败，请核对后重试")
+		}
+		salt, err := utils.GenerateSalt()
+		if err != nil {
+			return err
+		}
+		hash := utils.PasswordEncrypt(*req.Password, salt)
+		if hash == "" {
+			return errors.New("无法生成密码哈希")
+		}
+		query = query.Where("password = ? AND salt = ?", current.Password, current.Salt)
+		updates["password"], updates["salt"] = hash, salt
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	result := query.Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if changingPassword {
+		if result.RowsAffected != 1 {
+			return errors.New("账号状态已变更，请重新登录")
+		}
+		return ClearUserToken(userID)
+	}
+	return nil
 }
 
 // UpdateUser 更新用户。operatorID、operatorRole 为当前登录人。
@@ -231,6 +297,9 @@ func (s *UserService) UpdateUser(operatorID uint, operatorRole int, req model.Us
 			return err
 		}
 	}
+	if u.Password == "" {
+		return errors.New("无法生成密码哈希")
+	}
 	return UpdateUserInfo(u)
 }
 
@@ -256,18 +325,21 @@ func buildUserInfoVo(u model.User) model.UserInfoVo {
 	isAdmin := model.IsAdmin(u.ID, u.Role)
 	isVisitor := model.IsVisitorRole(u.Role)
 	return model.UserInfoVo{
-		Id:        u.ID,
-		UserName:  u.UserName,
-		Email:     u.Email,
-		Gender:    u.Gender,
-		NickName:  u.NickName,
-		Avatar:    u.Avatar,
-		Status:    u.Status,
-		IsAdmin:   isAdmin,
-		IsVisitor: isVisitor,
-		CanWrite:  model.UserCanWrite(u.Role),
-		Builtin:   model.IsBuiltinAccount(u.ID, u.UserName),
-		Role:      u.Role,
-		RoleName:  model.GetUserRoleName(u.Role),
+		Id:          u.ID,
+		UserName:    u.UserName,
+		Email:       u.Email,
+		Gender:      u.Gender,
+		NickName:    u.NickName,
+		Avatar:      u.Avatar,
+		Status:      u.Status,
+		IsAdmin:     isAdmin,
+		IsVisitor:   isVisitor,
+		CanWrite:    model.UserCanWrite(u.Role),
+		Builtin:     model.IsBuiltinAccount(u.ID, u.UserName),
+		Role:        u.Role,
+		RoleName:    model.GetUserRoleName(u.Role),
+		InviteID:    u.InviteID,
+		CreatedAt:   u.CreatedAt,
+		LastLoginAt: u.LastLoginAt,
 	}
 }

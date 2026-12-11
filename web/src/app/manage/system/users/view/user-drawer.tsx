@@ -155,6 +155,7 @@ export function UserDrawer({
             <Option value={1}>超级用户</Option>
             <Option value={0}>普通用户</Option>
             <Option value={2}>访客</Option>
+            <Option value={3}>观影用户</Option>
           </Select>
         </Form.Item>
 

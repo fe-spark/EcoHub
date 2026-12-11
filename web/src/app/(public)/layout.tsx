@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import PublicLayoutView from "./layout-view";
+import { ViewerAccountProvider, type ViewerAccount } from "@/lib/viewer-account";
 import {
   isServerUnauthorizedError,
   redirectToLogin,
@@ -71,5 +72,18 @@ export default async function PublicLayout({
     }
   }
 
-  return <PublicLayoutView navList={navResult.items}>{children}</PublicLayoutView>;
+  let account: ViewerAccount | null = null;
+  if (hasToken) {
+    try {
+      const response = await serverGet<ViewerAccount>("/account/info");
+      if (response.code === 0) account = response.data;
+    } catch {
+      // Anonymous and shared visitor sessions have no private library.
+    }
+  }
+  return (
+    <ViewerAccountProvider account={account}>
+      <PublicLayoutView navList={navResult.items}>{children}</PublicLayoutView>
+    </ViewerAccountProvider>
+  );
 }

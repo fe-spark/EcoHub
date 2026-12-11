@@ -21,6 +21,9 @@ func AccessGuardConfig() (bool, string, error) {
 	if err != nil {
 		return false, "", err
 	}
+	if cfg.SubscriptionsDisabled {
+		return cfg.PrivateAccess, "", nil
+	}
 	return cfg.PrivateAccess, strings.TrimSpace(cfg.ProvideKey), nil
 }
 
@@ -78,7 +81,8 @@ func SaveSiteBasic(c model.BasicConfig) error {
 	rec := model.SiteConfigRecord{
 		SiteName: c.SiteName, SiteURL: c.SiteURL, Logo: c.Logo,
 		Keyword: c.Keyword, Describe: c.Describe, State: c.State, Hint: c.Hint,
-		PrivateAccess: c.PrivateAccess, ProvideKey: strings.TrimSpace(c.ProvideKey),
+		SubscriptionsDisabled: c.SubscriptionsDisabled,
+		PrivateAccess:         c.PrivateAccess, ProvideKey: strings.TrimSpace(c.ProvideKey),
 		DanmakuJSON:    danmakuJSON,
 		TipJSON:        tipJSON,
 		NoticeJSON:     noticeJSON,
@@ -167,12 +171,13 @@ func GetSiteBasic() (model.BasicConfig, error) {
 			c := model.BasicConfig{
 				SiteName: rec.SiteName, SiteURL: NormalizeSiteURL(rec.SiteURL), Logo: rec.Logo,
 				Keyword: rec.Keyword, Describe: rec.Describe, State: rec.State, Hint: rec.Hint,
-				PrivateAccess: rec.PrivateAccess,
-				ProvideKey:    rec.ProvideKey,
-				Danmaku:       danmaku,
-				Tip:           tip,
-				Notice:        notice,
-				MediaProxy:    mediaProxy,
+				SubscriptionsDisabled: rec.SubscriptionsDisabled,
+				PrivateAccess:         rec.PrivateAccess,
+				ProvideKey:            rec.ProvideKey,
+				Danmaku:               danmaku,
+				Tip:                   tip,
+				Notice:                notice,
+				MediaProxy:            mediaProxy,
 			}
 			raw, err := json.Marshal(c)
 			if err != nil {

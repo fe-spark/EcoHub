@@ -30,6 +30,7 @@ import type { ColumnsType } from "antd/es/table";
 import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import ManagePageHeader from "@/app/manage/components/page-header";
+import { ViewerRegistration } from "./viewer-registration";
 import { UserDrawer } from "./user-drawer";
 import styles from "./index.module.less";
 
@@ -219,6 +220,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
             </Tag>
           );
         }
+        if (record.role === 3) return <Tag color="green">观影用户</Tag>;
         if (record.isVisitor) {
           return (
             <Tag color="blue" icon={<EyeOutlined />}>
@@ -239,6 +241,17 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
       key: "email",
       align: "left",
       render: (text: string) => text || <Text type="secondary">-</Text>,
+    },
+    {
+      title: "注册与登录",
+      key: "registration",
+      render: (_: unknown, record: { createdAt?: string; lastLoginAt?: string; inviteId?: number }) => (
+        <div>
+          <div>注册 {record.createdAt ? new Date(record.createdAt).toLocaleString() : "—"}</div>
+          <div>登录 {record.lastLoginAt ? new Date(record.lastLoginAt).toLocaleString() : "—"}</div>
+          {record.inviteId && <div>邀请码 #{record.inviteId}</div>}
+        </div>
+      ),
     },
     {
       title: "账号状态",
@@ -313,6 +326,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
         />
       )}
 
+      {currentUser?.isAdmin && <ViewerRegistration />}
       <div className={styles.filterBar}>
         <div className={styles.filterLeft}>
           <Space size={8}>
@@ -325,6 +339,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
                 { value: 1, label: "超级用户" },
                 { value: 0, label: "普通用户" },
                 { value: 2, label: "访客" },
+                { value: 3, label: "观影用户" },
               ]}
               style={{ width: 130 }}
             />

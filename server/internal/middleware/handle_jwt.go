@@ -8,6 +8,7 @@ import (
 	"server/internal/model/dto"
 	"server/internal/user"
 	"server/internal/utils"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
@@ -129,6 +130,36 @@ func AdminAccess() gin.HandlerFunc {
 			return
 		}
 
+		c.Next()
+	}
+}
+
+func ManageAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := httpx.CurrentClaims(c)
+		if !ok || claims.Role == model.UserRoleViewer {
+			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "观影账号仅可访问前台", c)
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+func PersonalAccountAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := httpx.CurrentClaims(c)
+		if !ok || model.IsVisitorRole(claims.Role) {
+			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "共享访客账号无法使用个人资料和同步", c)
+			c.Abort()
+			return
+		}
+		if expected := c.GetHeader("X-EcoHub-Account"); expected != "" && expected != strconv.FormatUint(uint64(claims.UserID), 10) {
+			dto.CustomResult(http.StatusConflict, http.StatusConflict, nil, "账号已切换，请刷新页面", c)
+			c.Abort()
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
 		c.Next()
 	}
 }

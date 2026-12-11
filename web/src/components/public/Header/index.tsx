@@ -28,6 +28,7 @@ import { usePublicCategories } from "@/components/public/PublicCategoryContext";
 import SiteLogo from "@/components/public/SiteLogo";
 import { PROJECT_GITHUB_URL, DEFAULT_SITE_NAME } from "@/lib/project";
 import { useThemeMode } from "@/components/theme/GlobalThemeProvider";
+import { accountRequest, readCloudHistory, useViewerAccount } from "@/lib/viewer-account";
 import HistoryPopover, { type HistoryItem } from "./history-popover";
 import MobileNavDrawer from "./mobile-nav-drawer";
 
@@ -60,6 +61,7 @@ function SearchParamsBridge({
 export default function Header({ navList }: { navList: NavItem[] }) {
   const { mode, setMode, effective } = useThemeMode();
   const { config: siteInfo } = useSiteConfig();
+  const account = useViewerAccount();
   const [historyList, setHistoryList] = useState<HistoryItem[]>([]);
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuVisible, setMobileMenuVisible] = useState(false);
@@ -103,16 +105,26 @@ export default function Header({ navList }: { navList: NavItem[] }) {
     setPendingCategoryId(null);
   }
 
-  const loadHistory = useCallback(() => {
-    const historyMap = readHistoryMap();
-    const list = Object.values(historyMap) as HistoryItem[];
-    list.sort((a, b) => b.timeStamp - a.timeStamp);
-    setHistoryList(list);
-  }, []);
+  const loadHistory = useCallback(async () => {
+    try {
+      const list = account ? await readCloudHistory(account) : Object.values(readHistoryMap());
+      setHistoryList(list
+        .map((item) => ({ ...item, id: String(item.id), episode: item.episode ?? "" }))
+        .sort((a, b) => b.timeStamp - a.timeStamp));
+    } catch {
+      message.error("无法读取同步历史");
+    }
+  }, [account, message]);
 
-  const handleClearHistory = (e: React.MouseEvent) => {
+  const handleClearHistory = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    clearHistoryMap();
+    try {
+      if (account) await accountRequest(account, "/history", { method: "DELETE" });
+      else clearHistoryMap();
+    } catch {
+      message.error("清空失败，请重试");
+      return;
+    }
     setHistoryList([]);
     message.success("已清空历史记录");
   };
@@ -472,6 +484,7 @@ export default function Header({ navList }: { navList: NavItem[] }) {
               >
                 <GithubOutlined />
               </a>
+              <a className={styles.actionBtn} href={account ? "/account" : "/login?redirect=%2Faccount"} aria-label="我的账号" title="我的账号">个人</a>
               <div className={styles.historyWrapper} ref={historyRef}>
                 <button
                   type="button"

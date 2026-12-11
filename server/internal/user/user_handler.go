@@ -2,6 +2,8 @@ package user
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,13 +22,13 @@ type UserHandler struct{}
 var UserHd = new(UserHandler)
 
 const (
-	loginWindow           = 10 * time.Minute
-	loginMaxEntries       = 4096
-	loginEvictBatch       = loginMaxEntries / 8
-	loginMaxAccountFails  = 5
-	loginMaxIPFails       = 20
-	loginAccountLockDur   = 30 * time.Second
-	loginIPLockDur        = 60 * time.Second
+	loginWindow          = 10 * time.Minute
+	loginMaxEntries      = 4096
+	loginEvictBatch      = loginMaxEntries / 8
+	loginMaxAccountFails = 5
+	loginMaxIPFails      = 20
+	loginAccountLockDur  = 30 * time.Second
+	loginIPLockDur       = 60 * time.Second
 )
 
 type loginAttemptState struct {
@@ -148,7 +150,8 @@ func (h *UserHandler) Login(c *gin.Context) {
 	}
 	clearLoginAttempts(ipKey, ipAcctKey)
 	httpx.SetAuthCookie(c, token)
-	dto.SuccessOnlyMsg("登录成功!!!", c)
+	claims, _ := utils.ParseToken(token)
+	dto.Success(gin.H{"isViewer": claims != nil && claims.Role == model.UserRoleViewer}, "登录成功!!!", c)
 }
 
 // Logout 退出登录
@@ -198,6 +201,49 @@ func (h *UserHandler) UserProfile(c *gin.Context) {
 		return
 	}
 	dto.SuccessOnlyMsg("个人信息更新成功", c)
+}
+
+// ViewerProfile limits the public account endpoint to fields editable in the
+// personal profile. Backend account attributes go through the admin API.
+func (h *UserHandler) ViewerProfile(c *gin.Context) {
+	if c.ContentType() != "application/json" {
+		dto.CustomResult(http.StatusUnsupportedMediaType, dto.FAILED, nil, "请输入 JSON 个人资料", c)
+		return
+	}
+	claims, ok := httpx.CurrentClaims(c)
+	if !ok {
+		dto.Failed("请先登录", c)
+		return
+	}
+	var req model.UserUpdatePayload
+	if c.ShouldBindJSON(&req) != nil {
+		dto.Failed("资料格式无效", c)
+		return
+	}
+	if req.NickName != nil && len([]rune(*req.NickName)) > 64 {
+		dto.Failed("昵称最多 64 个字符", c)
+		return
+	}
+	if req.Avatar != nil && *req.Avatar != "" {
+		target, err := url.Parse(*req.Avatar)
+		if err != nil || len(*req.Avatar) > 512 || target.User != nil ||
+			(target.Scheme != "https" && target.Scheme != "http") || target.Host == "" {
+			dto.Failed("请输入有效的 HTTP 或 HTTPS 头像地址", c)
+			return
+		}
+	}
+	if req.Password != nil && *req.Password != "" && (len([]rune(*req.Password)) < 8 || len(*req.Password) > 128) {
+		dto.Failed(errInvalidPassword.Error(), c)
+		return
+	}
+	profile := model.UserUpdatePayload{
+		NickName: req.NickName, Avatar: req.Avatar, Password: req.Password, OldPassword: req.OldPassword,
+	}
+	if err := UserSvc.UpdateViewerProfile(claims.UserID, profile); err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.SuccessOnlyMsg("个人资料已保存", c)
 }
 
 // UserListPage 用户列表分页

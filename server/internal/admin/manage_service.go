@@ -89,10 +89,11 @@ func (s *ManageService) GetSiteAccessConfig() (model.AccessConfig, error) {
 		return model.AccessConfig{}, err
 	}
 	return model.AccessConfig{
-		State:         b.State,
-		Hint:          b.Hint,
-		PrivateAccess: b.PrivateAccess,
-		ProvideKey:    b.ProvideKey,
+		State:                 b.State,
+		Hint:                  b.Hint,
+		SubscriptionsDisabled: b.SubscriptionsDisabled,
+		PrivateAccess:         b.PrivateAccess,
+		ProvideKey:            b.ProvideKey,
 	}, nil
 }
 
@@ -107,7 +108,8 @@ func (s *ManageService) UpdateSiteAccessConfig(ac model.AccessConfig) error {
 	curr.State = ac.State
 	curr.Hint = ac.Hint
 	curr.PrivateAccess = ac.PrivateAccess
-	if curr.PrivateAccess {
+	curr.SubscriptionsDisabled = ac.SubscriptionsDisabled
+	if curr.PrivateAccess && !curr.SubscriptionsDisabled {
 		if strings.TrimSpace(ac.ProvideKey) == "" {
 			key, err := utils.RandomString(16)
 			if err != nil {
