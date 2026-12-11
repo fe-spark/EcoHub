@@ -3,6 +3,18 @@ import { isAnalyticsEnabled } from "@/lib/telemetry";
 const DEBOUNCE_MS = 2000;
 const DEVICE_ID_KEY = "eh_device_id";
 
+function currentScreen(): string {
+  if (typeof window === "undefined" || !window.screen) {
+    return "";
+  }
+  const w = Math.round(window.screen.width);
+  const h = Math.round(window.screen.height);
+  if (w <= 0 || h <= 0) {
+    return "";
+  }
+  return `${w}x${h}`;
+}
+
 /** 获取或持久化生成客户端唯一设备 ID */
 export function getOrCreateDeviceId(): string {
   if (typeof window === "undefined") {
@@ -109,6 +121,7 @@ export function trackPageView(
     page: finalPage,
     page_title: pageTitle,
     device_id: deviceId,
+    screen: currentScreen(),
   });
 
   const url = deviceId

@@ -126,3 +126,34 @@ func TestForwardUmamiBatch(t *testing.T) {
 		t.Fatalf("unexpected umami payload: %+v", p)
 	}
 }
+
+func TestBuildUmamiPayloadScreenAndPublicIP(t *testing.T) {
+	got := buildUmamiPayload("site", &types.Event{
+		Action:   types.ActionBrowse,
+		Path:     "/",
+		Host:     "example.com",
+		Screen:   " 1920x1080 ",
+		ClientIP: "203.0.113.10",
+	})
+	p := got["payload"].(map[string]any)
+	if p["screen"] != "1920x1080" || p["ip"] != "203.0.113.10" {
+		t.Fatalf("expected screen and public ip, got %+v", p)
+	}
+
+	dropped := buildUmamiPayload("site", &types.Event{
+		Action:   types.ActionBrowse,
+		Path:     "/",
+		Screen:   "nope",
+		ClientIP: "192.168.1.8",
+	})
+	dp := dropped["payload"].(map[string]any)
+	if _, ok := dp["screen"]; ok {
+		t.Fatalf("junk screen should be dropped: %+v", dp)
+	}
+	if _, ok := dp["ip"]; ok {
+		t.Fatalf("private ip should be dropped: %+v", dp)
+	}
+	if publicClientIP("127.0.0.1") != "" || publicClientIP("::1") != "" || publicClientIP("10.1.2.3") != "" {
+		t.Fatal("loopback and private addresses must not be forwarded")
+	}
+}

@@ -48,6 +48,8 @@ type Event struct {
 	OS              string    `json:"os,omitempty"`
 	Query           string    `json:"query,omitempty"`
 	CollectSourceId string    `json:"collectSourceId,omitempty"`
+	Screen          string    `json:"-"`
+	ClientIP        string    `json:"-"`
 	UserAgent       string    `json:"-"`
 	Host            string    `json:"-"`
 	PlayMember      string    `json:"-"`
@@ -69,4 +71,5 @@ type TrackViewPayload struct {
 	AppVersion     string `json:"app_version"`
 	DeviceModel    string `json:"device_model"`
 	DeviceId       string `json:"device_id"`
+	Screen         string `json:"screen"`
 }
