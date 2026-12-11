@@ -19,6 +19,7 @@ import DanmakuControls, { type DanmakuPopoverKind } from "./DanmakuControls";
 import DanmakuCandidatePanel from "./DanmakuCandidatePanel";
 import { readAdFilterEnabled } from "@/lib/playAdFilterSettings";
 import { attachM3u8Stream, type HlsStreamController } from "./hlsPlayback";
+import { formatAdFilterSummary } from "./m3u8AdFilter";
 import { createAdFilterSettingItem } from "./adFilterSetting";
 import { createAdFilterToast, type AdFilterToastController } from "./adFilterToast";
 import styles from "./index.module.less";
@@ -177,11 +178,9 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
             autoplay,
             onAdFiltered: (result) => {
               if (disposed || art.isDestroy) return;
-              const sec = Math.max(1, Math.round(result.removedDuration));
               adFilterToast?.show({
-                text: `已跳过 ${result.removedCount} 段插播广告 · 约 ${sec} 秒`,
+                text: formatAdFilterSummary(result),
                 durationMs: 4000,
-                waitForPlaying: true,
               });
             },
             onAdFilterFallback: () => {
