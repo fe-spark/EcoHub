@@ -9,6 +9,7 @@ Release **v3.3.3**, image `ghcr.io/fe-spark/ecohub:v3.3.3` (`:latest` also point
 
 ### v3.3.3 changes
 
+- **Umami**: send screen size and the visitor's public IP so device and country are no longer all unknown.
 - **Telemetry**: integrate Sentry and Umami reporting and remove local analytics storage.
 - **Cloud ad filter**: add proxy routing support and fix incomplete probe caching and master playlist notices.
 - **Playback resume**: fix resume position loss on initial load and source switches.
