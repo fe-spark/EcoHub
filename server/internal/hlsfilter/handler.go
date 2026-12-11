@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"server/internal/infra/syslog"
+	"server/internal/repobase"
 	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
@@ -41,21 +42,32 @@ type cachedPlaylist struct {
 
 // Service 提供 HLS 清单拉取、广告过滤与内存缓存能力。
 type Service struct {
-	client *http.Client
-	sf     singleflight.Group
+	client        *http.Client
+	resolveClient func() *http.Client
+	sf            singleflight.Group
 
 	mu    sync.Mutex
 	cache map[string]cachedPlaylist
 }
 
-// NewDefaultService 创建复用服务端公网安全连接池的默认服务实例。
-func NewDefaultService() *Service {
-	client := &http.Client{
-		Transport:     utils.GetOrCreateProxyTransport(""),
+func defaultHlsFilterClient() *http.Client {
+	transport := utils.GetOrCreateProxyTransport("")
+	if ok, proxyURL, err := repobase.ResolveHlsFilterProxy(); err == nil && ok && proxyURL != "" {
+		transport = utils.GetOrCreateProxyTransport(proxyURL)
+	}
+	return &http.Client{
+		Transport:     transport,
 		Timeout:       fetchTimeout,
 		CheckRedirect: utils.CheckSafeOutboundRedirect,
 	}
-	return NewService(client)
+}
+
+// NewDefaultService 创建复用服务端公网安全连接池的默认服务实例，按代理配置动态选择出口。
+func NewDefaultService() *Service {
+	return &Service{
+		resolveClient: defaultHlsFilterClient,
+		cache:         make(map[string]cachedPlaylist),
+	}
 }
 
 // NewService 使用指定 HTTP 客户端创建服务实例（便于单测注入）。
@@ -64,6 +76,16 @@ func NewService(client *http.Client) *Service {
 		client: client,
 		cache:  make(map[string]cachedPlaylist),
 	}
+}
+
+func (s *Service) httpClient() *http.Client {
+	if s.client != nil {
+		return s.client
+	}
+	if s.resolveClient != nil {
+		return s.resolveClient()
+	}
+	return defaultHlsFilterClient()
 }
 
 func (s *Service) getCached(key string) (cachedPlaylist, bool) {
@@ -135,7 +157,8 @@ func (s *Service) fetchAndClean(ctx context.Context, targetURL, clientUA string)
 		req.Header.Set("Accept", "*/*")
 		req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 
-		resp, err := s.client.Do(req)
+		client := s.httpClient()
+		resp, err := client.Do(req)
 		if err != nil {
 			return cachedPlaylist{}, err
 		}
@@ -167,11 +190,11 @@ func (s *Service) fetchAndClean(ctx context.Context, targetURL, clientUA string)
 				content:   text,
 			}
 		} else {
-			res := StripM3u8AdsWithTsProbe(sfCtx, text, finalURL, nil, s.client)
+			res := StripM3u8AdsWithTsProbe(sfCtx, text, finalURL, nil, client)
 			isVOD := strings.Contains(text, "#EXT-X-ENDLIST") || rePlaylistVod.MatchString(text)
 			entry = cachedPlaylist{
 				isMaster:        false,
-				cacheable:       isVOD,
+				cacheable:       isVOD && !res.ProbeIncomplete,
 				finalURL:        finalURL,
 				content:         AbsolutizePlaylist(res.Content, finalURL),
 				removedCount:    res.RemovedCount,

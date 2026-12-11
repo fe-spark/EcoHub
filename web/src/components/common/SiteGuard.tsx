@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Result, Spin } from "antd";
 import { ApiGet, SITE_MAINTENANCE_EVENT } from "@/lib/client-api";
 import AppLoading from "@/components/public/Loading";
+import { syncTelemetryConfig, type TelemetryPublicConfig } from "@/lib/telemetry";
 import type { TipConfig } from "@/lib/tip";
 import type { NoticeConfig } from "@/lib/notice";
 
@@ -26,6 +27,7 @@ export interface SiteConfig {
   };
   tip?: TipConfig;
   notice?: NoticeConfig;
+  telemetry?: TelemetryPublicConfig;
 }
 
 interface SiteConfigContextType {
@@ -118,6 +120,10 @@ export default function SiteGuard({
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    syncTelemetryConfig(config?.telemetry);
+  }, [config?.telemetry]);
 
   useEffect(() => {
     if (!initialConfig && !initialBackendDown) {

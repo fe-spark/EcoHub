@@ -8,7 +8,6 @@ import {
   ShareAltOutlined,
   SettingOutlined,
   GlobalOutlined,
-  LineChartOutlined,
   CloudServerOutlined,
 } from "@ant-design/icons";
 import type { ThemeMode } from "@/components/theme/ThemeDock";
@@ -47,7 +46,6 @@ export const menuItems: MenuItem[] = [
   { key: "/manage/live", icon: <DesktopOutlined />, label: "电视直播" },
   { key: "/manage/subscribe", icon: <ShareAltOutlined />, label: "多端订阅" },
   { key: "/manage/system/website", icon: <GlobalOutlined />, label: "网站配置" },
-  { key: "/manage/access", icon: <LineChartOutlined />, label: "数据分析" },
   {
     key: "sub-integrations",
     icon: <CloudServerOutlined />,
@@ -55,6 +53,8 @@ export const menuItems: MenuItem[] = [
     children: [
       { key: "/manage/system/tmdb", label: "TMDB 刮削" },
       { key: "/manage/system/notify", label: "通知推送" },
+      { key: "/manage/system/sentry", label: "Sentry 监控" },
+      { key: "/manage/system/umami", label: "Umami 统计" },
     ],
   },
   {
@@ -82,11 +82,12 @@ export function resolveMenuKey(pathname: string): string {
   if (pathname.startsWith("/manage/system/proxy")) return "/manage/system/proxy";
   if (pathname.startsWith("/manage/system/tmdb")) return "/manage/system/tmdb";
   if (pathname.startsWith("/manage/system/notify")) return "/manage/system/notify";
+  if (pathname.startsWith("/manage/system/sentry")) return "/manage/system/sentry";
+  if (pathname.startsWith("/manage/system/umami")) return "/manage/system/umami";
   if (pathname.startsWith("/manage/system/users")) return "/manage/system/users";
   if (pathname.startsWith("/manage/system/website")) return "/manage/system/website";
   if (pathname.startsWith("/manage/system/security")) return "/manage/system/security";
   if (pathname.startsWith("/manage/system/logs")) return "/manage/system/logs";
-  if (pathname.startsWith("/manage/access")) return "/manage/access";
   if (pathname.startsWith("/manage/file")) return "/manage/file";
   return "/manage";
 }

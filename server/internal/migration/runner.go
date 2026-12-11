@@ -126,6 +126,11 @@ var migrations = []Migration{
 			return gdb.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{})
 		},
 	},
+	{
+		Version: "20261211_drop_local_analytics",
+		Name:    "清理旧版本地访问统计表、旧配置与 Redis 统计缓存",
+		Run:     migrateDropLocalAnalytics,
+	},
 }
 
 func migrateBaseline(*gorm.DB) error {

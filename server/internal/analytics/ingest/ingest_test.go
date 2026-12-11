@@ -9,6 +9,7 @@ import (
 	"server/internal/analytics/config"
 	"server/internal/analytics/types"
 	appcfg "server/internal/config"
+	"server/internal/model"
 
 	"github.com/gin-gonic/gin"
 )
@@ -57,9 +58,11 @@ func TestBuildPageEvent_SecurityAndRateLimit(t *testing.T) {
 func TestFromContext_ProvideAndCollectorLifecycle(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	appcfg.AnalyticsIPSalt = []byte("test-salt")
-	prev := config.IsEnabled()
-	config.SetEnabled(true)
-	t.Cleanup(func() { config.SetEnabled(prev) })
+	prev := config.CurrentConfig()
+	config.SyncRuntime(model.AnalyticsConfig{
+		Umami: model.UmamiConfig{Enabled: true, WebsiteId: "site-uuid-test"},
+	})
+	t.Cleanup(func() { config.SyncRuntime(prev) })
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)

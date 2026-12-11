@@ -9,14 +9,9 @@ import (
 	"testing"
 
 	"server/internal/analytics/config"
-	"server/internal/analytics/store"
-	"server/internal/analytics/types"
 	"server/internal/infra/db"
 	"server/internal/model"
-	"server/internal/model/dto"
 	"server/internal/testutil"
-	"server/internal/utils"
-	appcfg "server/internal/config"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -41,7 +36,7 @@ func setupHandlerEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gdb.AutoMigrate(&model.AnalyticsConfigRecord{}, &model.AccessDailyStats{}, &model.AccessDailyTop{}); err != nil {
+	if err := gdb.AutoMigrate(&model.AnalyticsConfigRecord{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -50,84 +45,64 @@ func setupHandlerEnv(t *testing.T) {
 	t.Cleanup(func() { db.Rdb, db.Mdb = prevRdb, prevMdb })
 }
 
-func TestConfigAndAuthHandlers(t *testing.T) {
+func TestSplitIntegrationHandlersAndTrackView(t *testing.T) {
 	setupHandlerEnv(t)
-	prevEnabled := config.IsEnabled()
-	t.Cleanup(func() { config.SetEnabled(prevEnabled) })
+	prev := config.CurrentConfig()
+	t.Cleanup(func() { config.SyncRuntime(prev) })
 
-	// 1. UpdateConfig & GetConfig
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	body, _ := json.Marshal(map[string]any{"enabled": true})
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/manage/analytics/config", bytes.NewReader(body))
-	c.Request.Header.Set("Content-Type", "application/json")
-	Handler.UpdateConfig(c)
-	if w.Code != http.StatusOK || !config.IsEnabled() {
-		t.Fatalf("expected UpdateConfig enabled=true, code=%d enabled=%v", w.Code, config.IsEnabled())
+	// 1. 单独更新 Sentry 配置
+	w1 := httptest.NewRecorder()
+	c1, _ := gin.CreateTestContext(w1)
+	sBody, _ := json.Marshal(model.SentryConfig{
+		Enabled:     true,
+		DSN:         "https://key@sentry.example.com/1",
+		Environment: "prod",
+	})
+	c1.Request = httptest.NewRequest(http.MethodPost, "/api/manage/integrations/sentry", bytes.NewReader(sBody))
+	c1.Request.Header.Set("Content-Type", "application/json")
+	Handler.UpdateSentryConfig(c1)
+	if w1.Code != http.StatusOK || !config.CurrentConfig().Sentry.Enabled {
+		t.Fatalf("expected UpdateSentryConfig ok, code=%d body=%s", w1.Code, w1.Body.String())
 	}
 
-	// 2. TrackView
+	// 2. 单独更新 Umami 配置，且不能覆盖 Sentry
 	w2 := httptest.NewRecorder()
 	c2, _ := gin.CreateTestContext(w2)
-	c2.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", strings.NewReader(`{"action":"browse","path":"/"}`))
+	uBody, _ := json.Marshal(model.UmamiConfig{
+		Enabled:   true,
+		WebsiteId: "site-uuid-split-123",
+		Host:      "https://cloud.umami.is",
+	})
+	c2.Request = httptest.NewRequest(http.MethodPost, "/api/manage/integrations/umami", bytes.NewReader(uBody))
 	c2.Request.Header.Set("Content-Type", "application/json")
-	Handler.TrackView(c2)
-	if w2.Code != http.StatusOK {
-		t.Fatalf("expected TrackView 200, got %d", w2.Code)
+	Handler.UpdateUmamiConfig(c2)
+	if w2.Code != http.StatusOK || !config.IsCollecting() || !config.CurrentConfig().Sentry.Enabled {
+		t.Fatalf("expected UpdateUmamiConfig ok without losing Sentry, code=%d cfg=%+v", w2.Code, config.CurrentConfig())
 	}
 
-	// 3. DataStats forbids non-admin
+	// 3. 读取两个独立接口与 TrackView
 	w3 := httptest.NewRecorder()
 	c3, _ := gin.CreateTestContext(w3)
-	c3.Request = httptest.NewRequest(http.MethodGet, "/api/manage/analytics/stats", nil)
-	c3.Set(appcfg.AuthUserClaims, &utils.UserClaims{UserID: 20001, Role: model.UserRoleNormal})
-	Handler.DataStats(c3)
-	if w3.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for non-admin DataStats, got %d", w3.Code)
+	c3.Request = httptest.NewRequest(http.MethodGet, "/api/manage/integrations/sentry", nil)
+	Handler.GetSentryConfig(c3)
+	if w3.Code != http.StatusOK || !strings.Contains(w3.Body.String(), "sentry.example.com") {
+		t.Fatalf("expected GetSentryConfig saved dsn, body=%s", w3.Body.String())
 	}
 
-	// 4. DataStats allows super admin
 	w4 := httptest.NewRecorder()
 	c4, _ := gin.CreateTestContext(w4)
-	c4.Request = httptest.NewRequest(http.MethodGet, "/api/manage/analytics/stats", nil)
-	c4.Set(appcfg.AuthUserClaims, &utils.UserClaims{UserID: appcfg.UserIdInitialVal, Role: model.UserRoleAdmin})
-	Handler.DataStats(c4)
-	var resp dto.Response
-	_ = json.Unmarshal(w4.Body.Bytes(), &resp)
-	if w4.Code != http.StatusOK || resp.Code != dto.SUCCESS {
-		t.Fatalf("expected 200 SUCCESS for admin DataStats, got http=%d code=%d", w4.Code, resp.Code)
+	c4.Request = httptest.NewRequest(http.MethodGet, "/api/manage/integrations/umami", nil)
+	Handler.GetUmamiConfig(c4)
+	if w4.Code != http.StatusOK || !strings.Contains(w4.Body.String(), "site-uuid-split-123") {
+		t.Fatalf("expected GetUmamiConfig saved websiteId, body=%s", w4.Body.String())
 	}
 
-	// 5. Status detects Redis-only data even when DB has 0 archived days
-	if err := db.Rdb.Set(db.Cxt, store.RolledDayMetaKey, "2026-12-08", 0).Err(); err != nil {
-		t.Fatal(err)
-	}
 	w5 := httptest.NewRecorder()
 	c5, _ := gin.CreateTestContext(w5)
-	c5.Request = httptest.NewRequest(http.MethodGet, "/api/manage/analytics/status", nil)
-	Handler.Status(c5)
-	var stResp struct {
-		Code int              `json:"code"`
-		Data types.StatusInfo `json:"data"`
-	}
-	_ = json.Unmarshal(w5.Body.Bytes(), &stResp)
-	if stResp.Data.HasData || stResp.Data.TotalRows != 0 {
-		t.Fatalf("expected HasData=false with only watermark key, got %+v", stResp.Data)
-	}
-
-	if err := db.Rdb.HIncrBy(db.Cxt, store.DayAggKey("20261209"), "pv", 1).Err(); err != nil {
-		t.Fatal(err)
-	}
-	w6 := httptest.NewRecorder()
-	c6, _ := gin.CreateTestContext(w6)
-	c6.Request = httptest.NewRequest(http.MethodGet, "/api/manage/analytics/status", nil)
-	Handler.Status(c6)
-	stResp = struct {
-		Code int              `json:"code"`
-		Data types.StatusInfo `json:"data"`
-	}{}
-	_ = json.Unmarshal(w6.Body.Bytes(), &stResp)
-	if !stResp.Data.HasData || stResp.Data.TotalRows != 0 {
-		t.Fatalf("expected HasData=true and TotalRows=0 with Redis-only data, got %+v", stResp.Data)
+	c5.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", strings.NewReader(`{"action":"browse","path":"/"}`))
+	c5.Request.Header.Set("Content-Type", "application/json")
+	Handler.TrackView(c5)
+	if w5.Code != http.StatusOK {
+		t.Fatalf("expected TrackView 200, got %d", w5.Code)
 	}
 }

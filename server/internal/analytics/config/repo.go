@@ -15,19 +15,74 @@ import (
 	"gorm.io/gorm"
 )
 
-var enabledState atomic.Bool
+const (
+	defaultSentryEnv = "production"
+	defaultUmamiHost = "https://cloud.umami.is"
+)
 
-// IsEnabled 纳秒级原子读取数据分析总开关状态
-func IsEnabled() bool {
-	return enabledState.Load()
+var runtimeConfig atomic.Pointer[model.AnalyticsConfig]
+
+func init() {
+	def := model.DefaultAnalyticsConfig()
+	runtimeConfig.Store(&def)
 }
 
-// SetEnabled 热更新内存原子开关状态
-func SetEnabled(val bool) {
-	enabledState.Store(val)
+// NormalizeConfig 规范化 Sentry 与 Umami 集成配置
+func NormalizeConfig(cfg model.AnalyticsConfig) model.AnalyticsConfig {
+	cfg.Sentry.DSN = strings.TrimSpace(cfg.Sentry.DSN)
+	cfg.Sentry.Environment = strings.TrimSpace(cfg.Sentry.Environment)
+	if cfg.Sentry.Environment == "" {
+		cfg.Sentry.Environment = defaultSentryEnv
+	}
+	if cfg.Sentry.TracesSampleRate < 0 {
+		cfg.Sentry.TracesSampleRate = 0
+	} else if cfg.Sentry.TracesSampleRate > 1 {
+		cfg.Sentry.TracesSampleRate = 1
+	}
+
+	cfg.Umami.WebsiteId = strings.TrimSpace(cfg.Umami.WebsiteId)
+	cfg.Umami.Host = strings.TrimRight(strings.TrimSpace(cfg.Umami.Host), "/")
+	if cfg.Umami.Host == "" {
+		cfg.Umami.Host = defaultUmamiHost
+	}
+	return cfg
 }
 
-// GetConfig 读取数据分析配置。优先读取 Redis 缓存；无缓存查库；无记录返回默认关闭。
+// CurrentConfig 纳秒级无锁读取当前热生效配置
+func CurrentConfig() model.AnalyticsConfig {
+	if ptr := runtimeConfig.Load(); ptr != nil {
+		return *ptr
+	}
+	return model.DefaultAnalyticsConfig()
+}
+
+// SyncRuntime 将持久化配置完整同步至内存原子状态
+func SyncRuntime(cfg model.AnalyticsConfig) {
+	cfg = NormalizeConfig(cfg)
+	runtimeConfig.Store(&cfg)
+}
+
+// IsCollecting 判断当前是否需要采集访问事件（Umami 启用且已填写 Website ID）
+func IsCollecting() bool {
+	curr := CurrentConfig()
+	return curr.Umami.Enabled && curr.Umami.WebsiteId != ""
+}
+
+// PublicTelemetryConfig 生成下发给客户端的非敏感遥测配置
+func PublicTelemetryConfig() model.TelemetryPublicConfig {
+	curr := CurrentConfig()
+	return model.TelemetryPublicConfig{
+		AnalyticsEnabled: IsCollecting(),
+		Sentry: model.SentryPublicConfig{
+			Enabled:          curr.Sentry.Enabled && curr.Sentry.DSN != "",
+			DSN:              curr.Sentry.DSN,
+			Environment:      curr.Sentry.Environment,
+			TracesSampleRate: curr.Sentry.TracesSampleRate,
+		},
+	}
+}
+
+// GetConfig 读取监控统计配置。优先读取 Redis 缓存；无缓存查库；无记录返回默认值。
 func GetConfig() (model.AnalyticsConfig, error) {
 	cfg, err := repobase.LoadCachedConfig(
 		appcfg.AnalyticsConfigKey,
@@ -57,11 +112,12 @@ func GetConfig() (model.AnalyticsConfig, error) {
 	if err != nil {
 		return model.DefaultAnalyticsConfig(), err
 	}
-	return cfg, nil
+	return NormalizeConfig(cfg), nil
 }
 
 // SaveConfig 事务持久化配置至 MySQL，并同步清理配置缓存
 func SaveConfig(cfg model.AnalyticsConfig) error {
+	cfg = NormalizeConfig(cfg)
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return err
@@ -88,22 +144,23 @@ func SaveConfig(cfg model.AnalyticsConfig) error {
 	return repobase.DropConfigCache(appcfg.AnalyticsConfigKey)
 }
 
-// GetAndSync 读取数据分析配置并同步内存原子状态
+// GetAndSync 读取配置并同步内存原子状态
 func GetAndSync() (model.AnalyticsConfig, error) {
 	cfg, err := GetConfig()
 	if err != nil {
 		return model.DefaultAnalyticsConfig(), err
 	}
-	SetEnabled(cfg.Enabled)
+	SyncRuntime(cfg)
 	return cfg, nil
 }
 
-// UpdateAndSync 更新数据分析配置并立即热生效
+// UpdateAndSync 更新配置并立即热生效
 func UpdateAndSync(cfg model.AnalyticsConfig) error {
+	cfg = NormalizeConfig(cfg)
 	if err := SaveConfig(cfg); err != nil {
 		return err
 	}
-	SetEnabled(cfg.Enabled)
+	SyncRuntime(cfg)
 	return nil
 }
 
@@ -111,9 +168,9 @@ func decodeConfig(raw string) (model.AnalyticsConfig, error) {
 	if strings.TrimSpace(raw) == "" {
 		return model.DefaultAnalyticsConfig(), nil
 	}
-	var cfg model.AnalyticsConfig
+	cfg := model.DefaultAnalyticsConfig()
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		return model.DefaultAnalyticsConfig(), fmt.Errorf("数据分析配置无法解析: %w", err)
+		return model.DefaultAnalyticsConfig(), fmt.Errorf("监控统计配置无法解析: %w", err)
 	}
-	return cfg, nil
+	return NormalizeConfig(cfg), nil
 }

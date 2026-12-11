@@ -1,5 +1,6 @@
 import axios, { AxiosInstance } from "axios";
 import { message } from "@/lib/app-message";
+import { captureWebError } from "@/lib/telemetry";
 
 export interface ApiResponse<T = any> {
   code: number;
@@ -85,11 +86,23 @@ instance.interceptors.response.use(
       error.response.status === 502 ||
       error.response.status === 504
     ) {
+      captureWebError(error.message || "API Gateway/Network error", {
+        category: "web.api",
+        status: error.response?.status,
+        url: error.config?.url,
+      });
       const inMaintenance = await checkBackendMaintenance();
       if (!inMaintenance) {
         message.error("服务器繁忙，请稍后再试");
       }
     } else {
+      if (error.response?.status >= 500) {
+        captureWebError(error.response?.data?.msg || error.message || "API Server error", {
+          category: "web.api",
+          status: error.response.status,
+          url: error.config?.url,
+        });
+      }
       message.error("服务器繁忙，请稍后再试");
     }
 

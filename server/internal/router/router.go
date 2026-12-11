@@ -56,7 +56,7 @@ func SetupRouter() *gin.Engine {
 		_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
 	}
 	r.Use(middleware.AccessLog())
-	r.Use(gin.Recovery())
+	r.Use(gin.CustomRecovery(analytics.GinPanicRecovery))
 	r.Use(middleware.Cors())
 	r.Use(httpPolicyMiddleware())
 	r.Use(maintenanceGuardMiddleware())
@@ -129,18 +129,14 @@ func SetupRouter() *gin.Engine {
 			systemLog.GET(`/delta`, admin.SystemLogHd.Delta)
 		}
 
-		analyticsRoute := manageRoute.Group(`/analytics`, middleware.AdminAccess())
+		integrationsRoute := manageRoute.Group(`/integrations`, middleware.AdminAccess())
 		{
-			analyticsRoute.GET(`/status`, analytics.Handler.Status)
-			analyticsRoute.GET(`/config`, analytics.Handler.GetConfig)
-			analyticsRoute.POST(`/config`, analytics.Handler.UpdateConfig)
-			analyticsRoute.GET(`/dashboard`, analytics.Handler.Dashboard)
-			analyticsRoute.GET(`/overview`, analytics.Handler.Overview)
-			analyticsRoute.GET(`/sources`, analytics.Handler.Sources)
-			analyticsRoute.GET(`/tops`, analytics.Handler.Tops)
-			analyticsRoute.GET(`/logs`, analytics.Handler.Logs)
-			analyticsRoute.GET(`/stats`, analytics.Handler.DataStats)
-			analyticsRoute.POST(`/clean`, analytics.Handler.CleanData)
+			integrationsRoute.GET(`/sentry`, analytics.Handler.GetSentryConfig)
+			integrationsRoute.POST(`/sentry`, analytics.Handler.UpdateSentryConfig)
+			integrationsRoute.POST(`/sentry/test`, analytics.Handler.TestSentryIntegration)
+			integrationsRoute.GET(`/umami`, analytics.Handler.GetUmamiConfig)
+			integrationsRoute.POST(`/umami`, analytics.Handler.UpdateUmamiConfig)
+			integrationsRoute.POST(`/umami/test`, analytics.Handler.TestUmamiIntegration)
 		}
 
 		// 首页轮播管理：按采集站区分

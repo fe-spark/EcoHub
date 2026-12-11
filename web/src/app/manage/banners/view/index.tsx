@@ -131,13 +131,15 @@ function HomeManageBody() {
 
       <div className={tabStyles.tabContent} role="tabpanel">
         {currentTab === "recommends" ? (
-          <RecommendManager
-            sourceId={sourceId}
-            primaryLoading={primaryLoading}
-            onSourcesSync={syncSources}
-            onDirtyChange={setRecommendDirty}
-            onBusyChange={setRecommendBusy}
-          />
+          <div className={tabStyles.tabPaneEmbedded}>
+            <RecommendManager
+              sourceId={sourceId}
+              primaryLoading={primaryLoading}
+              onSourcesSync={syncSources}
+              onDirtyChange={setRecommendDirty}
+              onBusyChange={setRecommendBusy}
+            />
+          </div>
         ) : (
           <div className={tabStyles.tabPaneScrollable}>
             <BannersTabView

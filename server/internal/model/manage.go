@@ -99,9 +99,10 @@ type BasicConfig struct {
 	PrivateAccess bool             `json:"privateAccess"` // 私有化访问控制（仅登录可用）
 	ProvideKey    string           `json:"provideKey"`    // TVBox/订阅专属访问密钥
 	Danmaku       DanmakuConfig    `json:"danmaku"`       // 弹幕系统配置
-	Tip           TipConfig        `json:"tip"`           // 前台赞赏
-	Notice        NoticeConfig     `json:"notice"`        // 开屏公告
-	MediaProxy    MediaProxyConfig `json:"mediaProxy"`    // 媒体图片边缘反代配置
+	Tip           TipConfig             `json:"tip"`           // 前台赞赏
+	Notice        NoticeConfig          `json:"notice"`        // 开屏公告
+	MediaProxy    MediaProxyConfig      `json:"mediaProxy"`    // 媒体图片边缘反代配置
+	Telemetry     TelemetryPublicConfig `json:"telemetry"`     // 监控统计下发配置
 }
 
 const (

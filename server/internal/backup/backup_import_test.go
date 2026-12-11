@@ -18,11 +18,15 @@ import (
 func TestImportConfig_Analytics(t *testing.T) {
 	setupBackupTestDB(t)
 
-	analytics.SetEnabled(false)
+	analytics.SyncRuntime(model.DefaultAnalyticsConfig())
 	backup := model.ConfigBackup{
 		Version: model.ConfigBackupVersion,
 		Analytics: &model.AnalyticsConfig{
-			Enabled: true,
+			Umami: model.UmamiConfig{
+				Enabled:   true,
+				WebsiteId: "site-uuid-import",
+				Host:      "https://cloud.umami.is",
+			},
 		},
 	}
 
@@ -41,11 +45,11 @@ func TestImportConfig_Analytics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Enabled {
-		t.Fatalf("expected analytics enabled=true in repo")
+	if !cfg.Umami.Enabled || cfg.Umami.WebsiteId != "site-uuid-import" {
+		t.Fatalf("expected analytics umami config imported in repo, got %+v", cfg)
 	}
-	if !analytics.IsEnabled() {
-		t.Fatalf("expected analytics.IsEnabled() == true")
+	if !analytics.IsCollecting() {
+		t.Fatalf("expected analytics.IsCollecting() == true")
 	}
 
 	// 验证缺少 payload 时拒绝导入

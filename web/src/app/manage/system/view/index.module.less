@@ -1,7 +1,6 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
   min-width: 0;
   flex: 1;
   height: 100%;
@@ -9,7 +8,7 @@
 }
 
 .pageHeader {
-  margin-bottom: 0 !important;
+  margin-bottom: 16px !important;
 }
 
 .panelCard {
@@ -131,12 +130,19 @@ html[data-theme="dark"] .panelCard {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-right: 4px;
-  padding-bottom: 72px;
+  padding: 16px 4px 72px 0;
 
   > * {
     flex-shrink: 0;
   }
+}
+
+.tabPaneEmbedded {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 16px;
 }
 
 .websitePane {

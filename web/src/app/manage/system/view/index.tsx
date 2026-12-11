@@ -8,6 +8,8 @@ import {
   CompassOutlined,
   ApiOutlined,
   BellOutlined,
+  BugOutlined,
+  LineChartOutlined,
 } from "@ant-design/icons";
 import { useRouter, useSearchParams } from "next/navigation";
 import ManagePageHeader from "@/app/manage/components/page-header";
@@ -16,9 +18,11 @@ import DataSecurityPageView from "@/app/manage/system/security/view";
 import SystemLogsPageView from "@/app/manage/system/logs/view";
 import TMDBConfigPageView from "@/app/manage/system/tmdb/view";
 import NotifyConfigPageView from "@/app/manage/system/notify/view";
+import SentryConfigPageView from "@/app/manage/system/sentry/view";
+import UmamiConfigPageView from "@/app/manage/system/umami/view";
 import styles from "./index.module.less";
 
-type MainTab = "proxy" | "tmdb" | "notify" | "security" | "logs";
+type MainTab = "proxy" | "tmdb" | "notify" | "sentry" | "umami" | "security" | "logs";
 
 interface TabGroup {
   name: string;
@@ -31,6 +35,8 @@ const TAB_GROUPS: TabGroup[] = [
     tabs: [
       { key: "tmdb", label: "刮削配置", icon: <CompassOutlined /> },
       { key: "notify", label: "通知推送", icon: <BellOutlined /> },
+      { key: "sentry", label: "Sentry 监控", icon: <BugOutlined /> },
+      { key: "umami", label: "Umami 统计", icon: <LineChartOutlined /> },
     ],
   },
   {
@@ -46,6 +52,8 @@ const TAB_GROUPS: TabGroup[] = [
 function normalizeMainTab(raw: string | null): MainTab {
   if (raw === "tmdb") return "tmdb";
   if (raw === "notify") return "notify";
+  if (raw === "sentry") return "sentry";
+  if (raw === "umami") return "umami";
   if (raw === "security") return "security";
   if (raw === "logs") return "logs";
   return "proxy";
@@ -94,6 +102,18 @@ function SystemSettingsBody() {
             <NotifyConfigPageView embedded />
           </div>
         );
+      case "sentry":
+        return (
+          <div className={styles.tabPaneScrollable}>
+            <SentryConfigPageView embedded />
+          </div>
+        );
+      case "umami":
+        return (
+          <div className={styles.tabPaneScrollable}>
+            <UmamiConfigPageView embedded />
+          </div>
+        );
       case "security":
         return (
           <div className={styles.tabPaneScrollable}>
@@ -101,7 +121,11 @@ function SystemSettingsBody() {
           </div>
         );
       case "logs":
-        return <SystemLogsPageView embedded />;
+        return (
+          <div className={styles.tabPaneEmbedded}>
+            <SystemLogsPageView embedded />
+          </div>
+        );
       default:
         return (
           <div className={styles.tabPaneScrollable}>

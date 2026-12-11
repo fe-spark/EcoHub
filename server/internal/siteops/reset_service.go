@@ -12,6 +12,7 @@ import (
 	"server/internal/collect"
 	"server/internal/collectctl"
 	"server/internal/infra/syslog"
+	"server/internal/model"
 	"server/internal/utils"
 )
 
@@ -98,7 +99,7 @@ func (s *ResetService) ClearFilms() (retErr error) {
 	}()
 
 	ReportResetProgress(2, "正在停止后台任务")
-	analytics.SetEnabled(false)
+	analytics.SyncRuntime(model.DefaultAnalyticsConfig())
 	analytics.Shutdown(500 * time.Millisecond)
 	collect.StopAllCollect("数据重置，停止采集")
 	collectctl.CollectSvc.CancelDelFilmSources(nil)
@@ -106,9 +107,6 @@ func (s *ResetService) ClearFilms() (retErr error) {
 
 	enteredReset = true
 	if err := collect.PrepareAndRunReset(ReportResetProgress, FilmZero); err != nil {
-		return err
-	}
-	if _, err := analytics.ClearData(0); err != nil {
 		return err
 	}
 

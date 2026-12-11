@@ -120,35 +120,29 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 		t.Errorf("GET /api/manage/spider/clear/stats should allow admin, got %d", wAdminClearStats.Code)
 	}
 
-	// 5. All /api/manage/analytics/* routes MUST forbid non-admin users (normal & visitor)
-	analyticsReadPaths := []string{
-		"/api/manage/analytics/status",
-		"/api/manage/analytics/config",
-		"/api/manage/analytics/dashboard",
-		"/api/manage/analytics/overview",
-		"/api/manage/analytics/sources",
-		"/api/manage/analytics/tops",
-		"/api/manage/analytics/logs",
-		"/api/manage/analytics/stats",
-	}
-	for _, path := range analyticsReadPaths {
+	// 5. All /api/manage/integrations/* routes MUST forbid non-admin users (normal & visitor)
+	for _, path := range []string{
+		"/api/manage/integrations/sentry",
+		"/api/manage/integrations/umami",
+	} {
 		if w := performReq(http.MethodGet, path, normalToken); w.Code != http.StatusForbidden {
 			t.Errorf("GET %s should forbid normal user, got %d", path, w.Code)
 		}
+		if w := performReq(http.MethodPost, path, normalToken); w.Code != http.StatusForbidden {
+			t.Errorf("POST %s should forbid normal user, got %d", path, w.Code)
+		}
 	}
-	if w := performReq(http.MethodPost, "/api/manage/analytics/config", normalToken); w.Code != http.StatusForbidden {
-		t.Errorf("POST /api/manage/analytics/config should forbid normal user, got %d", w.Code)
+	if w := performReq(http.MethodPost, "/api/manage/integrations/sentry/test", normalToken); w.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/integrations/sentry/test should forbid normal user, got %d", w.Code)
 	}
-	if w := performReq(http.MethodPost, "/api/manage/analytics/clean", normalToken); w.Code != http.StatusForbidden {
-		t.Errorf("POST /api/manage/analytics/clean should forbid normal user, got %d", w.Code)
+	if w := performReq(http.MethodPost, "/api/manage/integrations/umami/test", normalToken); w.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/integrations/umami/test should forbid normal user, got %d", w.Code)
 	}
 
-	// 6. Admin user should be allowed through to analytics admin endpoints
+	// 6. Admin user should be allowed through to integration admin endpoints
 	for _, path := range []string{
-		"/api/manage/analytics/status",
-		"/api/manage/analytics/dashboard",
-		"/api/manage/analytics/overview",
-		"/api/manage/analytics/stats",
+		"/api/manage/integrations/sentry",
+		"/api/manage/integrations/umami",
 	} {
 		if w := performReq(http.MethodGet, path, adminToken); w.Code == http.StatusForbidden || w.Code == http.StatusUnauthorized {
 			t.Errorf("GET %s should allow admin, got %d", path, w.Code)
@@ -239,7 +233,10 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 	if wVisitorTMDBApply.Code != http.StatusForbidden {
 		t.Errorf("POST /api/manage/tmdb/apply should forbid visitor, got %d", wVisitorTMDBApply.Code)
 	}
-	for _, path := range analyticsReadPaths {
+	for _, path := range []string{
+		"/api/manage/integrations/sentry",
+		"/api/manage/integrations/umami",
+	} {
 		if w := performReq(http.MethodGet, path, visitorToken); w.Code != http.StatusForbidden {
 			t.Errorf("GET %s should forbid visitor, got %d", path, w.Code)
 		}

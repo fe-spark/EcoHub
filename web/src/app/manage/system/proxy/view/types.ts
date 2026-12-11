@@ -4,6 +4,9 @@ export interface ProxyModulesValues {
   notify: boolean;
   upgrade: boolean;
   danmaku: boolean;
+  hlsFilter: boolean;
+  sentry: boolean;
+  umami: boolean;
 }
 
 export interface ProxyConfigValues {

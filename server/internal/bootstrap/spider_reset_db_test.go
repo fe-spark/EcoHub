@@ -55,13 +55,15 @@ func TestClearFilms_ClearsDatabaseAndReinitializesDefaults(t *testing.T) {
 	prevRdb := db.Rdb
 	prevUploadDir := config.FilmPictureUploadDir
 	prevSyncFn := siteops.GetTriggerResetCategorySync()
-	prevAccess := analytics.IsEnabled()
+	prevAccess := analytics.IsCollecting()
 
 	uploadDir := t.TempDir()
 	db.Mdb = gdb
 	db.Rdb = nil
 	config.FilmPictureUploadDir = uploadDir
-	analytics.SetEnabled(true)
+	analytics.SyncRuntime(model.AnalyticsConfig{
+		Umami: model.UmamiConfig{Enabled: true, WebsiteId: "site-uuid-old"},
+	})
 
 	catSyncCalled := false
 	siteops.SetTriggerResetCategorySync(func() {
@@ -76,7 +78,13 @@ func TestClearFilms_ClearsDatabaseAndReinitializesDefaults(t *testing.T) {
 		db.Rdb = prevRdb
 		config.FilmPictureUploadDir = prevUploadDir
 		siteops.SetTriggerResetCategorySync(prevSyncFn)
-		analytics.SetEnabled(prevAccess)
+		if prevAccess {
+			analytics.SyncRuntime(model.AnalyticsConfig{
+				Umami: model.UmamiConfig{Enabled: true, WebsiteId: "site-uuid-prev"},
+			})
+		} else {
+			analytics.SyncRuntime(model.DefaultAnalyticsConfig())
+		}
 		sourcecatalog.InvalidatePrimarySourceCache()
 	})
 
@@ -115,8 +123,6 @@ func TestClearFilms_ClearsDatabaseAndReinitializesDefaults(t *testing.T) {
 	gdb.Create(&model.MappingRule{SourceId: "", Group: "Area", Raw: "中国大陆", Target: "大陆"})
 	gdb.Create(&model.BannerSlot{Id: "b_old", SourceId: "custom_src", Mid: 1001})
 	gdb.Create(&model.FileInfo{Fid: "old.png", Link: "/upload/old.png", Uid: 10000})
-	gdb.Create(&model.AccessDailyStats{Day: "2026-11-19", PV: 12})
-	gdb.Create(&model.AccessDailyTop{Day: "2026-11-19", Kind: "film", Rank: 1, ItemKey: "1001", Title: "测试", Count: 5})
 	gdb.Create(&model.DanmakuRecord{Mid: 1001, Text: "hi"})
 	gdb.Create(&model.CrontabRecord{TaskId: "old_task", TaskModel: 9, Spec: "0 0 * * * *"})
 	gdb.Create(&model.SiteConfigRecord{SiteName: "OldSite"})
@@ -170,7 +176,6 @@ func TestClearFilms_ClearsDatabaseAndReinitializesDefaults(t *testing.T) {
 		{"notify_config", func() int64 { var c int64; gdb.Model(&model.NotifyConfigRecord{}).Count(&c); return c }},
 		{"tvbox_config", func() int64 { var c int64; gdb.Model(&model.TVBoxConfigRecord{}).Count(&c); return c }},
 		{"analytics_config_records", func() int64 { var c int64; gdb.Model(&model.AnalyticsConfigRecord{}).Count(&c); return c }},
-		{"access_daily_stats", func() int64 { var c int64; gdb.Model(&model.AccessDailyStats{}).Count(&c); return c }},
 		{"danmaku_record", func() int64 { var c int64; gdb.Model(&model.DanmakuRecord{}).Count(&c); return c }},
 	} {
 		if got := zeroCheck.cnt(); got != 0 {
@@ -224,8 +229,8 @@ func TestClearFilms_ClearsDatabaseAndReinitializesDefaults(t *testing.T) {
 		t.Fatalf("expected old_task unregistered from CronCollect, got entry %d", entry.ID)
 	}
 
-	if analytics.IsEnabled() != model.DefaultAnalyticsConfig().Enabled {
-		t.Fatalf("expected analytics runtime reset to default (%v), got %v", model.DefaultAnalyticsConfig().Enabled, analytics.IsEnabled())
+	if analytics.IsCollecting() {
+		t.Fatalf("expected analytics runtime reset to inactive, got collecting=true")
 	}
 	if !catSyncCalled {
 		t.Fatalf("expected background source category sync triggered after reset")

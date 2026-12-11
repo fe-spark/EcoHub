@@ -289,7 +289,7 @@ func (s *BackupService) ImportConfig(req model.ConfigBackupImportRequest) (retEr
 		if err := analytics.SaveConfig(*backup.Analytics); err != nil {
 			return fmt.Errorf("导入数据分析配置失败: %w", err)
 		}
-		analytics.SetEnabled(backup.Analytics.Enabled)
+		analytics.SyncRuntime(*backup.Analytics)
 	}
 
 	if req.Modules.TVBox {

@@ -37,3 +37,23 @@ func TestProxyModuleScopeJSON_DanmakuRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyModuleScopeJSON_HlsFilterRoundTrip(t *testing.T) {
+	for _, v := range []bool{true, false} {
+		b, err := json.Marshal(ProxyModuleScope{HlsFilter: v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var probe map[string]bool
+		if err := json.Unmarshal(b, &probe); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := probe["hlsFilter"]; !ok || got != v {
+			t.Fatalf("marshal = %s", b)
+		}
+		var back ProxyModuleScope
+		if err := json.Unmarshal(b, &back); err != nil || back.HlsFilter != v {
+			t.Fatalf("round trip %v -> %+v (%v)", v, back, err)
+		}
+	}
+}
