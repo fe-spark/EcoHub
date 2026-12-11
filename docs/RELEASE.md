@@ -1,3 +1,20 @@
+正式版 **v3.3.3**，镜像 `ghcr.io/fe-spark/ecohub:v3.3.3`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
+
+中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
+
+### 升级说明
+
+- v3.0.x / v3.1.x / v3.2.x / v3.3.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
+
+### v3.3.3 更新内容
+
+- **遥测集成**：接入 Sentry 与 Umami 上报，移除本地统计存储。
+- **云端广告过滤**：支持网络代理出站，修复超时缓存与主清单提示问题。
+- **播放续播**：修复起播重置与切源场景下的进度丢失问题。
+
+---
+
 正式版 **v3.3.2**，镜像 `ghcr.io/fe-spark/ecohub:v3.3.2`（`:latest` 同步指向此版本）。部署步骤见 [部署指南](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/deploy.md)。
 
 中文 | [English](https://github.com/fe-spark/EcoHub/blob/main/docs/en/RELEASE.md)
