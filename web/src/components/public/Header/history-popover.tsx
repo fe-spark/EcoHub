@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import { Empty } from "antd";
-import { HistoryOutlined, DeleteOutlined } from "@ant-design/icons";
+import { Button, Empty, Spin } from "antd";
+import { HistoryOutlined } from "@ant-design/icons";
 import styles from "./index.module.less";
 
 export interface HistoryItem {
@@ -16,37 +16,46 @@ export interface HistoryItem {
 interface HistoryPopoverProps {
   show: boolean;
   historyList: HistoryItem[];
-  onClear: (e: React.MouseEvent) => void;
+  loading: boolean;
+  failed: boolean;
+  onRetry: () => void;
   onSelect: (link: string) => void;
 }
 
 export default function HistoryPopover({
   show,
   historyList,
-  onClear,
+  loading,
+  failed,
+  onRetry,
   onSelect,
 }: HistoryPopoverProps) {
   return (
-    <div className={`${styles.historyPanel} ${show ? styles.show : ""}`}>
+    <div id="header-history" className={`${styles.historyPanel} ${show ? styles.show : ""}`} inert={!show}>
       <div className={styles.historyHeader}>
         <HistoryOutlined className={styles.icon} />
         <span className={styles.title}>历史观看记录</span>
-        {historyList.length > 0 && (
-          <DeleteOutlined className={styles.clear} onClick={onClear} />
-        )}
+        <Button size="small" type="link" href="/history">全部记录</Button>
       </div>
       <div className={styles.historyList}>
-        {historyList.length > 0 ? (
-          historyList.map((item, idx) => (
-            <div
-              key={idx}
+        {loading ? <div style={{ padding: 20 }}><Spin description="读取观看历史…" /></div>
+          : failed ? <div style={{ padding: 20 }}>无法读取记录 <Button onClick={onRetry}>重试</Button></div>
+          : historyList.length > 0 ? (
+          historyList.map((item) => (
+            <a
+              key={item.id}
               className={styles.historyItem}
-              onClick={() => onSelect(item.link)}
-              style={{ cursor: "pointer" }}
+              href={item.link}
+              onClick={(event) => {
+                if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                  event.preventDefault();
+                  onSelect(item.link);
+                }
+              }}
             >
               <span className={styles.filmTitle}>{item.name}</span>
               <span className={styles.episode}>{item.episode}</span>
-            </div>
+            </a>
           ))
         ) : (
           <div style={{ padding: "20px 0" }}>

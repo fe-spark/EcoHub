@@ -10,7 +10,6 @@ import {
   Button,
   Space,
   Dropdown,
-  Tag,
   Drawer,
   Grid,
   Alert,
@@ -20,7 +19,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   LogoutOutlined,
-  UserOutlined,
+  HomeOutlined,
   BgColorsOutlined,
   SunOutlined,
   MoonOutlined,
@@ -41,6 +40,8 @@ import { ManagePrimaryProvider } from "@/lib/manage-primary";
 import PrimarySelector from "./primary-selector";
 import ManageTour, { replayManageTour } from "@/app/manage/components/manage-tour";
 import SiderVersion from "@/app/manage/components/sider-version";
+import { HeaderAccountDropdown } from "@/components/common/HeaderAccountDropdown";
+import { ViewerDevices } from "@/components/common/ViewerDevices";
 import {
   menuItems,
   resolveMenuKey,
@@ -70,6 +71,7 @@ function ManageLayoutInner({
   const { config: siteInfo } = useSiteConfig();
   const { mode, setMode } = useThemeMode();
   const [userInfo, setUserInfo] = useState<any>(null);
+  const [showDevices, setShowDevices] = useState(false);
   const [notices, setNotices] = useState<AdminNotice[]>([]);
   const screens = useBreakpoint();
   const [mounted, setMounted] = useState(false);
@@ -303,9 +305,20 @@ function ManageLayoutInner({
               </Button>
             </Dropdown>
             {userInfo && (
-              <Dropdown
+              <HeaderAccountDropdown name={userInfo.nickName || userInfo.userName} avatar={userInfo.avatar}
                 menu={{
                   items: [
+                    {
+                      key: "home",
+                      icon: <HomeOutlined />,
+                      label: "回到前台",
+                      onClick: () => router.push("/"),
+                    },
+                    {
+                      key: "devices",
+                      label: "登录设备",
+                      onClick: () => setShowDevices(true),
+                    },
                     {
                       key: "tour",
                       icon: <QuestionCircleOutlined />,
@@ -320,30 +333,9 @@ function ManageLayoutInner({
                     },
                   ],
                 }}
-                placement="bottomRight"
-                arrow
-              >
-                <div className={styles.userTrigger}>
-                  <Space size="small">
-                    <Avatar
-                      src={
-                        userInfo.avatar?.trim() && userInfo.avatar !== "empty"
-                          ? userInfo.avatar.trim()
-                          : null
-                      }
-                      icon={<UserOutlined />}
-                      style={{ backgroundColor: "#1890ff" }}
-                    />
-                    <span className={styles.userName}>
-                      {userInfo.nickName || userInfo.userName}
-                    </span>
-                    {!isMobile && userInfo.canWrite === false && (
-                      <Tag color="blue">访客只读</Tag>
-                    )}
-                  </Space>
-                </div>
-              </Dropdown>
+              />
             )}
+            {showDevices && userInfo && <ViewerDevices account={userInfo} onClose={() => setShowDevices(false)} />}
           </Space>
         </Header>
         <Content

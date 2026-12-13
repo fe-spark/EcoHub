@@ -55,7 +55,7 @@ func setupUserServiceTestDB(t *testing.T) (*gorm.DB, *miniredis.Miniredis) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.User{}); err != nil {
+	if err := gdb.AutoMigrate(&model.User{}, &model.ViewerSettings{}); err != nil {
 		t.Fatalf("migrate schema: %v", err)
 	}
 	db.Mdb = gdb
@@ -73,9 +73,10 @@ func TestUserService_TokenLifecycleOnUpdateAndLogout(t *testing.T) {
 	gdb, mr := setupUserServiceTestDB(t)
 	defer mr.Close()
 
+	oldPwd := "oldpassword"
 	u := model.User{
 		UserName: "test_admin",
-		Password: "oldpassword",
+		Password: utils.PasswordEncrypt(oldPwd, "randomsalt"),
 		Salt:     "randomsalt",
 		Status:   0,
 		Role:     model.UserRoleAdmin,
@@ -110,8 +111,9 @@ func TestUserService_TokenLifecycleOnUpdateAndLogout(t *testing.T) {
 	db.Rdb = nil
 	blockedPwd := "should-not-apply"
 	if err := UserSvc.UpdateUser(u.ID, u.Role, model.UserUpdatePayload{
-		ID:       u.ID,
-		Password: &blockedPwd,
+		ID:          u.ID,
+		Password:    &blockedPwd,
+		OldPassword: &oldPwd,
 	}); err == nil {
 		t.Fatal("expected password update to fail when token store is unavailable")
 	}
@@ -120,7 +122,7 @@ func TestUserService_TokenLifecycleOnUpdateAndLogout(t *testing.T) {
 	if err := gdb.First(&stored, u.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if stored.Password != "oldpassword" {
+	if stored.Password != u.Password {
 		t.Fatalf("password changed despite token clear failure: %q", stored.Password)
 	}
 	if status, err := CheckUserToken(u.ID, u.Role, "initial_token"); err != nil || status != TokenValid {
@@ -130,8 +132,9 @@ func TestUserService_TokenLifecycleOnUpdateAndLogout(t *testing.T) {
 	// 3. 修改密码，必须清除 Token（强制全设备重新登录）
 	newPwd := "newpassword123"
 	err = UserSvc.UpdateUser(u.ID, u.Role, model.UserUpdatePayload{
-		ID:       u.ID,
-		Password: &newPwd,
+		ID:          u.ID,
+		Password:    &newPwd,
+		OldPassword: &oldPwd,
 	})
 	if err != nil {
 		t.Fatalf("update password: %v", err)
@@ -169,10 +172,11 @@ func TestUserService_BuiltinAdminPasswordProtection(t *testing.T) {
 	_ = gdb.AutoMigrate(&model.User{})
 	db.Mdb = gdb
 
+	oldPwd := "rootpassword"
 	root := model.User{
 		Model:    gorm.Model{ID: config.UserIdInitialVal},
 		UserName: "admin",
-		Password: "rootpassword",
+		Password: utils.PasswordEncrypt(oldPwd, "rootsalt"),
 		Salt:     "rootsalt",
 		Role:     model.UserRoleAdmin,
 		Status:   0,
@@ -188,10 +192,20 @@ func TestUserService_BuiltinAdminPasswordProtection(t *testing.T) {
 		t.Fatalf("expected error on another admin modifying root password, got: %v", err)
 	}
 
-	err = UserSvc.UpdateUser(config.UserIdInitialVal, model.UserRoleAdmin, model.UserUpdatePayload{
+	rootUpdate := model.UserUpdatePayload{
 		ID:       config.UserIdInitialVal,
 		Password: &newPwd,
-	})
+	}
+	if err := UserSvc.UpdateUser(root.ID, root.Role, rootUpdate); err == nil || !strings.Contains(err.Error(), "必须提供原密码") {
+		t.Fatalf("expected missing old password to be rejected, got: %v", err)
+	}
+	wrong := "incorrect"
+	rootUpdate.OldPassword = &wrong
+	if err := UserSvc.UpdateUser(root.ID, root.Role, rootUpdate); err == nil || !strings.Contains(err.Error(), "原密码校验失败") {
+		t.Fatalf("expected incorrect old password to be rejected, got: %v", err)
+	}
+	rootUpdate.OldPassword = &oldPwd
+	err = UserSvc.UpdateUser(root.ID, root.Role, rootUpdate)
 	if err != nil {
 		t.Fatalf("expected root admin self password update to succeed, got: %v", err)
 	}
@@ -200,7 +214,7 @@ func TestUserService_BuiltinAdminPasswordProtection(t *testing.T) {
 	if err := gdb.First(&stored, config.UserIdInitialVal).Error; err != nil {
 		t.Fatalf("query updated user: %v", err)
 	}
-	if stored.Password == "rootpassword" || stored.Password == "" {
+	if stored.Password == root.Password || stored.Password == "" {
 		t.Fatalf("password should be updated and hashed, got %q", stored.Password)
 	}
 	if stored.Salt == "rootsalt" || stored.Salt == "" {
@@ -211,6 +225,73 @@ func TestUserService_BuiltinAdminPasswordProtection(t *testing.T) {
 	}
 	if status, err := CheckUserToken(config.UserIdInitialVal, model.UserRoleAdmin, "any-token"); err != nil || status != TokenMissing {
 		t.Fatalf("token should be cleared after password change, got status=%v err=%v", status, err)
+	}
+}
+
+func TestViewerPasswordChangeLeavesDatabaseUnchangedIfSessionsCannotBeCleared(t *testing.T) {
+	origDB, origRedis := db.Mdb, db.Rdb
+	conn, redis := setupUserServiceTestDB(t)
+	t.Cleanup(func() { redis.Close(); db.Mdb, db.Rdb = origDB, origRedis })
+	oldPassword, newPassword := "original-password", "revised-password"
+	u := model.User{
+		UserName: "password-owner", Role: model.UserRoleViewer, Salt: "test-salt",
+		Password: utils.PasswordEncrypt(oldPassword, "test-salt"),
+	}
+	if err := conn.Create(&u).Error; err != nil {
+		t.Fatal(err)
+	}
+	activeRedis := db.Rdb
+	if err := SaveUserToken("old-session", u.ID, u.Role); err != nil {
+		t.Fatal(err)
+	}
+	db.Rdb = nil
+	change := model.UserUpdatePayload{Password: &newPassword, OldPassword: &oldPassword}
+	err := UserSvc.UpdateProfile(u.ID, change)
+	db.Rdb = activeRedis
+	if err == nil || !UserSvc.VerifyUserPassword(u.ID, oldPassword) {
+		t.Fatal("password must remain unchanged if the sessions cannot be revoked")
+	}
+	if err := UserSvc.UpdateProfile(u.ID, change); err != nil || !UserSvc.VerifyUserPassword(u.ID, newPassword) {
+		t.Fatalf("retry must update the password: %v", err)
+	}
+	if status, err := CheckUserToken(u.ID, u.Role, "old-session"); err != nil || status != TokenMissing {
+		t.Fatalf("old session must be gone after a successful change: status=%v err=%v", status, err)
+	}
+}
+
+func TestManageOtherAdminBoundaries(t *testing.T) {
+	origDB, origRedis := db.Mdb, db.Rdb
+	conn, redis := setupUserServiceTestDB(t)
+	t.Cleanup(func() { redis.Close(); db.Mdb, db.Rdb = origDB, origRedis })
+	password := "original-password"
+	root := model.User{Model: gorm.Model{ID: config.UserIdInitialVal}, UserName: "root", Role: model.UserRoleAdmin}
+	admin := model.User{Model: gorm.Model{ID: root.ID + 1}, UserName: "admin", Role: model.UserRoleAdmin}
+	normal := model.User{Model: gorm.Model{ID: root.ID + 2}, UserName: "viewer", Role: model.UserRoleViewer}
+	for _, row := range []*model.User{&root, &admin, &normal} {
+		row.Salt, row.Password = "test-salt", utils.PasswordEncrypt(password, "test-salt")
+		if err := conn.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	email, disabled, limit, adminRole := "owner@example.test", 1, 2, model.UserRoleAdmin
+	for _, change := range []model.UserUpdatePayload{
+		{ID: root.ID, Email: &email},
+		{ID: root.ID, DeviceLimit: &limit},
+		{ID: root.ID, Status: &disabled},
+		{ID: normal.ID, Role: &adminRole},
+	} {
+		if err := UserSvc.UpdateUser(admin.ID, admin.Role, change); err == nil {
+			t.Fatalf("administrator unexpectedly allowed to make protected change to user %d", change.ID)
+		}
+	}
+	if err := UserSvc.UpdateUser(root.ID, root.Role, model.UserUpdatePayload{ID: root.ID, Email: &email}); err == nil {
+		t.Fatal("changing the root login email requires its original password")
+	}
+	if err := UserSvc.UpdateUser(root.ID, root.Role, model.UserUpdatePayload{ID: root.ID, Email: &email, OldPassword: &password}); err != nil {
+		t.Fatal(err)
+	}
+	if err := UserSvc.UpdateUser(admin.ID, admin.Role, model.UserUpdatePayload{ID: normal.ID, DeviceLimit: &limit}); err != nil {
+		t.Fatalf("administrator should still manage ordinary users: %v", err)
 	}
 }
 
@@ -304,23 +385,18 @@ func TestUpdateProfile_WhitespacePasswordDoesNotBypassOldPassword(t *testing.T) 
 	_ = gdb.AutoMigrate(&model.User{})
 	db.Mdb = gdb
 
+	spacePwd := "  secret  "
 	u := model.User{
 		Model:    gorm.Model{ID: 10002},
 		UserName: "alice",
 		Role:     model.UserRoleAdmin,
 		Status:   0,
+		Salt:     "test-salt",
+		Password: utils.PasswordEncrypt(spacePwd, "test-salt"),
 	}
 	if err := gdb.Create(&u).Error; err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	spacePwd := "  secret  "
-	if err := UserSvc.UpdateUser(config.UserIdInitialVal, model.UserRoleAdmin, model.UserUpdatePayload{
-		ID:       u.ID,
-		Password: &spacePwd,
-	}); err != nil {
-		t.Fatalf("seed space password: %v", err)
-	}
-
 	// 纯空白新密码未提供旧密码时不得跳过校验
 	onlySpaces := "   "
 	if err := UserSvc.UpdateProfile(u.ID, model.UserUpdatePayload{

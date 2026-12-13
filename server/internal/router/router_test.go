@@ -92,10 +92,10 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 		return w
 	}
 
-	// 1. /api/manage/spider/clear/stats allows any authenticated manage user (non-admin)
+	// 1. /api/manage/spider/clear/stats requires administrator access
 	wNormalStats := performReq(http.MethodGet, "/api/manage/spider/clear/stats", normalToken)
-	if wNormalStats.Code == http.StatusForbidden || wNormalStats.Code == http.StatusUnauthorized {
-		t.Errorf("GET /api/manage/spider/clear/stats should allow normal user, got %d", wNormalStats.Code)
+	if wNormalStats.Code != http.StatusForbidden {
+		t.Errorf("GET /api/manage/spider/clear/stats should forbid legacy normal user, got %d", wNormalStats.Code)
 	}
 
 	// 2. Destructive /api/manage/spider/clear MUST forbid non-admin
@@ -165,10 +165,10 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 		t.Errorf("GET /api/manage/system/logs/delta should allow admin, got %d", wAdminLogsDelta.Code)
 	}
 
-	// 9. Notify routes: GET config allows normal manage user, POST update/test forbids non-admin
+	// 9. Notify routes: all notification configuration routes require an administrator
 	wNormalNotifyGet := performReq(http.MethodGet, "/api/manage/notify/config", normalToken)
-	if wNormalNotifyGet.Code == http.StatusForbidden || wNormalNotifyGet.Code == http.StatusUnauthorized {
-		t.Errorf("GET /api/manage/notify/config should allow normal manage user, got %d", wNormalNotifyGet.Code)
+	if wNormalNotifyGet.Code != http.StatusForbidden {
+		t.Errorf("GET /api/manage/notify/config should forbid legacy normal user, got %d", wNormalNotifyGet.Code)
 	}
 	wNormalNotifyUpdate := performReq(http.MethodPost, "/api/manage/notify/config", normalToken)
 	if wNormalNotifyUpdate.Code != http.StatusForbidden {
@@ -179,46 +179,46 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 		t.Errorf("POST /api/manage/notify/config/test should forbid normal user, got %d", wNormalNotifyTest.Code)
 	}
 
-	// 10. Operational routes: normal user CAN operate film/collect/tmdb/banner, but system config is admin-only
+	// 10. Operational routes: legacy normal users cannot operate the backend
 	wNormalBasicConfig := performReq(http.MethodPost, "/api/manage/config/basic", normalToken)
 	if wNormalBasicConfig.Code != http.StatusForbidden {
 		t.Errorf("POST /api/manage/config/basic should forbid normal user, got %d", wNormalBasicConfig.Code)
 	}
 	wNormalFilmDelete := performReq(http.MethodPost, "/api/manage/film/delete", normalToken)
-	if wNormalFilmDelete.Code == http.StatusForbidden {
-		t.Errorf("POST /api/manage/film/delete should allow normal user, got %d", wNormalFilmDelete.Code)
+	if wNormalFilmDelete.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/film/delete should forbid legacy normal user, got %d", wNormalFilmDelete.Code)
 	}
 	wNormalCollectSave := performReq(http.MethodPost, "/api/manage/collect/save", normalToken)
-	if wNormalCollectSave.Code == http.StatusForbidden {
-		t.Errorf("POST /api/manage/collect/save should allow normal user, got %d", wNormalCollectSave.Code)
+	if wNormalCollectSave.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/collect/save should forbid legacy normal user, got %d", wNormalCollectSave.Code)
 	}
 	wNormalTMDBApply := performReq(http.MethodPost, "/api/manage/tmdb/apply", normalToken)
-	if wNormalTMDBApply.Code == http.StatusForbidden {
-		t.Errorf("POST /api/manage/tmdb/apply should allow normal user, got %d", wNormalTMDBApply.Code)
+	if wNormalTMDBApply.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/tmdb/apply should forbid legacy normal user, got %d", wNormalTMDBApply.Code)
 	}
 	wNormalTVBoxGet := performReq(http.MethodGet, "/api/manage/tvbox/config", normalToken)
-	if wNormalTVBoxGet.Code == http.StatusForbidden || wNormalTVBoxGet.Code == http.StatusUnauthorized {
-		t.Errorf("GET /api/manage/tvbox/config should allow normal user, got %d", wNormalTVBoxGet.Code)
+	if wNormalTVBoxGet.Code != http.StatusForbidden {
+		t.Errorf("GET /api/manage/tvbox/config should forbid legacy normal user, got %d", wNormalTVBoxGet.Code)
 	}
 	wNormalTVBoxPost := performReq(http.MethodPost, "/api/manage/tvbox/config", normalToken)
-	if wNormalTVBoxPost.Code == http.StatusForbidden || wNormalTVBoxPost.Code == http.StatusUnauthorized {
-		t.Errorf("POST /api/manage/tvbox/config should allow normal user, got %d", wNormalTVBoxPost.Code)
+	if wNormalTVBoxPost.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/tvbox/config should forbid legacy normal user, got %d", wNormalTVBoxPost.Code)
 	}
-	// 11. Profile endpoint allows normal authenticated user (not 403)
+	// 11. The backend profile route requires an administrator
 	wNormalUserProfile := performReq(http.MethodPost, "/api/manage/user/profile", normalToken)
-	if wNormalUserProfile.Code == http.StatusForbidden || wNormalUserProfile.Code == http.StatusUnauthorized {
-		t.Errorf("POST /api/manage/user/profile should allow normal user, got %d", wNormalUserProfile.Code)
+	if wNormalUserProfile.Code != http.StatusForbidden {
+		t.Errorf("POST /api/manage/user/profile should forbid legacy normal user, got %d", wNormalUserProfile.Code)
 	}
 
-	// 12. Visitor (read-only) MUST be forbidden on all mutating routes
+	// 12. Legacy visitors cannot read or mutate backend data
 	visitorUserID := uint(20003)
 	visitorToken, _ := utils.GenToken(visitorUserID, "guest", model.UserRoleVisitor)
 	_ = user.SaveUserToken(visitorToken, visitorUserID, model.UserRoleVisitor)
 	gdb.Create(&model.User{Model: gorm.Model{ID: visitorUserID}, Role: model.UserRoleVisitor, Status: 0})
 
 	wVisitorTVBoxGet := performReq(http.MethodGet, "/api/manage/tvbox/config", visitorToken)
-	if wVisitorTVBoxGet.Code == http.StatusForbidden || wVisitorTVBoxGet.Code == http.StatusUnauthorized {
-		t.Errorf("GET /api/manage/tvbox/config should allow visitor read, got %d", wVisitorTVBoxGet.Code)
+	if wVisitorTVBoxGet.Code != http.StatusForbidden {
+		t.Errorf("GET /api/manage/tvbox/config should forbid legacy visitor read, got %d", wVisitorTVBoxGet.Code)
 	}
 	wVisitorTVBoxPost := performReq(http.MethodPost, "/api/manage/tvbox/config", visitorToken)
 	if wVisitorTVBoxPost.Code != http.StatusForbidden {

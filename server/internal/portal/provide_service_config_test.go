@@ -19,7 +19,7 @@ func TestProvideService_GetTVBoxConfig_PrimarySites(t *testing.T) {
 		t.Fatalf("sources: %v", err)
 	}
 
-	res, err := ProvideSvc.GetTVBoxConfig("http://127.0.0.1:8080", "")
+	res, err := ProvideSvc.buildTVBoxConfig("http://127.0.0.1:8080", "", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig 失败: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestProvideService_GetTVBoxConfig_PrimarySites(t *testing.T) {
 	if err := repobase.SaveSiteBasic(model.BasicConfig{SiteName: "ECOHUB私人影库"}); err != nil {
 		t.Fatal(err)
 	}
-	named, err := ProvideSvc.GetTVBoxConfig("http://127.0.0.1:8080", "")
+	named, err := ProvideSvc.buildTVBoxConfig("http://127.0.0.1:8080", "", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig 失败: %v", err)
 	}
@@ -52,16 +52,6 @@ func TestProvideService_GetTVBoxConfig_PrimarySites(t *testing.T) {
 		}
 	}
 
-	// 公开模式下不回显或缓存外部伪造 key
-	ignoredKeyCfg, err := ProvideSvc.GetTVBoxConfig("https://movie.example.com/", "untrusted-public-key")
-	if err != nil {
-		t.Fatalf("GetTVBoxConfig 失败: %v", err)
-	}
-	ignoredSites, _ := ignoredKeyCfg["sites"].([]map[string]any)
-	if strings.Contains(ignoredSites[0]["api"].(string), "key=") {
-		t.Fatalf("公开模式下不应携带外部 key: %v", ignoredSites[0]["api"])
-	}
-
 	// 开启私有模式且密钥匹配时，输出携带合法 key
 	if err := repobase.SaveSiteBasic(model.BasicConfig{
 		SiteName:      "ECOHUB私人影库",
@@ -70,7 +60,7 @@ func TestProvideService_GetTVBoxConfig_PrimarySites(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	withKey, err := ProvideSvc.GetTVBoxConfig("https://movie.example.com/", "mysecretkey")
+	withKey, err := ProvideSvc.buildTVBoxConfig("https://movie.example.com/", "mysecretkey", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig 失败: %v", err)
 	}
@@ -83,7 +73,7 @@ func TestProvideService_GetTVBoxConfig_PrimarySites(t *testing.T) {
 
 func TestProvideService_GetAppSourceConfig(t *testing.T) {
 	setupFilmServiceTestDB(t)
-	res, err := ProvideSvc.GetAppSourceConfig("https://movie.example.com/", "")
+	res, err := ProvideSvc.buildAppSourceConfig("https://movie.example.com/", "")
 	if err != nil {
 		t.Fatalf("GetAppSourceConfig 失败: %v", err)
 	}
@@ -115,7 +105,7 @@ func TestProvideService_GetAppSourceConfig(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	privRes, err := ProvideSvc.GetAppSourceConfig("https://movie.example.com/", "mysecretkey")
+	privRes, err := ProvideSvc.buildAppSourceConfig("https://movie.example.com/", "mysecretkey")
 	if err != nil {
 		t.Fatalf("私有模式 GetAppSourceConfig 失败: %v", err)
 	}

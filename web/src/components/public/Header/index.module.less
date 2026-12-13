@@ -466,6 +466,14 @@ html[data-theme="light"] .headerWrap {
 
 // History & Overlays
 .historyWrapper { position: relative; }
+
+.actions .loginBtn {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+
 .historyPanel {
   position: absolute;
   top: calc(100% + 12px);
@@ -493,7 +501,6 @@ html[data-theme="light"] .headerWrap {
   border-bottom: 1px solid var(--public-border-1);
   .icon { font-size: 18px; color: var(--primary-color); }
   .title { flex: 1; font-weight: 700; font-size: 15px; color: var(--public-text-1); }
-  .clear { cursor: pointer; font-size: 16px; color: var(--public-text-6); transition: all 0.2s; &:hover { color: #ff4d4f; } }
 }
 
 .historyList {
@@ -509,6 +516,7 @@ html[data-theme="light"] .headerWrap {
   gap: 4px;
   transition: all 0.2s;
   cursor: pointer;
+  text-decoration: none;
   &:hover { background: rgba(var(--primary-color-rgb), 0.05); .filmTitle { color: var(--primary-color); } }
   .filmTitle { font-size: 14px; font-weight: 600; color: var(--public-text-2); }
   .episode { font-size: 11px; color: var(--public-text-5); }
@@ -599,6 +607,11 @@ html[data-theme="light"] .headerWrap {
   .historyWrapper {
     position: static;
   }
+
+  .signedInHistory {
+    display: none;
+  }
+
   .historyPanel {
     position: fixed;
     top: 64px;

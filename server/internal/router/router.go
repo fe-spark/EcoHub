@@ -71,9 +71,29 @@ func SetupRouter() *gin.Engine {
 	api.POST(`/login`, user.UserHd.Login)
 	api.POST(`/logout`, middleware.AuthToken(), user.UserHd.Logout)
 
+	api.GET("/register/config", user.UserHd.RegistrationMode)
+	api.POST("/register", user.UserHd.Register)
+	account := api.Group("/account", middleware.AuthToken(), middleware.PersonalAccountAccess())
+	account.GET("/info", user.UserHd.UserInfo)
+	account.POST("/profile", user.UserHd.ViewerProfile)
+	account.POST("/avatar", user.UserHd.UploadAvatar)
+	account.GET("/subscription", user.UserHd.OwnSubscription)
+	account.POST("/history/remove", user.UserHd.RemoveLibraryItems)
+	account.POST("/favorites/remove", user.UserHd.RemoveLibraryItems)
+	account.GET("/devices", user.UserHd.ViewerDevices)
+	account.DELETE("/devices/:id", user.UserHd.RemoveViewerDevice)
+	account.GET("/history", user.UserHd.WatchHistory)
+	account.PUT("/history/:mid", user.UserHd.SaveWatchProgress)
+	account.DELETE("/history/:mid", user.UserHd.RemoveWatchProgress)
+	account.DELETE("/history", user.UserHd.ClearWatchHistory)
+	account.GET("/favorites", user.UserHd.Favorites)
+	account.PUT("/favorites/:mid", user.UserHd.AddFavorite)
+	account.DELETE("/favorites/:mid", user.UserHd.RemoveFavorite)
+
 	// 前台业务接口，开启私有化模式时需携带有效登录态
 	frontApi := api.Group("/", middleware.PrivateAccessGuard())
 	{
+		frontApi.GET("/profile-avatar/:id/:revision", user.UserHd.ServeAvatar)
 		frontApi.GET(`/home`, portal.IndexHd.Index)
 		frontApi.GET(`/daily-updates`, portal.IndexHd.DailyUpdates)
 		frontApi.GET(`/categories`, portal.IndexHd.CategoriesInfo)
@@ -91,7 +111,7 @@ func SetupRouter() *gin.Engine {
 	}
 
 	manageRoute := api.Group(`/manage`)
-	manageRoute.Use(middleware.AuthToken(), middleware.WriteAccess())
+	manageRoute.Use(middleware.AuthToken(), middleware.ManageAccess(), middleware.WriteAccess())
 	{
 		manageRoute.GET(`/index`, admin.ManageHd.ManageIndex)
 		manageRoute.GET(`/version`, admin.ManageHd.AppVersion)
@@ -187,6 +207,24 @@ func SetupRouter() *gin.Engine {
 			mappingRoute.POST(`/rule/delete`, mapping.MappingHd.MappingRuleDelete)
 			mappingRoute.POST(`/rule/reload`, mapping.MappingHd.MappingRuleReload)
 		}
+
+		viewerAdmin := manageRoute.Group("/viewer", middleware.AdminAccess())
+		viewerAdmin.GET("/devices/:id", user.UserHd.ManagedDevices)
+		viewerAdmin.GET("/retention", user.UserHd.Retention)
+		viewerAdmin.PUT("/retention", user.UserHd.SaveRetention)
+		viewerAdmin.POST("/retention/cleanup", user.UserHd.Cleanup)
+		viewerAdmin.GET("/settings", user.UserHd.ViewerSettings)
+		viewerAdmin.PUT("/settings", user.UserHd.SaveViewerSettings)
+		viewerAdmin.GET("/invites", user.UserHd.ViewerInvites)
+		viewerAdmin.GET("/invites/:id/code", user.UserHd.ViewerInviteCode)
+		viewerAdmin.POST("/invites", user.UserHd.CreateViewerInvite)
+		viewerAdmin.DELETE("/invites/:id", user.UserHd.DeleteViewerInvite)
+		viewerAdmin.PUT("/subscription-policy", user.UserHd.SubscriptionPolicy)
+		viewerAdmin.POST("/subscriptions/:id/renew", user.UserHd.RenewSubscription)
+		viewerAdmin.GET("/subscriptions/:id", user.UserHd.ViewerSubscription)
+		viewerAdmin.PUT("/subscriptions/:id", user.UserHd.IssueViewerSubscription)
+		viewerAdmin.DELETE("/subscriptions/:id", user.UserHd.RevokeViewerSubscription)
+		viewerAdmin.POST("/registrations/:id/review", user.UserHd.ReviewViewerRegistration)
 
 		// 用户相关
 		userRoute := manageRoute.Group(`/user`)

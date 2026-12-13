@@ -284,12 +284,14 @@ export default function ManageTour({
   }, []);
 
   useEffect(() => {
-    if (!permissionReady || !canWrite || readDone()) {
+    if (!permissionReady || !canWrite || pathname !== GUIDE_STEPS[0].route || readDone()) {
       return;
     }
-    const timer = window.setTimeout(() => showStep(0), 400);
+    const timer = window.setTimeout(() => {
+      if (pathnameRef.current === GUIDE_STEPS[0].route) showStep(0);
+    }, 400);
     return () => window.clearTimeout(timer);
-  }, [canWrite, permissionReady, showStep]);
+  }, [canWrite, pathname, permissionReady, showStep]);
 
   useEffect(() => {
     if (!open || (!step?.requireClick && !step?.submitClick)) {

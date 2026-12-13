@@ -64,7 +64,7 @@ func TestProvideService_GetTVBoxConfig_PerPrimarySourceIsolation(t *testing.T) {
 	}
 
 	// 1. 当前主站 src_a：应返回 src_a 的配置
-	resA, err := ProvideSvc.GetTVBoxConfig("https://hub.example/", "")
+	resA, err := ProvideSvc.buildTVBoxConfig("https://hub.example/", "", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig A: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestProvideService_GetTVBoxConfig_PerPrimarySourceIsolation(t *testing.T) {
 	if err := sourcecatalog.SetPrimarySourceID("src_b"); err != nil {
 		t.Fatalf("SetPrimarySourceID src_b: %v", err)
 	}
-	resB, err := ProvideSvc.GetTVBoxConfig("https://hub.example/", "")
+	resB, err := ProvideSvc.buildTVBoxConfig("https://hub.example/", "", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig B: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestProvideService_GetTVBoxConfig_PerPrimarySourceIsolation(t *testing.T) {
 	if err := sourcecatalog.SetPrimarySourceID("src_a"); err != nil {
 		t.Fatalf("SetPrimarySourceID src_a back: %v", err)
 	}
-	resABack, err := ProvideSvc.GetTVBoxConfig("https://hub.example/", "")
+	resABack, err := ProvideSvc.buildTVBoxConfig("https://hub.example/", "", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig A back: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestProvideService_GetTVBoxConfig_InjectsLivesWhenEnabled(t *testing.T) {
 	}
 
 	// 无直播源时不下发 lives
-	cfgWithoutLive, err := ProvideSvc.GetTVBoxConfig("https://hub.example", "secret123")
+	cfgWithoutLive, err := ProvideSvc.buildTVBoxConfig("https://hub.example", "secret123", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig without live: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestProvideService_GetTVBoxConfig_InjectsLivesWhenEnabled(t *testing.T) {
 		t.Fatalf("SaveSiteBasic: %v", err)
 	}
 
-	cfgWithLive, err := ProvideSvc.GetTVBoxConfig("https://hub.example", "secret123")
+	cfgWithLive, err := ProvideSvc.buildTVBoxConfig("https://hub.example", "secret123", model.SubscriptionLegacy)
 	if err != nil {
 		t.Fatalf("GetTVBoxConfig with live: %v", err)
 	}

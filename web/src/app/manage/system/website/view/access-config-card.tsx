@@ -6,6 +6,7 @@ import {
   Card,
   Flex,
   Input,
+  Select,
   Space,
   Spin,
   Switch,
@@ -17,6 +18,7 @@ import {
 } from "@ant-design/icons";
 import type { ConfigCardHandle } from "./types";
 import { ConfigLoadErrorAlert, useSiteConfigCard } from "./use-config-card";
+import { resolveSubscriptionMode, type SubscriptionMode, type SubscriptionModeConfig } from "@/lib/subscription-mode";
 import styles from "./access-config-card.module.less";
 
 function generateRandomKey(length: number = 16): string {
@@ -41,6 +43,7 @@ export interface AccessConfigPayload {
   hint: string;
   privateAccess: boolean;
   provideKey: string;
+  subscriptionMode: SubscriptionMode;
 }
 
 const DEFAULT_ACCESS_CONFIG: AccessConfigPayload = {
@@ -48,6 +51,7 @@ const DEFAULT_ACCESS_CONFIG: AccessConfigPayload = {
   hint: "网站升级中, 暂时无法访问 !!!",
   privateAccess: false,
   provideKey: "",
+  subscriptionMode: "legacy",
 };
 
 const MAX_HINT_LEN = 256;
@@ -55,13 +59,14 @@ const MIN_PROVIDE_KEY_LEN = 8;
 const MAX_PROVIDE_KEY_LEN = 64;
 
 function normalizeAccessConfig(
-  raw?: Partial<AccessConfigPayload> | null,
+  raw?: (Partial<AccessConfigPayload> & SubscriptionModeConfig) | null,
 ): AccessConfigPayload {
   return {
     state: raw?.state === undefined ? true : Boolean(raw.state),
     hint: String(raw?.hint ?? "").trim() || DEFAULT_ACCESS_CONFIG.hint,
     privateAccess: Boolean(raw?.privateAccess),
     provideKey: String(raw?.provideKey ?? "").trim(),
+    subscriptionMode: resolveSubscriptionMode(raw),
   };
 }
 
@@ -101,11 +106,11 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
         isDirty: () => hasDirty,
         validate: () => {
           const trimmedKey = draft.provideKey.trim();
-          if (draft.privateAccess && !trimmedKey) {
+          if (draft.privateAccess && draft.subscriptionMode === "legacy" && !trimmedKey) {
             message.error("开启私有化访问时，订阅密钥不能为空");
             return false;
           }
-          if (draft.privateAccess && trimmedKey.length < MIN_PROVIDE_KEY_LEN) {
+          if (draft.privateAccess && draft.subscriptionMode === "legacy" && trimmedKey.length < MIN_PROVIDE_KEY_LEN) {
             message.error(`开启私有化访问时，订阅密钥长度不能少于 ${MIN_PROVIDE_KEY_LEN} 位`);
             return false;
           }
@@ -114,7 +119,7 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
         save: () => save(),
         discard,
       }),
-      [hasDirty, draft.privateAccess, draft.provideKey, save, discard, message],
+      [hasDirty, draft.privateAccess, draft.subscriptionMode, draft.provideKey, save, discard, message],
     );
 
     const currentValues = draft;
@@ -198,7 +203,7 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
                   setIsTouched(true);
                   setDraft((prev) => {
                     let provideKey = prev.provideKey;
-                    if (privateAccess && !provideKey.trim()) {
+                    if (privateAccess && prev.subscriptionMode === "legacy" && !provideKey.trim()) {
                       provideKey = generateRandomKey(16);
                     }
                     return { ...prev, privateAccess, provideKey };
@@ -207,8 +212,37 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
               />
             </Flex>
 
-            {/* 订阅密钥 */}
-            {currentValues.privateAccess && (
+            <div className={styles.field}>
+              <Typography.Text id="subscription-mode-label" strong>第三方订阅</Typography.Text>
+              <Select<SubscriptionMode>
+                aria-labelledby="subscription-mode-label"
+                disabled={!editable}
+                value={currentValues.subscriptionMode}
+                options={[
+                  { value: "legacy", label: "站点共享订阅" },
+                  { value: "account", label: "仅账号专属订阅" },
+                  { value: "disabled", label: "关闭订阅" },
+                ]}
+                onChange={(subscriptionMode) => {
+                  setIsTouched(true);
+                  setDraft((prev) => ({
+                    ...prev,
+                    subscriptionMode,
+                    provideKey: subscriptionMode === "legacy" && prev.privateAccess && !prev.provideKey.trim()
+                      ? generateRandomKey() : prev.provideKey,
+                  }));
+                }}
+              />
+              <Typography.Text type="secondary">
+                {currentValues.subscriptionMode === "account"
+                  ? "在「用户账号」生成 TVBox、CMS 和直播专属链接。只通过本站接口供片，旧站点密钥和旧版 App 订阅停用。"
+                  : currentValues.subscriptionMode === "disabled"
+                    ? "保存后，第三方订阅接口与订阅密钥停用。"
+                    : "公开站点可直接订阅。开启私有化时，使用下方的站点订阅密钥。"}
+              </Typography.Text>
+            </div>
+
+            {currentValues.privateAccess && currentValues.subscriptionMode === "legacy" && (
               <div className={styles.field}>
                 <Flex justify="space-between" align="baseline">
                   <Typography.Text strong>

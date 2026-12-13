@@ -131,6 +131,13 @@ var migrations = []Migration{
 		Name:    "清理旧版本地访问统计表、旧配置与 Redis 统计缓存",
 		Run:     migrateDropLocalAnalytics,
 	},
+	{
+		Version: "20261211_viewer_roles_and_devices",
+		Name:    "合并旧观影角色并记录注册来源和登录设备上限",
+		Run:     migrateViewerAccounts,
+	},
+	{Version: "20261212_viewer_review_subscription", Name: "审核反馈与个人订阅", Run: func(gdb *gorm.DB) error { return gdb.AutoMigrate(&model.User{}, &model.ViewerSettings{}) }},
+	{Version: "20261213_viewer_retention", Name: "用户数据保留策略", Run: func(gdb *gorm.DB) error { return gdb.AutoMigrate(&model.User{}, &model.ViewerSettings{}) }},
 }
 
 func migrateBaseline(*gorm.DB) error {

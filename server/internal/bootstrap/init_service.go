@@ -46,6 +46,9 @@ func (s *InitService) DefaultDataInit() error {
 	}
 
 	if isNewDatabase {
+		if err := user.SeedRetentionDefaults(); err != nil {
+			return err
+		}
 		if err := repobase.AlignUserAutoIncrement(); err != nil {
 			return err
 		}
@@ -73,6 +76,9 @@ func (s *InitService) ReinitAfterReset() error {
 	repobase.ClearProvideNetworkConfigCache()
 	utils.ResetProxyTransports()
 	upgrade.TriggerReleasePoll()
+	if err := user.SeedRetentionDefaults(); err != nil {
+		return err
+	}
 	return s.seedRuntimeDefaults(true, false)
 }
 

@@ -263,12 +263,7 @@ export default function CategoryPageView({
             )}
           </>
         ) : isIndexNotReady ? (
-          <EmptyCollectGuide
-            compact
-            badgeText={`${categoryName} · 待采集`}
-            title="片库尚未同步"
-            description={`前往采集中心同步「${categoryName}」片源后即可浏览。`}
-          />
+          <EmptyCollectGuide categoryName={categoryName} />
         ) : (
           <div className={styles.emptyState}>
             <Empty description={`「${categoryName}」暂无影片`} />

@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 
 	"server/internal/config"
@@ -9,6 +10,22 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+const browserDeviceCookie = "ecohub_browser_device"
+
+var browserDevicePattern = regexp.MustCompile(`^[A-Za-z0-9]{32}$`)
+
+func BrowserDeviceID(c *gin.Context) (string, error) {
+	if id, _ := c.Cookie(browserDeviceCookie); browserDevicePattern.MatchString(id) {
+		return id, nil
+	}
+	return utils.RandomString(16)
+}
+
+func SetBrowserDeviceCookie(c *gin.Context, id string) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(browserDeviceCookie, id, 365*24*3600, "/", "", useSecureCookie(c), true)
+}
 
 func useSecureCookie(c *gin.Context) bool {
 	if c.Request.TLS != nil {

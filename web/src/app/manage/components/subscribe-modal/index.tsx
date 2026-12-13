@@ -7,6 +7,7 @@ import { ApiGet } from "@/lib/client-api";
 import { buildProvideSubscribeUrl, copyTextToClipboard, resolveProvideOrigin } from "@/lib/provide-url";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { useAppMessage } from "@/lib/useAppMessage";
+import {resolveSubscriptionMode,type SubscriptionModeConfig} from "@/lib/subscription-mode";
 import styles from "./index.module.less";
 
 interface SubscribeItem {
@@ -25,24 +26,25 @@ export interface SubscribeModalProps {
 export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
   const { config: publicConfig } = useSiteConfig();
   const { message } = useAppMessage();
-  const [adminConfig, setAdminConfig] = useState<{
+  const [adminConfig, setAdminConfig] = useState<SubscriptionModeConfig & {
     siteUrl?: string;
     provideKey?: string;
     privateAccess?: boolean;
   } | null>(null);
+  const [failed,setFailed]=useState(false);
   const [activeQrKey, setActiveQrKey] = useState<string | null>("client");
 
   // 后台工作台弹窗拉取具备管理员鉴权的 /manage/config/basic，以获取完整 provideKey
   useEffect(() => {
-    if (!open) return;
+    if (!open) {setFailed(false);setAdminConfig(null);return;}
     let active = true;
     ApiGet("/manage/config/basic")
       .then((resp) => {
         if (active && resp.code === 0 && resp.data) {
           setAdminConfig(resp.data);
-        }
+        } else if(active) setFailed(true);
       })
-      .catch(() => {});
+      .catch(() => {if(active)setFailed(true);});
     return () => {
       active = false;
     };
@@ -115,6 +117,17 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeQrKey],
   );
+  const mode=resolveSubscriptionMode(adminConfig ?? publicConfig);
+  if(!adminConfig || mode!=="legacy") {
+    const account=mode==="account";
+    return <Modal open={open} title="订阅地址" onCancel={onClose} footer={null}>
+      {!adminConfig ? <Typography.Text>{failed?"读取订阅设置失败，请关闭后重试":"正在确认订阅设置…"}</Typography.Text> :
+        <Space orientation="vertical">
+          <Typography.Text>{account?"本站使用账号专属链接，请在用户账号中选择订阅人。":"站点已关闭第三方订阅。"}</Typography.Text>
+          <Button type="primary" href={account?"/manage/system/users":"/manage/system/website"}>{account?"前往用户账号":"前往网站配置"}</Button>
+        </Space>}
+    </Modal>;
+  }
   const activeQrUrl = activeQrItem ? getUrl(activeQrItem) : "";
 
   return (

@@ -62,7 +62,7 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 		return
 	}
 	if !httpx.IsAdminRequest(c) {
-		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c, cfg.ProvideKey) {
+		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c, cfg.ProvideKey, cfg.SubscriptionMode() != model.SubscriptionLegacy) {
 			cfg = model.BasicConfig{
 				SiteName:      cfg.SiteName,
 				Logo:          cfg.Logo,
@@ -79,7 +79,10 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 		cfg.Danmaku.ApiURL = ""
 	}
 	cfg.Telemetry = analytics.PublicTelemetryConfig()
-	dto.Success(cfg, "网站基本信息获取成功", c)
+	dto.Success(struct {
+		model.BasicConfig
+		SubscriptionMode model.SubscriptionMode `json:"subscriptionMode"`
+	}{cfg, cfg.SubscriptionMode()}, "网站基本信息获取成功", c)
 }
 
 // UpdateSiteBasic 更新网站配置信息
@@ -136,12 +139,6 @@ func (h *ManageHandler) UpdateSiteAccess(c *gin.Context) {
 		dto.Failed(fmt.Sprint("请求参数异常: ", err), c)
 		return
 	}
-	cleanKey, err := model.ValidateProvideKey(ac.PrivateAccess, ac.ProvideKey)
-	if err != nil {
-		dto.Failed(err.Error(), c)
-		return
-	}
-	ac.ProvideKey = cleanKey
 	if err := ManageSvc.UpdateSiteAccessConfig(ac); err != nil {
 		dto.Failed(fmt.Sprint("访问控制配置更新失败: ", err), c)
 		return

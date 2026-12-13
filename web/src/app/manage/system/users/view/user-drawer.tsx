@@ -1,51 +1,43 @@
 "use client";
 
 import React, { useEffect } from "react";
-import { Drawer, Form, Input, Select, Space, Button, Flex } from "antd";
-import {
-  UserOutlined,
-  LockOutlined,
-  MailOutlined,
-  UserAddOutlined,
-} from "@ant-design/icons";
+import { Drawer, Form, Input, InputNumber, Select, Space, Button, Tag } from "antd";
+import { UserOutlined, LockOutlined, MailOutlined, UserAddOutlined } from "@ant-design/icons";
 
+import { Role, type AccountRow, type AccountForm } from "./account-types";
 const { Option } = Select;
 
 interface UserDrawerProps {
   open: boolean;
-  editingUser: any;
-  currentUser: any;
+  editingUser: AccountRow | null;
+  currentUser: AccountRow | null;
   loading: boolean;
-  onOk: (values: any) => Promise<void>;
+  onOk: (values: AccountForm) => Promise<void>;
   onCancel: () => void;
 }
 
-export function UserDrawer({
-  open,
-  editingUser,
-  currentUser,
-  loading,
-  onOk,
-  onCancel,
-}: UserDrawerProps) {
-  const [form] = Form.useForm();
+export function UserDrawer({ open, editingUser, currentUser, loading, onOk, onCancel }: UserDrawerProps) {
+  const [form] = Form.useForm<AccountForm>();
+  const password = Form.useWatch("password", form);
+  const role = Form.useWatch("role", form);
+  const email = Form.useWatch("email", form);
+  const canChangePassword = !editingUser?.builtin || editingUser.id === currentUser?.id;
+  const needsOldPassword = Boolean(editingUser && (editingUser.isAdmin || role === Role.Admin));
+  const updatingBuiltinEmail = Boolean(
+    editingUser?.builtin && email !== undefined && email.trim() !== (editingUser.email || ""),
+  );
 
   useEffect(() => {
     if (open) {
       form.resetFields();
       if (editingUser) {
-        const userNameVal =
-          editingUser.userName ??
-          editingUser.username ??
-          editingUser.user_name ??
-          "";
         form.setFieldsValue({
-          userName: userNameVal,
-          nickName: editingUser.nickName ?? editingUser.nickname ?? "",
+          userName: editingUser.userName,
+          nickName: editingUser.nickName ?? "",
           email: editingUser.email || "",
-          gender: editingUser.gender ?? 0,
-          role: editingUser.role ?? (editingUser.isAdmin ? 1 : editingUser.isVisitor ? 2 : 0),
+          role: editingUser.role ?? (editingUser.isAdmin ? Role.Admin : Role.Viewer),
           status: editingUser.status ?? 0,
+          deviceLimit: editingUser.deviceLimit ?? 4,
           password: "",
         });
       } else {
@@ -54,9 +46,9 @@ export function UserDrawer({
           password: "",
           nickName: "",
           email: "",
-          gender: 0,
-          role: 0,
+          role: Role.Viewer,
           status: 0,
+          deviceLimit: 4,
         });
       }
     }
@@ -64,8 +56,8 @@ export function UserDrawer({
 
   const handleOk = async () => {
     try {
-      const values = await form.validateFields();
-      await onOk(values);
+      const { confirmPassword: _confirmation, ...values } = await form.validateFields();
+      await onOk({ ...values, email: values.email?.trim() });
     } catch {
       // 验证未通过
     }
@@ -95,29 +87,59 @@ export function UserDrawer({
       }
     >
       <Form form={form} layout="vertical">
-        <Form.Item
-          name="userName"
-          label="用户名"
-          rules={[{ required: !editingUser, message: "请输入用户名" }]}
-        >
-          <Input
-            prefix={<UserOutlined />}
-            placeholder="登录账号"
-            disabled={!!editingUser}
-          />
+        <Form.Item name="userName" label="用户名" rules={[{ required: !editingUser, message: "请输入用户名" }]}>
+          <Input prefix={<UserOutlined />} placeholder="登录账号" disabled={!!editingUser} />
         </Form.Item>
 
-        <Form.Item
-          name="password"
-          label={editingUser ? "新密码（留空维持原密码）" : "登录密码"}
-          rules={[{ required: !editingUser, message: "请输入登录密码" }]}
-        >
-          <Input.Password prefix={<LockOutlined />} placeholder="请输入密码" />
-        </Form.Item>
+        {canChangePassword && (
+          <Form.Item
+            name="password"
+            label={editingUser ? "新密码（留空维持原密码）" : "登录密码"}
+            rules={[
+              { required: !editingUser, message: "请输入登录密码" },
+              { min: 8, message: "请输入至少 8 个字符的密码" },
+            ]}
+          >
+            <Input.Password prefix={<LockOutlined />} autoComplete="new-password" placeholder="请输入密码" />
+          </Form.Item>
+        )}
+
+        {canChangePassword && password && (
+          <>
+            <Form.Item
+              name="confirmPassword"
+              label="确认新密码"
+              dependencies={["password"]}
+              preserve={false}
+              rules={[
+                { required: true, message: "请再次输入新密码" },
+                ({ getFieldValue }) => ({
+                  validator: (_, value) =>
+                    !value || value === getFieldValue("password")
+                      ? Promise.resolve()
+                      : Promise.reject(new Error("两次输入的新密码不一致")),
+                }),
+              ]}
+            >
+              <Input.Password prefix={<LockOutlined />} autoComplete="new-password" />
+            </Form.Item>
+          </>
+        )}
 
         <Form.Item name="nickName" label="显示昵称">
           <Input placeholder="用户昵称" />
         </Form.Item>
+
+        {((needsOldPassword && password) || updatingBuiltinEmail) && (
+          <Form.Item
+            name="oldPassword"
+            label="该账号的原密码"
+            preserve={false}
+            rules={[{ required: true, message: "请输入该账号当前使用的密码" }]}
+          >
+            <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
+          </Form.Item>
+        )}
 
         <Form.Item
           name="email"
@@ -138,38 +160,35 @@ export function UserDrawer({
           <Input prefix={<MailOutlined />} placeholder="选填" />
         </Form.Item>
 
-        <Form.Item name="gender" label="性别" initialValue={0}>
-          <Select>
-            <Option value={0}>保密</Option>
-            <Option value={1}>男</Option>
-            <Option value={2}>女</Option>
+        <Form.Item name="role" label="身份角色" initialValue={3}>
+          <Select disabled={Boolean(editingUser?.builtin) || !currentUser?.builtin}>
+            {(currentUser?.builtin || editingUser?.isAdmin) && <Option value={Role.Admin}>管理员</Option>}
+            <Option value={Role.Viewer}>普通用户</Option>
           </Select>
         </Form.Item>
 
         <Form.Item
-          name="role"
-          label="身份角色"
-          initialValue={0}
+          name="deviceLimit"
+          label="同时登录设备数"
+          rules={[{ required: true, type: "number", min: 1, max: 32, message: "请输入 1 至 32 的整数" }]}
         >
-          <Select disabled={Boolean(editingUser?.builtin) || !currentUser?.isAdmin}>
-            <Option value={1}>超级用户</Option>
-            <Option value={0}>普通用户</Option>
-            <Option value={2}>访客</Option>
-          </Select>
+          <InputNumber min={1} max={32} precision={0} style={{ width: "100%" }} />
         </Form.Item>
 
-        <Form.Item
-          name="status"
-          label="账号状态"
-          initialValue={0}
-        >
-          <Select disabled={!currentUser?.isAdmin}>
-            <Option value={0}>启用</Option>
-            <Option value={1} disabled={editingUser?.id === currentUser?.id}>
-              禁用
-            </Option>
-          </Select>
-        </Form.Item>
+        {editingUser?.builtin ? (
+          <Form.Item label="账号状态">
+            <Tag color="success">启用</Tag>
+          </Form.Item>
+        ) : (
+          <Form.Item name="status" label="账号状态" initialValue={0}>
+            <Select disabled={!currentUser?.isAdmin}>
+              <Option value={0}>启用</Option>
+              <Option value={1} disabled={editingUser?.id === currentUser?.id}>
+                禁用
+              </Option>
+            </Select>
+          </Form.Item>
+        )}
       </Form>
     </Drawer>
   );

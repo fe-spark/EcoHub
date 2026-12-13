@@ -22,6 +22,8 @@ import (
 
 var (
 	resetFilmTables = []string{
+		model.TableWatchProgress,
+		model.TableFavorite,
 		model.TableFilmSourcePlaylist,
 		model.TableMovieSourceMapping,
 		model.TableMovieMatchKey,
@@ -46,6 +48,9 @@ var (
 		model.TableDanmakuRecord,
 	}
 	resetConfigTables = []string{
+		model.TableViewerSettings,
+		model.TableViewerInvite,
+		model.TableViewerSubscription,
 		model.TableCrontabRecord,
 		model.TableSiteConfig,
 		model.TableTMDBConfig,

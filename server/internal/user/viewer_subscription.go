@@ -1,0 +1,255 @@
+package user
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"server/internal/config"
+	"server/internal/httpx"
+	"server/internal/infra/db"
+	"server/internal/model"
+	"server/internal/model/dto"
+	"server/internal/repobase"
+	"server/internal/utils"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const subscriptionCipherPurpose = "ecohub-viewer-subscription-storage:"
+
+// ValidateViewerSubscription checks that a saved credential still belongs to an enabled account.
+func ValidateViewerSubscription(ctx context.Context, key string) (bool, error) {
+	if len(key) != 50 || !strings.HasPrefix(key, "s_") {
+		return false, nil
+	}
+	if db.Mdb == nil {
+		return false, errors.New("数据库未连接")
+	}
+	var row model.ViewerSubscription
+	tokens, users := model.TableViewerSubscription, model.TableUser
+	err := db.Mdb.WithContext(ctx).Table(tokens).
+		Select(tokens+".*").
+		Joins("JOIN "+users+" ON "+users+".id = "+tokens+".user_id").
+		Where(tokens+".digest = ? AND ("+tokens+".expires_at IS NULL OR "+tokens+".expires_at > ?) AND "+users+".status = 0 AND "+users+".deleted_at IS NULL",
+			tokenDigest(key), time.Now()).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func managedViewer(c *gin.Context, conn *gorm.DB, lock bool) (model.User, error) {
+	c.Header("Cache-Control", "private, no-store")
+	claims, authenticated := httpx.CurrentClaims(c)
+	id, valid := positiveID(c.Param("id"))
+	if !valid || !authenticated || !model.IsAdmin(claims.UserID, claims.Role) {
+		return model.User{}, errors.New("无法管理该账号")
+	}
+	var owner model.User
+	if lock {
+		conn = conn.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := conn.First(&owner, id).Error; err != nil {
+		return model.User{}, errors.New("账号不存在")
+	}
+	if model.IsAdmin(owner.ID, owner.Role) && owner.ID != claims.UserID && claims.UserID != config.UserIdInitialVal {
+		return model.User{}, errors.New("仅超级管理员可管理其他管理员")
+	}
+	return owner, nil
+}
+
+func (h *UserHandler) ViewerSubscription(c *gin.Context) {
+	conn := db.Mdb.WithContext(c.Request.Context())
+	owner, err := managedViewer(c, conn, false)
+	if err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	sendSubscription(c, conn, owner)
+}
+
+func (h *UserHandler) OwnSubscription(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	conn, id, ok := libraryRequest(c)
+	if !ok {
+		return
+	}
+	settings, err := getViewerSettings(conn)
+	site, siteErr := repobase.GetSiteBasic()
+	if err != nil || siteErr != nil {
+		dto.Failed("无法读取订阅设置", c)
+		return
+	}
+	if !settings.AllowOwnSubscription || site.SubscriptionMode() != model.SubscriptionAccount {
+		dto.Success(nil, "未开放", c)
+		return
+	}
+	if c.Query("summary") == "1" {
+		var sub model.ViewerSubscription
+		err := conn.Select("user_id", "expires_at").Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", id, time.Now()).Take(&sub).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			dto.Success(nil, "暂无订阅", c)
+			return
+		}
+		if err != nil {
+			dto.Failed("无法读取订阅", c)
+			return
+		}
+		dto.Success(gin.H{"expiresAt": sub.ExpiresAt}, "获取成功", c)
+		return
+	}
+	var owner model.User
+	if err := conn.Where("status = 0").First(&owner, id).Error; err != nil {
+		dto.Failed("账号不可用", c)
+		return
+	}
+	sendSubscription(c, conn, owner)
+}
+
+func (h *UserHandler) SubscriptionPolicy(c *gin.Context) {
+	var req struct {
+		Allow *bool `json:"allowOwnSubscription"`
+	}
+	if c.ShouldBindJSON(&req) != nil || req.Allow == nil {
+		dto.Failed("请选择是否允许查看本人订阅", c)
+		return
+	}
+	err := db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		settings, err := lockViewerSettings(tx)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&settings).Update("allow_own_subscription", *req.Allow).Error
+	})
+	if err != nil {
+		dto.Failed("无法保存订阅设置", c)
+		return
+	}
+	dto.SuccessOnlyMsg("已保存", c)
+}
+
+func (h *UserHandler) RenewSubscription(c *gin.Context) {
+	var req struct {
+		Days           int       `json:"days"`
+		Permanent      bool      `json:"permanent"`
+		PreviousExpiry time.Time `json:"previousExpiry"`
+	}
+	if c.ShouldBindJSON(&req) != nil || (!req.Permanent && req.Days != 7 && req.Days != 30 && req.Days != 90) {
+		dto.Failed("请选择续期时长", c)
+		return
+	}
+	err := db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		owner, err := managedViewer(c, tx, true)
+		if err != nil {
+			return err
+		}
+		if owner.Status != 0 {
+			return errors.New("账号未启用")
+		}
+		var sub model.ViewerSubscription
+		if err := tx.First(&sub, owner.ID).Error; err != nil || sub.ExpiresAt == nil || sub.ExpiresAt.UnixMilli() != req.PreviousExpiry.UnixMilli() {
+			return errors.New("订阅已变化，请刷新")
+		}
+		var expires *time.Time
+		if !req.Permanent {
+			start := time.Now()
+			if sub.ExpiresAt.After(start) {
+				start = *sub.ExpiresAt
+			}
+			end := start.AddDate(0, 0, req.Days)
+			expires = &end
+		}
+		return tx.Model(&sub).Update("expires_at", expires).Error
+	})
+	if err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	h.ViewerSubscription(c)
+}
+
+func sendSubscription(c *gin.Context, conn *gorm.DB, owner model.User) {
+	var sub model.ViewerSubscription
+	if err := conn.First(&sub, owner.ID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			dto.Success(nil, "获取成功", c)
+		} else {
+			dto.Failed("无法读取订阅", c)
+		}
+		return
+	}
+	key := ""
+	if owner.Status == 0 && (sub.ExpiresAt == nil || sub.ExpiresAt.After(time.Now())) {
+		if aead, err := viewerSecretCipher(subscriptionCipherPurpose); err == nil {
+			if raw, err := aead.Open(nil, nil, sub.EncryptedKey, []byte(sub.Digest)); err == nil {
+				key = string(raw)
+			}
+		}
+	}
+	dto.Success(gin.H{"key": key, "expiresAt": sub.ExpiresAt, "createdAt": sub.CreatedAt}, "获取成功", c)
+}
+
+func (h *UserHandler) IssueViewerSubscription(c *gin.Context) {
+	var req struct {
+		ExpiresAt *time.Time `json:"expiresAt"`
+	}
+	if c.ShouldBindJSON(&req) != nil || (req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now())) {
+		dto.Failed("请选择有效的到期时间", c)
+		return
+	}
+	random, err := utils.RandomString(24)
+	if err != nil {
+		dto.Failed("无法生成订阅密钥", c)
+		return
+	}
+	key := "s_" + random
+	aead, err := viewerSecretCipher(subscriptionCipherPurpose)
+	if err != nil {
+		dto.Failed("无法加密订阅密钥", c)
+		return
+	}
+	digest := tokenDigest(key)
+	var sub model.ViewerSubscription
+	err = db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		owner, err := managedViewer(c, tx, true)
+		if err != nil {
+			return err
+		}
+		if owner.Status != 0 {
+			return errors.New("只有已启用的账号可以创建订阅")
+		}
+		sub = model.ViewerSubscription{UserID: owner.ID, Digest: digest, EncryptedKey: aead.Seal(nil, nil, []byte(key), []byte(digest)), ExpiresAt: req.ExpiresAt, CreatedAt: time.Now()}
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"digest", "encrypted_key", "expires_at", "created_at"})}).Create(&sub).Error; err != nil {
+			return errors.New("无法保存订阅，请重试")
+		}
+		return nil
+	})
+	if err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.Success(gin.H{"key": key, "expiresAt": sub.ExpiresAt, "createdAt": sub.CreatedAt}, "生成成功", c)
+}
+
+func (h *UserHandler) RevokeViewerSubscription(c *gin.Context) {
+	err := db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		owner, err := managedViewer(c, tx, true)
+		if err != nil {
+			return err
+		}
+		if err := tx.Delete(&model.ViewerSubscription{}, owner.ID).Error; err != nil {
+			return errors.New("无法撤销订阅，请重试")
+		}
+		return nil
+	})
+	if err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.SuccessOnlyMsg("订阅已撤销", c)
+}

@@ -2,11 +2,16 @@ package user
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"server/internal/infra/db"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"server/internal/config"
 	"server/internal/httpx"
 	"server/internal/model"
 	"server/internal/model/dto"
@@ -20,13 +25,13 @@ type UserHandler struct{}
 var UserHd = new(UserHandler)
 
 const (
-	loginWindow           = 10 * time.Minute
-	loginMaxEntries       = 4096
-	loginEvictBatch       = loginMaxEntries / 8
-	loginMaxAccountFails  = 5
-	loginMaxIPFails       = 20
-	loginAccountLockDur   = 30 * time.Second
-	loginIPLockDur        = 60 * time.Second
+	loginWindow          = 10 * time.Minute
+	loginMaxEntries      = 4096
+	loginEvictBatch      = loginMaxEntries / 8
+	loginMaxAccountFails = 5
+	loginMaxIPFails      = 20
+	loginAccountLockDur  = 30 * time.Second
+	loginIPLockDur       = 60 * time.Second
 )
 
 type loginAttemptState struct {
@@ -127,7 +132,12 @@ func clearLoginAttempts(keys ...string) {
 
 // Login 管理员登录接口
 func (h *UserHandler) Login(c *gin.Context) {
-	var u model.User
+	var u struct {
+		UserName      string `json:"userName"`
+		Password      string `json:"password"`
+		ReplaceDevice string `json:"replaceDevice"`
+		ReplaceOldest bool   `json:"replaceOldest"`
+	}
 	if err := c.ShouldBindJSON(&u); err != nil {
 		dto.Failed("登录信息异常!!!", c)
 		return
@@ -141,14 +151,37 @@ func (h *UserHandler) Login(c *gin.Context) {
 		dto.Failed("登录尝试过于频繁，请稍后再试", c)
 		return
 	}
-	token, err := UserSvc.UserLogin(u.UserName, u.Password)
+	device, err := httpx.BrowserDeviceID(c)
 	if err != nil {
+		dto.Failed("无法建立登录会话，请重试", c)
+		return
+	}
+	token, err := UserSvc.loginOnDevice(u.UserName, u.Password, device, browserSessionLabel(c.Request.UserAgent()), u.ReplaceOldest, u.ReplaceDevice)
+	if err != nil {
+		if errors.Is(err, errRegistrationRejected) || err == errRegistrationPending || err == errDeviceLimit {
+			clearLoginAttempts(ipKey, ipAcctKey)
+		}
+		var rejection *rejectedApplication
+		if errors.As(err, &rejection) {
+			dto.Result(dto.FAILED, gin.H{"registrationRejected": true, "reviewReason": rejection.reason}, errRegistrationRejected.Error(), c)
+			return
+		}
+		if err == errDeviceLimit {
+			var devices []viewerDevice
+			if owner, lookupErr := GetUserByNameOrEmail(u.UserName); lookupErr == nil && owner != nil {
+				devices, _ = listDevices(c.Request.Context(), owner.ID, "")
+			}
+			dto.Result(dto.FAILED, gin.H{"deviceLimitReached": true, "devices": devices}, err.Error(), c)
+			return
+		}
 		dto.Failed(err.Error(), c)
 		return
 	}
 	clearLoginAttempts(ipKey, ipAcctKey)
 	httpx.SetAuthCookie(c, token)
-	dto.SuccessOnlyMsg("登录成功!!!", c)
+	httpx.SetBrowserDeviceCookie(c, device)
+	claims, _ := utils.ParseToken(token)
+	dto.Success(gin.H{"isViewer": claims != nil && claims.Role == model.UserRoleViewer}, "登录成功!!!", c)
 }
 
 // Logout 退出登录
@@ -200,6 +233,49 @@ func (h *UserHandler) UserProfile(c *gin.Context) {
 	dto.SuccessOnlyMsg("个人信息更新成功", c)
 }
 
+// ViewerProfile limits the public account endpoint to fields editable in the
+// personal profile. Backend account attributes go through the admin API.
+func (h *UserHandler) ViewerProfile(c *gin.Context) {
+	if c.ContentType() != "application/json" {
+		dto.CustomResult(http.StatusUnsupportedMediaType, dto.FAILED, nil, "请输入 JSON 个人资料", c)
+		return
+	}
+	claims, ok := httpx.CurrentClaims(c)
+	if !ok {
+		dto.Failed("请先登录", c)
+		return
+	}
+	var req model.UserUpdatePayload
+	if c.ShouldBindJSON(&req) != nil {
+		dto.Failed("资料格式无效", c)
+		return
+	}
+	if req.NickName != nil && len([]rune(*req.NickName)) > 64 {
+		dto.Failed("昵称最多 64 个字符", c)
+		return
+	}
+	if req.Avatar != nil && *req.Avatar != "" {
+		target, err := url.Parse(*req.Avatar)
+		if err != nil || len(*req.Avatar) > 512 || target.User != nil ||
+			(target.Scheme != "https" && target.Scheme != "http") || target.Host == "" {
+			dto.Failed("请输入有效的 HTTP 或 HTTPS 头像地址", c)
+			return
+		}
+	}
+	if req.Email != nil && strings.TrimSpace(*req.Email) == "" {
+		dto.Failed(errInvalidEmail.Error(), c)
+		return
+	}
+	profile := model.UserUpdatePayload{Email: req.Email,
+		NickName: req.NickName, Avatar: req.Avatar, Password: req.Password, OldPassword: req.OldPassword,
+	}
+	if err := UserSvc.UpdateProfile(claims.UserID, profile); err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.SuccessOnlyMsg("个人资料已保存", c)
+}
+
 // UserListPage 用户列表分页
 func (h *UserHandler) UserListPage(c *gin.Context) {
 	paging := dto.GetPageParams(c)
@@ -212,9 +288,17 @@ func (h *UserHandler) UserListPage(c *gin.Context) {
 		dto.Failed(err.Error(), c)
 		return
 	}
+	pending := int64(paging.Total)
+	if status != model.UserStatusPendingApproval || role >= 0 || userName != "" {
+		if err := db.Mdb.WithContext(c.Request.Context()).Model(&model.User{}).Where("status = ?", model.UserStatusPendingApproval).Count(&pending).Error; err != nil {
+			dto.Failed("无法读取待审核人数", c)
+			return
+		}
+	}
 	dto.Success(gin.H{
-		"list":  list,
-		"total": paging.Total,
+		"pendingCount": pending,
+		"list":         list,
+		"total":        paging.Total,
 	}, "用户列表获取成功", c)
 }
 
@@ -251,7 +335,19 @@ func (h *UserHandler) UserSave(c *gin.Context) {
 		dto.Failed("用户名和密码必填!!!", c)
 		return
 	}
+	if !validAccountPassword(u.Password) {
+		dto.Failed(errInvalidPassword.Error(), c)
+		return
+	}
+	if u.Role == model.UserRoleAdmin && uc.UserID != config.UserIdInitialVal {
+		dto.Failed("仅超级管理员可创建管理员账号", c)
+		return
+	}
 	operatorIsAdmin := model.IsAdmin(uc.UserID, uc.Role)
+	if u.DeviceLimit < 0 || u.DeviceLimit > model.MaxDeviceLimit {
+		dto.Failed("登录设备上限须为 1 至 32 台", c)
+		return
+	}
 	u.Role, u.Status = model.ClampNewUser(operatorIsAdmin, u.Role, u.Status)
 
 	if err := UserSvc.AddUser(u); err != nil {

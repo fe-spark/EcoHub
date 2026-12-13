@@ -1,6 +1,9 @@
 .container {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 24px 16px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -16,7 +19,7 @@
       transparent 40%
     ),
     #0a0b10;
-  overflow: hidden;
+  overflow: clip;
   position: relative;
 
   &::before {
@@ -31,8 +34,9 @@
 }
 
 .card {
-  width: 440px;
-  padding: 56px 48px;
+  width: min(440px, 100%);
+  box-sizing: border-box;
+  padding: 36px 36px;
   border-radius: 28px;
   background: rgba(255, 255, 255, 0.03);
   backdrop-filter: blur(24px);
@@ -46,7 +50,7 @@
 }
 
 .brand {
-  margin-bottom: 48px;
+  margin-bottom: 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -62,18 +66,21 @@
 }
 
 .subTitle {
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.45);
-  font-weight: 500;
-  letter-spacing: 2px;
-  text-transform: uppercase;
+  margin: 0;
+  font-size: 20px;
+  color: rgba(255, 255, 255, 0.82);
+  font-weight: 600;
 }
 
 .form {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 10px;
+}
+
+.fieldRow {
+  margin-bottom: 4px;
 }
 
 .field {
@@ -89,8 +96,8 @@
 }
 
 .btn {
-  height: 56px;
-  margin-top: 12px;
+  height: 48px;
+  margin-top: 4px;
   font-weight: 700;
   border: none;
   border-radius: 16px;
@@ -107,7 +114,7 @@
 }
 
 .footer {
-  margin-top: 32px;
+  margin-top: 20px;
   font-size: 13px;
   color: rgba(255, 255, 255, 0.3);
   display: flex;
@@ -172,7 +179,22 @@ html[data-theme="light"] {
 
 @media (max-width: 480px) {
   .card {
-    width: calc(100% - 40px);
-    padding: 40px 24px;
+    padding: 24px 20px;
   }
+}
+
+.reasonButton {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: inherit;
+  cursor: help;
+  font-size: 16px;
+  vertical-align: middle;
+  &:focus-visible { outline: 2px solid currentColor; }
 }

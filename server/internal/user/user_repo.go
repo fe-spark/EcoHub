@@ -79,15 +79,15 @@ func ensureBuiltinUser(userName, password, email, nickName string, role int) (bo
 		return false, err
 	}
 	u := &model.User{
-		UserName: userName,
-		Password: utils.PasswordEncrypt(password, salt),
-		Salt:     salt,
-		Email:    email,
-		Gender:   0,
-		NickName: nickName,
-		Avatar:   "empty",
-		Status:   0,
-		Role:     role,
+		UserName:           userName,
+		Password:           utils.PasswordEncrypt(password, salt),
+		Salt:               salt,
+		Email:              email,
+		NickName:           nickName,
+		Avatar:             "empty",
+		Status:             0,
+		Role:               role,
+		RegistrationSource: model.RegistrationSourceAdmin,
 	}
 	if err := db.Mdb.Create(u).Error; err != nil {
 		return false, err
@@ -132,11 +132,14 @@ func UpdateUserInfo(u model.User) error {
 	if db.Mdb == nil {
 		return errors.New("数据库未连接")
 	}
+	return updateUserInfo(db.Mdb, u)
+}
+
+func updateUserInfo(conn *gorm.DB, u model.User) error {
 	updates := map[string]any{
 		"email":     u.Email,
 		"nick_name": u.NickName,
 		"status":    u.Status,
-		"gender":    u.Gender,
 		"avatar":    u.Avatar,
 		"role":      u.Role,
 	}
@@ -144,7 +147,7 @@ func UpdateUserInfo(u model.User) error {
 		updates["password"] = u.Password
 		updates["salt"] = u.Salt
 	}
-	return db.Mdb.Model(&model.User{}).Where("id = ?", u.ID).Updates(updates).Error
+	return conn.Model(&model.User{}).Where("id = ?", u.ID).Updates(updates).Error
 }
 
 // GetUserPage 分页获取用户信息
@@ -170,14 +173,21 @@ func GetUserPage(page *dto.Page, userName string, role, status int) ([]model.Use
 	return list, err
 }
 
-// AddUser 添加新用户
-func AddUser(u *model.User) error {
-	return db.Mdb.Create(u).Error
-}
-
 // DeleteUser 删除用户
-func DeleteUser(id uint) error {
-	return db.Mdb.Delete(&model.User{}, id).Error
+func deleteUser(tx *gorm.DB, id uint) error {
+	if err := tx.Unscoped().Delete(&model.User{}, id).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ?", id).Delete(&model.WatchProgress{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ?", id).Delete(&model.UserAvatar{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Delete(&model.ViewerSubscription{}, id).Error; err != nil {
+		return err
+	}
+	return tx.Where("user_id = ?", id).Delete(&model.Favorite{}).Error
 }
 
 // UserAccountGate 读取账号状态和角色。状态 0 为正常。

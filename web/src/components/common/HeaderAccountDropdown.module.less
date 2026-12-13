@@ -1,0 +1,32 @@
+.trigger {
+  appearance: none;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: background 0.2s ease;
+  flex-shrink: 0;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--ant-color-fill-quaternary);
+  }
+}
+
+.name {
+  display: block;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  font-size: 14px;
+}
+
+@media (max-width: 768px) {
+  .name { display: none; }
+  .trigger { padding: 6px; }
+}

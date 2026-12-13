@@ -2,8 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
+  ConfigProvider,
   Divider,
   Empty,
   Flex,
@@ -24,6 +26,8 @@ import { useManagePermission } from "@/lib/manage-permission";
 import { usePrimarySource } from "@/lib/manage-primary";
 import { useFormDirtyTracker } from "@/lib/use-form-dirty";
 import ManagePageHeader from "@/app/manage/components/page-header";
+import { useSiteConfig } from "@/components/common/SiteGuard";
+import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 import UnsavedChangesBar from "@/app/manage/components/unsaved-changes-bar";
 import DirectSitesSection from "./direct-sites-section";
 import SourceCheckboxGrid, {
@@ -102,6 +106,9 @@ export default function SubscribePageView() {
   const activePrimaryId = primary?.id || "";
   const loadedPrimaryRef = useRef<string | undefined>(undefined);
   const canOperate = canWrite && Boolean(primarySourceId);
+  const { config } = useSiteConfig();
+  const accountSubscriptions = resolveSubscriptionMode(config) === "account";
+  const canEditDirectSites = canOperate && !accountSubscriptions;
 
   const filterSources = Form.useWatch("filterSources", form) ?? false;
   const directSourceIds = Form.useWatch("directSourceIds", form) ?? [];
@@ -352,6 +359,8 @@ export default function SubscribePageView() {
               extra={readonlyTag}
             >
               <Flex vertical gap={8}>
+                {accountSubscriptions && <Alert showIcon type="info" title="专属订阅仅通过本站接口供片"
+                  description="现有直连设置暂时停用，切回站点共享订阅后会恢复。" />}
                 <div className={styles.sectionBlock}>
                   <div className={styles.sectionHeader}>
                     <div className={styles.sectionTitle}>
@@ -368,14 +377,14 @@ export default function SubscribePageView() {
                     <Space size={8}>
                       <Button
                         size="small"
-                        disabled={!canOperate || sources.length === 0}
+                        disabled={!canEditDirectSites || sources.length === 0}
                         onClick={selectAllDirect}
                       >
                         全选启用源
                       </Button>
                       <Button
                         size="small"
-                        disabled={!canOperate}
+                        disabled={!canEditDirectSites}
                         onClick={() => clearField("directSourceIds")}
                       >
                         清空
@@ -392,7 +401,7 @@ export default function SubscribePageView() {
                     <Form.Item name="directSourceIds" noStyle>
                       <SourceCheckboxGrid
                         options={sources}
-                        disabled={!canOperate}
+                        disabled={!canEditDirectSites}
                         showFormat
                         showPrimaryTag
                       />
@@ -402,10 +411,9 @@ export default function SubscribePageView() {
 
                 <Divider style={{ margin: "16px 0" }} />
 
-                <DirectSitesSection
-                  count={customDirectSites.length}
-                  canOperate={canOperate}
-                />
+                <ConfigProvider componentDisabled={!canEditDirectSites}>
+                  <DirectSitesSection count={customDirectSites.length} />
+                </ConfigProvider>
               </Flex>
             </Card>
           </Flex>

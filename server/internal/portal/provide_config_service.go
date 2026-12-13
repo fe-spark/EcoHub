@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"crypto/subtle"
 	"encoding/base64"
 	"net/url"
 	"strings"
@@ -43,18 +42,6 @@ func buildTVBoxSiteEntry(key, name string, siteType int, api string, searchable 
 	}
 }
 
-func resolveAuthorizedProvideKey(key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	privateAccess, expectedKey, _ := repobase.AccessGuardConfig()
-	if !privateAccess || expectedKey == "" || subtle.ConstantTimeCompare([]byte(key), []byte(expectedKey)) != 1 {
-		return ""
-	}
-	return key
-}
-
 func appendProvideKey(rawURL, key string) string {
 	if key == "" {
 		return rawURL
@@ -78,8 +65,8 @@ func buildTVBoxRedirectLives(liveURL string) []map[string]any {
 	}
 }
 
-// GetTVBoxConfig 获取 TVBox 订阅：主站（支持自定义站点名称）+ 配置的直连采集站与自定义直连源站。
-func (p *ProvideService) GetTVBoxConfig(baseURL, key string) (map[string]any, error) {
+// buildTVBoxConfig 使用订阅守卫确认的密钥与模式生成 TVBox 配置。
+func (p *ProvideService) buildTVBoxConfig(baseURL, key string, mode model.SubscriptionMode) (map[string]any, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
 	basic, err := repobase.GetSiteBasic()
 	if err != nil {
@@ -94,8 +81,11 @@ func (p *ProvideService) GetTVBoxConfig(baseURL, key string) (map[string]any, er
 	if err != nil {
 		return nil, err
 	}
+	if mode == model.SubscriptionAccount || basic.SubscriptionMode() == model.SubscriptionAccount {
+		tvboxCfg.DirectSourceIDs = nil
+		tvboxCfg.CustomDirectSites = nil
+	}
 
-	key = resolveAuthorizedProvideKey(key)
 	siteName := displaySiteName(basic.SiteName)
 	apiPath := baseURL + "/api/provide/vod"
 	sites := make([]map[string]any, 0, 1+len(tvboxCfg.DirectSourceIDs)+len(tvboxCfg.CustomDirectSites))
@@ -170,8 +160,8 @@ func (p *ProvideService) GetTVBoxConfig(baseURL, key string) (map[string]any, er
 	return result, nil
 }
 
-// GetAppSourceConfig 提供给 EcoHub 官方原生客户端（OHOS / Android）的软件源描述配置
-func (p *ProvideService) GetAppSourceConfig(baseURL, key string) (map[string]any, error) {
+// buildAppSourceConfig 使用订阅守卫确认的密钥生成原生客户端配置。
+func (p *ProvideService) buildAppSourceConfig(baseURL, key string) (map[string]any, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
 	basic, err := repobase.GetSiteBasic()
 	if err != nil {
@@ -179,7 +169,6 @@ func (p *ProvideService) GetAppSourceConfig(baseURL, key string) (map[string]any
 	}
 	siteName := displaySiteName(basic.SiteName)
 	hasLive := live.LiveSvc.HasEnabledChannels()
-	authorizedKey := resolveAuthorizedProvideKey(key)
 
 	return map[string]any{
 		"code": 1,
@@ -191,7 +180,7 @@ func (p *ProvideService) GetAppSourceConfig(baseURL, key string) (map[string]any
 			"version":        config.Version,
 			"private_access": basic.PrivateAccess,
 			"live_enabled":   hasLive,
-			"live_url":       appendProvideKey(baseURL+"/api/provide/live", authorizedKey),
+			"live_url":       appendProvideKey(baseURL+"/api/provide/live", key),
 			"status":         "online",
 		},
 	}, nil

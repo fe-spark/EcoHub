@@ -53,6 +53,8 @@ func TestUserHandler_UserProfile(t *testing.T) {
 		NickName: "OldNick",
 		Role:     model.UserRoleNormal,
 		Status:   0,
+		Salt:     "profile-test",
+		Password: utils.PasswordEncrypt("original-password", "profile-test"),
 	}
 	db.Mdb.Create(&u)
 
@@ -66,7 +68,8 @@ func TestUserHandler_UserProfile(t *testing.T) {
 
 	newNick := "NewNick"
 	newPwd := "newpassword123"
-	payload, _ := json.Marshal(model.UserUpdatePayload{NickName: &newNick, Password: &newPwd})
+	oldPwd := "original-password"
+	payload, _ := json.Marshal(model.UserUpdatePayload{NickName: &newNick, Password: &newPwd, OldPassword: &oldPwd})
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Set(config.AuthUserClaims, &utils.UserClaims{UserID: 10005, UserName: "testuser", Role: model.UserRoleNormal})

@@ -1,7 +1,7 @@
 package user
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
@@ -61,7 +61,7 @@ func TestAuthRepo_WithRedis(t *testing.T) {
 	if status != TokenValid {
 		t.Fatalf("expected TokenValid, got %v", status)
 	}
-	ttl := mr.TTL(fmt.Sprintf(config.UserTokenKey, 42))
+	ttl := mr.TTL(sessionKeys(42)[0])
 	want := config.AuthTokenExpires * time.Hour
 	if ttl <= 0 || ttl > want || want-ttl > time.Minute {
 		t.Fatalf("token ttl=%s, want about %s", ttl, want)
@@ -80,7 +80,7 @@ func TestAuthRepo_WithRedis(t *testing.T) {
 	}
 }
 
-func TestAuthRepo_SingleSignOn(t *testing.T) {
+func TestAuthRepo_DeviceLimitAndBrowserReplacement(t *testing.T) {
 	origRdb := db.Rdb
 	defer func() {
 		db.Rdb = origRdb
@@ -97,7 +97,7 @@ func TestAuthRepo_SingleSignOn(t *testing.T) {
 	db.Rdb = client
 
 	// 1. 设备 A 登录
-	if err := SaveUserToken("token-device-a", 10000, model.UserRoleAdmin); err != nil {
+	if err := saveUserSession("token-device-a", 10000, "device-a", 2); err != nil {
 		t.Fatalf("SaveUserToken A failed: %v", err)
 	}
 	status, err := CheckUserToken(10000, model.UserRoleAdmin, "token-device-a")
@@ -105,17 +105,31 @@ func TestAuthRepo_SingleSignOn(t *testing.T) {
 		t.Fatalf("CheckUserToken A failed: status=%v err=%v", status, err)
 	}
 
-	// 2. 设备 B 登录，覆盖顶掉设备 A 的登录状态
-	if err := SaveUserToken("token-device-b", 10000, model.UserRoleAdmin); err != nil {
+	if err := saveUserSession("token-device-b", 10000, "device-b", 2); err != nil {
 		t.Fatalf("SaveUserToken B failed: %v", err)
 	}
+	if err := saveUserSession("token-device-c", 10000, "device-c", 2); !errors.Is(err, errDeviceLimit) {
+		t.Fatalf("third device should be rejected: %v", err)
+	}
+	if err := saveUserSession("token-device-a-new", 10000, "device-a", 2); err != nil {
+		t.Fatalf("existing browser should reuse its slot: %v", err)
+	}
 	status, err = CheckUserToken(10000, model.UserRoleAdmin, "token-device-a")
-	if err != nil || status != TokenSuperseded {
-		t.Fatalf("expected token-device-a superseded, got status=%v err=%v", status, err)
+	if err != nil || status != TokenMissing {
+		t.Fatalf("replaced browser token should be missing, got status=%v err=%v", status, err)
 	}
 	status, err = CheckUserToken(10000, model.UserRoleAdmin, "token-device-b")
 	if err != nil || status != TokenValid {
 		t.Fatalf("expected token-device-b valid, got status=%v err=%v", status, err)
+	}
+	if err := trimUserSessions(10000, 1); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := CheckUserToken(10000, model.UserRoleAdmin, "token-device-b"); err != nil || status != TokenMissing {
+		t.Fatalf("oldest device should be removed when lowering the limit: %v %v", status, err)
+	}
+	if status, err := CheckUserToken(10000, model.UserRoleAdmin, "token-device-a-new"); err != nil || status != TokenValid {
+		t.Fatalf("newest session should remain: %v %v", status, err)
 	}
 
 	// 3. 注销 / 修改密码清空
@@ -160,7 +174,7 @@ func TestAuthRepo_VisitorMultiLogin(t *testing.T) {
 	if status, err := CheckUserToken(visitorID, model.UserRoleVisitor, "visitor-token-b"); err != nil || status != TokenValid {
 		t.Fatalf("visitor token B should be valid, got status=%v err=%v", status, err)
 	}
-	ttl := mr.TTL(visitorTokenKey(visitorID, 0, "visitor-token-a"))
+	ttl := mr.TTL(sessionKeys(visitorID)[0])
 	want := config.AuthTokenExpires * time.Hour
 	if ttl <= 0 || ttl > want || want-ttl > time.Minute {
 		t.Fatalf("visitor token ttl=%s, want about %s", ttl, want)
@@ -194,5 +208,34 @@ func TestAuthRepo_VisitorMultiLogin(t *testing.T) {
 	}
 	if status, err := CheckUserToken(visitorID, model.UserRoleVisitor, "visitor-token-b"); err != nil || status != TokenMissing {
 		t.Fatalf("old generation visitor token B must remain invalid, got status=%v err=%v", status, err)
+	}
+}
+
+func TestReplaceOldestDeviceKeepsOtherSessions(t *testing.T) {
+	orig := db.Rdb
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	db.Rdb = client
+	t.Cleanup(func() { client.Close(); mr.Close(); db.Rdb = orig })
+	const id = 12345
+	if err := saveDeviceSession("first", id, "device-1", 2, "Edge", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveDeviceSession("second", id, "device-2", 2, "Firefox", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveDeviceSession("third", id, "device-3", 2, "Chrome", false); !errors.Is(err, errDeviceLimit) {
+		t.Fatalf("device should need confirmation to replace another session: %v", err)
+	}
+	if err := saveDeviceSession("third", id, "device-3", 2, "Chrome", true); err != nil {
+		t.Fatal(err)
+	}
+	for token, want := range map[string]TokenCheckStatus{"first": TokenMissing, "second": TokenValid, "third": TokenValid} {
+		if got, err := CheckUserToken(id, model.UserRoleViewer, token); err != nil || want != got {
+			t.Fatalf("unexpected session state: %v %v", got, err)
+		}
 	}
 }

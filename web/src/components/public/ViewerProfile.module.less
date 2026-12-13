@@ -1,0 +1,95 @@
+.form {
+  display: grid;
+  gap: 20px;
+  padding-top: 10px;
+}
+
+.avatarEditor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 14px;
+  background: var(--ant-color-fill-quaternary);
+}
+
+.preview {
+  background: var(--ant-color-fill-secondary);
+  color: var(--ant-color-text-secondary);
+}
+
+.previewCanvas,
+.cropPreview {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+}
+
+.cropPreview {
+  cursor: grab;
+  touch-action: none;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.cropControls {
+  grid-column: 1 / -1;
+}
+
+.avatarDetails {
+  display: grid;
+  gap: 6px;
+
+  h3, p {
+    margin: 0;
+  }
+
+  h3 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+}
+
+.fileHint,
+.avatarError {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.fileHint {
+  color: var(--ant-color-text-secondary);
+}
+
+.avatarError {
+  color: var(--ant-color-error);
+}
+
+.avatarActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.nickname {
+  margin-bottom: 4px;
+}
+
+@media (max-width: 420px) {
+  .avatarEditor {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .avatarActions button {
+    padding-inline: 7px;
+  }
+}
+
+.avatarEditor:has(canvas) .avatarDetails { grid-column: 1 / -1; justify-items: center; }

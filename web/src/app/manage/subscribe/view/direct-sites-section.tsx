@@ -5,12 +5,7 @@ import { Button, Col, Empty, Flex, Form, Input, Row, Select, Switch, Tag } from 
 import { DeleteOutlined, LinkOutlined, PlusOutlined } from "@ant-design/icons";
 import styles from "./index.module.less";
 
-interface DirectSitesSectionProps {
-  count: number;
-  canOperate: boolean;
-}
-
-export default function DirectSitesSection({ count, canOperate }: DirectSitesSectionProps) {
+export default function DirectSitesSection({ count }: { count: number }) {
   return (
     <div className={styles.sectionBlock}>
       <Form.List name="customDirectSites">
@@ -26,7 +21,6 @@ export default function DirectSitesSection({ count, canOperate }: DirectSitesSec
                 size="small"
                 type="dashed"
                 icon={<PlusOutlined />}
-                disabled={!canOperate}
                 onClick={() =>
                   add({
                     key: "",
@@ -120,7 +114,6 @@ export default function DirectSitesSection({ count, canOperate }: DirectSitesSec
                             danger
                             type="text"
                             icon={<DeleteOutlined />}
-                            disabled={!canOperate}
                             onClick={() => remove(name)}
                           >
                             删除

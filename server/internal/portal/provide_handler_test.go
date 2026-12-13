@@ -21,6 +21,7 @@ import (
 	"server/internal/config"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/db"
+	"server/internal/middleware"
 	"server/internal/model"
 	"server/internal/repobase"
 	"server/internal/sourcecatalog"
@@ -869,14 +870,14 @@ func TestHandleProvideConfig_ReadsHeaderProvideKey(t *testing.T) {
 	t.Cleanup(sourcecatalog.InvalidatePrimarySourceCache)
 
 	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/provide/tvbox", middleware.ProvideKeyGuard(), ProvideHd.HandleProvideConfig)
+	r.GET("/api/provide/app", middleware.ProvideKeyGuard(), ProvideHd.HandleProvideApp)
 	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
 	req, _ := http.NewRequest(http.MethodGet, "/api/provide/tvbox", nil)
 	req.Host = "movie.example.com"
 	req.Header.Set("X-Provide-Key", "header-key-1234")
-	c.Request = req
-
-	ProvideHd.HandleProvideConfig(c)
+	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
 	}
@@ -884,14 +885,22 @@ func TestHandleProvideConfig_ReadsHeaderProvideKey(t *testing.T) {
 		t.Fatalf("expected tvbox api url to embed ?key from X-Provide-Key header, got %s", w.Body.String())
 	}
 
+	if err := repobase.SaveSiteBasic(model.BasicConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	public := httptest.NewRecorder()
+	r.ServeHTTP(public, req)
+	if public.Code != http.StatusOK || strings.Contains(public.Body.String(), "key=") {
+		t.Fatalf("public config must omit the request key: %d %s", public.Code, public.Body.String())
+	}
+	if err := repobase.SaveSiteBasic(model.BasicConfig{PrivateAccess: true, ProvideKey: "header-key-1234"}); err != nil {
+		t.Fatal(err)
+	}
 	wApp := httptest.NewRecorder()
-	cApp, _ := gin.CreateTestContext(wApp)
 	reqApp, _ := http.NewRequest(http.MethodGet, "/api/provide/app", nil)
 	reqApp.Host = "movie.example.com"
 	reqApp.Header.Set("X-Provide-Key", "header-key-1234")
-	cApp.Request = reqApp
-
-	ProvideHd.HandleProvideApp(cApp)
+	r.ServeHTTP(wApp, reqApp)
 	if wApp.Code != http.StatusOK {
 		t.Fatalf("expected app 200, got %d body=%s", wApp.Code, wApp.Body.String())
 	}
