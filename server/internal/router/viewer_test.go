@@ -302,7 +302,7 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 			t.Fatalf("invalid email accepted: %s", got.Body)
 		}
 	}
-	res = request(http.MethodPost, "/api/register", "", "", registration)
+	res = request(http.MethodPost, "/api/register", "", "", strings.Replace(registration, "@example.test", "＠example。test", 1))
 	requireSuccess(res)
 	if !strings.Contains(res.Body.String(), `"pendingApproval":true`) || len(res.Result().Cookies()) != 0 {
 		t.Fatal("pending registration should not create a session")
@@ -319,6 +319,19 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	check(http.MethodPost, path, other, "", 403)
 	requireSuccess(request(http.MethodPost, path, admin, "", `{"approve":true}`))
 	requireSuccess(request(http.MethodPost, "/api/login", "", "", registration))
+	res = request(http.MethodPost, "/api/login", "", "", `{"userName":"pending-viewer＠example．test","password":"test-password-12","clientDevice":{"type":"phone","platform":"Android","model":"Example Model"}}`)
+	requireSuccess(res)
+	var mobileToken string
+	for _, cookie := range res.Result().Cookies() {
+		if cookie.Name == config.AuthCookieName {
+			mobileToken = cookie.Value
+		}
+	}
+	devices := request(http.MethodGet, "/api/account/devices", mobileToken, "", "")
+	requireSuccess(devices)
+	if !strings.Contains(devices.Body.String(), "Example Model · Android · 客户端") || !strings.Contains(devices.Body.String(), `"deviceType":"phone"`) {
+		t.Fatalf("missing client device: %s", devices.Body)
+	}
 	res = request(http.MethodPost, path, admin, "", `{"approve":false,"reason":"测试原因"}`)
 	if strings.Contains(res.Body.String(), `"code":0`) {
 		t.Fatal("rejection must not delete an already approved account")

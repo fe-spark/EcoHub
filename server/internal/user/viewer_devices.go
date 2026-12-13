@@ -2,10 +2,13 @@ package user
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"server/internal/config"
 	"server/internal/httpx"
@@ -17,38 +20,111 @@ import (
 )
 
 type viewerDevice struct {
-	ID         string    `json:"id"`
-	Label      string    `json:"label"`
+	ID string `json:"id"`
+	sessionDisplay
 	SignedInAt time.Time `json:"signedInAt"`
 	Current    bool      `json:"current"`
 }
 
-func browserSessionLabel(agent string) string {
-	browser := "浏览器"
-	switch {
-	case strings.Contains(agent, "Edg"):
-		browser = "Edge"
-	case strings.Contains(agent, "Firefox") || strings.Contains(agent, "FxiOS"):
-		browser = "Firefox"
-	case strings.Contains(agent, "Chrome") || strings.Contains(agent, "CriOS"):
-		browser = "Chrome"
-	case strings.Contains(agent, "Safari"):
-		browser = "Safari"
+// Device metadata is a display hint only. Never use it for authentication or session identity.
+type clientDevice struct {
+	Type     string `json:"type"`
+	Platform string `json:"platform"`
+	Model    string `json:"model"`
+}
+
+type sessionDisplay struct {
+	Label      string `json:"label"`
+	DeviceType string `json:"deviceType,omitempty"`
+}
+
+func sessionLabel(agent string, client *clientDevice) string {
+	display := describeSession(agent, client)
+	encoded, _ := json.Marshal(display)
+	return string(encoded)
+}
+
+func readSessionLabel(raw string) sessionDisplay {
+	if raw == "" {
+		return sessionDisplay{Label: "未知设备"}
 	}
+	var display sessionDisplay
+	if strings.HasPrefix(raw, "{") && json.Unmarshal([]byte(raw), &display) == nil && display.Label != "" {
+		return display
+	}
+	// Sessions created before structured labels stored only plain text.
+	return sessionDisplay{Label: raw}
+}
+
+func describeSession(agent string, client *clientDevice) sessionDisplay {
+	platform, kind := "", ""
 	switch {
+	case strings.Contains(agent, "AndroidTV"), strings.Contains(agent, "Android TV"):
+		platform, kind = "Android TV", "tv"
 	case strings.Contains(agent, "Android"):
-		return browser + " · Android"
-	case strings.Contains(agent, "iPhone") || strings.Contains(agent, "iPad"):
-		return browser + " · iOS"
+		platform = "Android"
+	case strings.Contains(agent, "iPad"):
+		platform, kind = "iPadOS", "tablet"
+	case strings.Contains(agent, "iPhone"):
+		platform, kind = "iOS", "phone"
 	case strings.Contains(agent, "Windows"):
-		return browser + " · Windows"
+		platform, kind = "Windows", "desktop"
 	case strings.Contains(agent, "Macintosh"):
-		return browser + " · macOS"
+		platform, kind = "macOS", "desktop"
 	case strings.Contains(agent, "Linux"):
-		return browser + " · Linux"
-	default:
-		return browser
+		platform, kind = "Linux", "desktop"
 	}
+	name, source := "", "客户端"
+	if client != nil {
+		switch client.Platform {
+		case "Android", "Android TV", "iOS", "iPadOS", "Windows", "macOS", "Linux", "HarmonyOS", "tvOS":
+			platform = client.Platform
+		}
+		switch client.Type {
+		case "phone", "tablet", "desktop", "tv":
+			kind = client.Type
+		}
+		model := strings.TrimSpace(client.Model)
+		if len(model) <= 128 && utf8.RuneCountInString(model) <= 48 && strings.IndexFunc(model, func(r rune) bool {
+			return !unicode.IsPrint(r) || strings.ContainsRune("·<>", r)
+		}) < 0 {
+			name = model
+		}
+	} else if !strings.Contains(agent, "; wv)") {
+		switch {
+		case strings.Contains(agent, "Edg/"), strings.Contains(agent, "EdgA/"), strings.Contains(agent, "EdgiOS/"):
+			name = "Edge"
+		case strings.Contains(agent, "Firefox/"), strings.Contains(agent, "FxiOS/"):
+			name = "Firefox"
+		case strings.Contains(agent, "OPR/"):
+			name = "Opera"
+		case strings.Contains(agent, "Chrome/"), strings.Contains(agent, "CriOS/"):
+			name = "Chrome"
+		case strings.Contains(agent, "Safari/") && strings.Contains(agent, "Version/"):
+			name = "Safari"
+		case strings.HasPrefix(agent, "Mozilla/"):
+			name = "浏览器"
+		}
+		if name != "" {
+			source = "浏览器"
+			if platform == "Android" && strings.Contains(agent, "Mobile") {
+				kind = "phone"
+			}
+		}
+	}
+	if name == "" {
+		if platform == "" {
+			return sessionDisplay{Label: "未知设备 · 未知客户端", DeviceType: kind}
+		}
+		return sessionDisplay{Label: platform + " 设备 · 客户端", DeviceType: kind}
+	}
+	if platform != "" {
+		name += " · " + platform
+	}
+	if name != "浏览器" && !strings.HasPrefix(name, "浏览器 · ") {
+		name += " · " + source
+	}
+	return sessionDisplay{Label: name, DeviceType: kind}
 }
 
 func activeViewerSessions(ctx context.Context, id uint) ([]redis.Z, error) {
@@ -92,12 +168,8 @@ func listDevices(ctx context.Context, id uint, current string) ([]viewerDevice, 
 		if !ok {
 			continue
 		}
-		label := labels[digest]
-		if label == "" {
-			label = "未知设备"
-		}
 		devices = append(devices, viewerDevice{
-			ID: tokenDigest(digest), Label: label, Current: digest == current,
+			ID: tokenDigest(digest), sessionDisplay: readSessionLabel(labels[digest]), Current: digest == current,
 			SignedInAt: time.UnixMilli(int64(session.Score)).Add(-config.AuthTokenExpires * time.Hour),
 		})
 	}

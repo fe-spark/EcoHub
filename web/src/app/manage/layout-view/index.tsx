@@ -316,6 +316,7 @@ function ManageLayoutInner({
                     },
                     {
                       key: "devices",
+                      icon: <DesktopOutlined aria-hidden />,
                       label: "登录设备",
                       onClick: () => setShowDevices(true),
                     },

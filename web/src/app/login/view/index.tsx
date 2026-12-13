@@ -1,5 +1,7 @@
 "use client";
 
+import { cleanMailbox } from "@/lib/mailbox";
+
 import { useEffect, useState } from "react";
 import { Alert, Button, Form, Input, Modal, Radio, Space, Spin, Tooltip } from "antd";
 import {
@@ -80,7 +82,7 @@ export default function LoginPageView({ registration = false }: { registration?:
         deviceLimitReached?: boolean;
         devices?: typeof devices;
       }>(registration ? "/register" : "/login", {
-        userName: userName.trim(),
+        userName: !registration && /[@＠]/.test(userName) ? cleanMailbox(userName) : userName.trim(),
         password,
         ...(registration ? { email: email?.trim() } : {}),
         ...(registration && mode === "invite" ? { inviteCode: inviteCode?.trim() } : {}),
@@ -249,7 +251,7 @@ export default function LoginPageView({ registration = false }: { registration?:
                   { required: true, whitespace: true, message: "请输入邮箱" },
                   { type: "email", message: "请输入有效的邮箱地址" },
                 ]}
-                normalize={(value) => value.trim()}
+                normalize={cleanMailbox}
               >
                 <Input
                   size="large"

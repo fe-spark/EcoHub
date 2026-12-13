@@ -133,10 +133,11 @@ func clearLoginAttempts(keys ...string) {
 // Login 管理员登录接口
 func (h *UserHandler) Login(c *gin.Context) {
 	var u struct {
-		UserName      string `json:"userName"`
-		Password      string `json:"password"`
-		ReplaceDevice string `json:"replaceDevice"`
-		ReplaceOldest bool   `json:"replaceOldest"`
+		UserName      string        `json:"userName"`
+		Password      string        `json:"password"`
+		ClientDevice  *clientDevice `json:"clientDevice"`
+		ReplaceDevice string        `json:"replaceDevice"`
+		ReplaceOldest bool          `json:"replaceOldest"`
 	}
 	if err := c.ShouldBindJSON(&u); err != nil {
 		dto.Failed("登录信息异常!!!", c)
@@ -145,6 +146,9 @@ func (h *UserHandler) Login(c *gin.Context) {
 	if len(u.UserName) <= 0 || len(u.Password) <= 0 {
 		dto.Failed("用户名和密码信息不能为空", c)
 		return
+	}
+	if strings.ContainsAny(u.UserName, "@＠") {
+		u.UserName = cleanMailbox(u.UserName)
 	}
 	ipKey, ipAcctKey := loginLimiterKeys(c, u.UserName)
 	if !reserveLoginAttempts(ipKey, ipAcctKey) {
@@ -156,7 +160,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 		dto.Failed("无法建立登录会话，请重试", c)
 		return
 	}
-	token, err := UserSvc.loginOnDevice(u.UserName, u.Password, device, browserSessionLabel(c.Request.UserAgent()), u.ReplaceOldest, u.ReplaceDevice)
+	token, err := UserSvc.loginOnDevice(u.UserName, u.Password, device, sessionLabel(c.Request.UserAgent(), u.ClientDevice), u.ReplaceOldest, u.ReplaceDevice)
 	if err != nil {
 		if errors.Is(err, errRegistrationRejected) || err == errRegistrationPending || err == errDeviceLimit {
 			clearLoginAttempts(ipKey, ipAcctKey)

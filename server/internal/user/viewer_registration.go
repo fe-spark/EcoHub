@@ -28,10 +28,11 @@ const (
 )
 
 type registerRequest struct {
-	Email      string `json:"email"`
-	UserName   string `json:"userName"`
-	Password   string `json:"password"`
-	InviteCode string `json:"inviteCode"`
+	ClientDevice *clientDevice `json:"clientDevice"`
+	Email        string        `json:"email"`
+	UserName     string        `json:"userName"`
+	Password     string        `json:"password"`
+	InviteCode   string        `json:"inviteCode"`
 }
 
 var (
@@ -52,8 +53,24 @@ func (e *rejectedApplication) Unwrap() error { return errRegistrationRejected }
 var errInvalidEmail = errors.New("请输入有效的邮箱地址")
 var errEmailTaken = errors.New("邮箱已被其它账号使用")
 
+// Fold common keyboard variants only in email fields, never in passwords.
+func cleanMailbox(raw string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\ufeff', '\u2060', '\u200e', '\u200f':
+			return -1
+		case '。', '｡':
+			return '.'
+		}
+		if r >= '！' && r <= '～' {
+			return r - 0xfee0
+		}
+		return r
+	}, raw))
+}
+
 func normalizeEmail(raw string) (string, error) {
-	email := strings.ToLower(strings.TrimSpace(raw))
+	email := strings.ToLower(cleanMailbox(raw))
 	addr, err := mail.ParseAddress(email)
 	local, domain, _ := strings.Cut(email, "@")
 	if err != nil || addr.Address != email || len(email) > 254 || len(local) > 64 || !strings.Contains(domain, ".") || strings.ContainsAny(domain, "_[]") {
@@ -249,7 +266,7 @@ func (h *UserHandler) Register(c *gin.Context) {
 		dto.Success(gin.H{"signedIn": false}, "注册成功，请登录", c)
 		return
 	}
-	token, err := UserSvc.loginOnDevice(u.UserName, req.Password, device, browserSessionLabel(c.Request.UserAgent()), false, "")
+	token, err := UserSvc.loginOnDevice(u.UserName, req.Password, device, sessionLabel(c.Request.UserAgent(), req.ClientDevice), false, "")
 	if err != nil {
 		dto.Success(gin.H{"signedIn": false}, "注册成功，请登录", c)
 		return

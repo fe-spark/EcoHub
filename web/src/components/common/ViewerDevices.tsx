@@ -1,11 +1,30 @@
 "use client";
 
+import { DesktopOutlined, MobileOutlined, TabletOutlined, VideoCameraOutlined, GlobalOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
 import { Alert, Button, Flex, Modal, Popconfirm, Space, Spin, Tag } from "antd";
 import { ApiGet } from "@/lib/client-api";
 import { accountRequest, needsRecovery, type ViewerAccount } from "@/lib/viewer-account";
 
-type Device = { id: string; label: string; signedInAt: string; current: boolean };
+const deviceIcons = {
+  phone: MobileOutlined, tablet: TabletOutlined, tv: VideoCameraOutlined, desktop: DesktopOutlined,
+};
+
+function DeviceLabel({ device }: { device: Device }) {
+  const Icon = device.deviceType ? deviceIcons[device.deviceType] : GlobalOutlined;
+  const [title, ...details] = device.label.split(" · ");
+  return (
+    <Space>
+      <Icon aria-hidden style={{ fontSize: 20 }} />
+      <Space orientation="vertical" size={0}>
+        <strong>{title} · {device.id.slice(-4)}</strong>
+        {details.length > 0 && <span>{details.join(" · ")}</span>}
+      </Space>
+    </Space>
+  );
+}
+
+type Device = { deviceType?: keyof typeof deviceIcons; id: string; label: string; signedInAt: string; current: boolean };
 
 export function ViewerDevices({
   account,
@@ -96,9 +115,7 @@ export function ViewerDevices({
               >
                 <Flex justify="space-between" align="center" gap={8}>
                   <Space orientation="vertical" size={2}>
-                    <strong>
-                      {device.label} · {device.id.slice(-4)}
-                    </strong>
+                    <DeviceLabel device={device} />
                     <span>登录于 {new Date(device.signedInAt).toLocaleString()}</span>
                   </Space>
                   {device.current ? (

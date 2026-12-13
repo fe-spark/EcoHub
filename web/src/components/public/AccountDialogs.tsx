@@ -1,5 +1,7 @@
 "use client";
 
+import { cleanMailbox } from "@/lib/mailbox";
+
 import { useRef, useState } from "react";
 import { Alert, Form, Input, Modal } from "antd";
 import { useRouter } from "next/navigation";
@@ -127,7 +129,7 @@ function ProfileDialog({ account, onClose }: Props) {
           <Form.Item
             label="邮箱"
             name="email"
-            normalize={(v) => v.trim()}
+            normalize={cleanMailbox}
             rules={[
               { required: !!account.email, message: "请输入邮箱" },
               { type: "email", message: "请输入有效的邮箱地址" },
