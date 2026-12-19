@@ -296,7 +296,6 @@ func TestProvideService_GetTVBoxConfig_InjectsLivesWhenEnabled(t *testing.T) {
 	if err := repobase.SaveSiteBasic(model.BasicConfig{
 		SiteName:      "测试站",
 		PrivateAccess: true,
-		ProvideKey:    "secret123",
 	}); err != nil {
 		t.Fatalf("SaveSiteBasic: %v", err)
 	}

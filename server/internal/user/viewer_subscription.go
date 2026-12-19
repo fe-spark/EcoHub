@@ -105,28 +105,40 @@ func (h *UserHandler) OwnSubscription(c *gin.Context) {
 	if !ok {
 		return
 	}
-	settings, err := getViewerSettings(conn)
 	site, siteErr := repobase.GetSiteBasic()
-	if err != nil || siteErr != nil {
+	if siteErr != nil {
 		dto.Failed("无法读取订阅设置", c)
 		return
 	}
-	if !settings.AllowOwnSubscription || site.SubscriptionsDisabled {
+	if site.SubscriptionMode() != model.SubscriptionAccount {
 		dto.Success(nil, "未开放", c)
 		return
 	}
 	if c.Query("summary") == "1" {
 		var sub model.ViewerSubscription
-		err := conn.Select("user_id", "expires_at").Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", id, time.Now()).Take(&sub).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			dto.Success(nil, "暂无订阅", c)
-			return
-		}
-		if err != nil {
+		hasSub := false
+		var expiresAt *time.Time
+		if err := conn.Select("user_id", "expires_at").Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", id, time.Now()).Take(&sub).Error; err == nil {
+			hasSub = true
+			expiresAt = sub.ExpiresAt
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			dto.Failed("无法读取订阅", c)
 			return
 		}
-		dto.Success(gin.H{"expiresAt": sub.ExpiresAt}, "获取成功", c)
+		var reqRow model.ViewerSubscriptionRequest
+		requestStatus := ""
+		if err := conn.Select("status").First(&reqRow, id).Error; err == nil {
+			requestStatus = reqRow.Status
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			dto.Failed("无法读取申请状态", c)
+			return
+		}
+		dto.Success(gin.H{
+			"available":       true,
+			"hasSubscription": hasSub,
+			"expiresAt":       expiresAt,
+			"requestStatus":   requestStatus,
+		}, "获取成功", c)
 		return
 	}
 	var owner model.User
@@ -134,29 +146,34 @@ func (h *UserHandler) OwnSubscription(c *gin.Context) {
 		dto.Failed("账号不可用", c)
 		return
 	}
-	sendSubscription(c, conn, owner)
-}
-
-func (h *UserHandler) SubscriptionPolicy(c *gin.Context) {
-	var req struct {
-		Allow *bool `json:"allowOwnSubscription"`
-	}
-	if c.ShouldBindJSON(&req) != nil || req.Allow == nil {
-		dto.Failed("请选择是否允许查看本人订阅", c)
-		return
-	}
-	err := db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		settings, err := lockViewerSettings(tx)
-		if err != nil {
-			return err
+	var subData any
+	var sub model.ViewerSubscription
+	if err := conn.First(&sub, owner.ID).Error; err == nil {
+		key := subscriptionKey(sub)
+		invalid := key == ""
+		if sub.ExpiresAt != nil && !sub.ExpiresAt.After(time.Now()) {
+			key = ""
 		}
-		return tx.Model(&settings).Update("allow_own_subscription", *req.Allow).Error
-	})
-	if err != nil {
-		dto.Failed("无法保存订阅设置", c)
+		subData = gin.H{"key": key, "requiresReissue": invalid, "expiresAt": sub.ExpiresAt, "createdAt": sub.CreatedAt}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		dto.Failed("无法读取订阅", c)
 		return
 	}
-	dto.SuccessOnlyMsg("已保存", c)
+	var reqData any
+	var reqRow model.ViewerSubscriptionRequest
+	if err := conn.First(&reqRow, owner.ID).Error; err == nil {
+		reqData = gin.H{
+			"status":       reqRow.Status,
+			"reason":       reqRow.Reason,
+			"rejectReason": reqRow.RejectReason,
+			"createdAt":    reqRow.CreatedAt,
+			"reviewedAt":   reqRow.ReviewedAt,
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		dto.Failed("无法读取申请记录", c)
+		return
+	}
+	dto.Success(gin.H{"subscription": subData, "request": reqData}, "获取成功", c)
 }
 
 func (h *UserHandler) RenewSubscription(c *gin.Context) {
@@ -217,6 +234,33 @@ func sendSubscription(c *gin.Context, conn *gorm.DB, owner model.User) {
 	dto.Success(gin.H{"key": key, "requiresReissue": invalid, "expiresAt": sub.ExpiresAt, "createdAt": sub.CreatedAt}, "获取成功", c)
 }
 
+func createSubscriptionRecord(tx *gorm.DB, ownerID uint, expiresAt *time.Time) (model.ViewerSubscription, string, error) {
+	random, err := utils.RandomString(24)
+	if err != nil {
+		return model.ViewerSubscription{}, "", errors.New("无法生成订阅密钥")
+	}
+	key := "s_" + random
+	aead, err := viewerSecretCipher(subscriptionCipherPurpose)
+	if err != nil {
+		return model.ViewerSubscription{}, "", errors.New("无法加密订阅密钥")
+	}
+	digest := tokenDigest(key)
+	sub := model.ViewerSubscription{
+		UserID:       ownerID,
+		Digest:       digest,
+		EncryptedKey: aead.Seal(nil, nil, []byte(key), []byte(digest)),
+		ExpiresAt:    expiresAt,
+		CreatedAt:    time.Now(),
+	}
+	if err := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"digest", "encrypted_key", "expires_at", "created_at"}),
+	}).Create(&sub).Error; err != nil {
+		return model.ViewerSubscription{}, "", errors.New("无法保存订阅，请重试")
+	}
+	return sub, key, nil
+}
+
 func (h *UserHandler) IssueViewerSubscription(c *gin.Context) {
 	var req struct {
 		ExpiresAt *time.Time `json:"expiresAt"`
@@ -233,20 +277,9 @@ func (h *UserHandler) IssueViewerSubscription(c *gin.Context) {
 		dto.Failed("请选择有效的到期时间", c)
 		return
 	}
-	random, err := utils.RandomString(24)
-	if err != nil {
-		dto.Failed("无法生成订阅密钥", c)
-		return
-	}
-	key := "s_" + random
-	aead, err := viewerSecretCipher(subscriptionCipherPurpose)
-	if err != nil {
-		dto.Failed("无法加密订阅密钥", c)
-		return
-	}
-	digest := tokenDigest(key)
 	var sub model.ViewerSubscription
-	err = db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+	var key string
+	err := db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		owner, err := managedViewer(c, tx, true)
 		if err != nil {
 			return err
@@ -254,12 +287,26 @@ func (h *UserHandler) IssueViewerSubscription(c *gin.Context) {
 		if owner.Status != 0 {
 			return errors.New("只有已启用的账号可以创建订阅")
 		}
-		sub = model.ViewerSubscription{UserID: owner.ID, Digest: digest, EncryptedKey: aead.Seal(nil, nil, []byte(key), []byte(digest)), ExpiresAt: req.ExpiresAt, CreatedAt: time.Now()}
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"digest", "encrypted_key", "expires_at", "created_at"})}).Create(&sub).Error; err != nil {
-			return errors.New("无法保存订阅，请重试")
+		var createErr error
+		sub, key, createErr = createSubscriptionRecord(tx, owner.ID, req.ExpiresAt)
+		if createErr != nil {
+			return createErr
 		}
-		return nil
+		claims, _ := httpx.CurrentClaims(c)
+		now := time.Now()
+		var reviewerID *uint
+		if claims != nil && claims.UserID > 0 {
+			rid := claims.UserID
+			reviewerID = &rid
+		}
+		return tx.Model(&model.ViewerSubscriptionRequest{}).
+			Where("user_id = ? AND status = ?", owner.ID, model.SubscriptionRequestPending).
+			Updates(map[string]any{
+				"status":        model.SubscriptionRequestApproved,
+				"reject_reason": "",
+				"reviewed_at":   &now,
+				"reviewed_by":   reviewerID,
+			}).Error
 	})
 	if err != nil {
 		dto.Failed(err.Error(), c)

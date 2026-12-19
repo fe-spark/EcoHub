@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"crypto/subtle"
 	"net/http"
 	"strings"
 	"sync"
@@ -147,53 +146,86 @@ func clearAuthCookieIfPresent(c *gin.Context) {
 	}
 }
 
-// checkProvideKeyWithLimit 统一执行订阅密钥的限流检查、恒定时间比对与失败计数。
-func checkProvideKeyWithLimit(c *gin.Context, key, expectedKey string) (matched bool, rateLimited bool, missingExpected bool) {
-	clientKey := rateLimitClientKey(c)
-	if !isProvideKeyAllowed(clientKey) {
-		return false, true, false
+// resolveAuthenticatedUser 统一校验 Web 端登录态（JWT + 会话 + 账号状态 + 角色一致）。
+func resolveAuthenticatedUser(c *gin.Context, clearCookie bool) (uc *utils.UserClaims, statusCode int, msg string) {
+	authToken := httpx.ReadAuthToken(c)
+	if authToken == "" {
+		return nil, http.StatusUnauthorized, "该站点已开启私有化访问，请先登录账号"
 	}
-	if expectedKey == "" {
-		return false, false, true
+	parsed, err := utils.ParseToken(authToken)
+	if err == nil && parsed != nil && parsed.UserID > 0 {
+		tokenStatus, tokenErr := user.UserSvc.VerifyToken(parsed.UserID, parsed.Role, authToken)
+		if tokenErr != nil {
+			return nil, http.StatusServiceUnavailable, "登录状态暂不可用"
+		}
+		if tokenStatus == user.TokenValid {
+			status, role, statusErr := user.UserSvc.AccountGate(parsed.UserID)
+			if statusErr != nil {
+				return nil, http.StatusServiceUnavailable, "登录状态暂不可用"
+			}
+			if status != 0 {
+				_ = user.UserSvc.ClearUserSessions(parsed.UserID)
+				if clearCookie {
+					clearAuthCookieIfPresent(c)
+				}
+				return nil, http.StatusUnauthorized, "账号已被禁用"
+			}
+			if parsed.Role != role {
+				_ = user.UserSvc.UserLogout(parsed.UserID, parsed.Role, authToken)
+				if clearCookie {
+					clearAuthCookieIfPresent(c)
+				}
+				return nil, http.StatusUnauthorized, "身份验证信息已失效,请重新登录!!!"
+			}
+			parsed.Role = role
+			return parsed, http.StatusOK, ""
+		}
 	}
-	if subtle.ConstantTimeCompare([]byte(key), []byte(expectedKey)) == 1 {
-		clearProvideKeyFailures(clientKey)
-		return true, false, false
+	if clearCookie {
+		clearAuthCookieIfPresent(c)
 	}
-	if recordProvideKeyFailure(clientKey) {
-		return false, true, false
-	}
-	return false, false, false
+	return nil, http.StatusUnauthorized, "该站点已开启私有化访问，请先登录账号"
 }
 
-// HasValidPrivateRequestAuth 校验当前请求是否携带有效订阅密钥（含失败限流）或有效登录态，不写响应。
-func HasValidPrivateRequestAuth(c *gin.Context, expectedKey string, subscriptionsDisabled ...bool) bool {
+func setAuthenticatedUser(c *gin.Context, uc *utils.UserClaims) {
+	c.Set(config.AuthUserClaims, uc)
+	c.Set("user_id", uc.UserID)
+	c.Set("role", uc.Role)
+}
+
+// verifyAccountSubscriptionKey 校验个人专属订阅链接（s_ 前缀），含失败限流。
+func verifyAccountSubscriptionKey(c *gin.Context, key string) (ProvideAccess, int, string, bool) {
+	ip := rateLimitClientKey(c)
+	if !isProvideKeyAllowed(ip) {
+		return ProvideAccess{}, http.StatusTooManyRequests, "订阅密钥尝试过于频繁，请稍后再试", false
+	}
+	if !strings.HasPrefix(key, "s_") {
+		recordProvideKeyFailure(ip)
+		return ProvideAccess{}, http.StatusForbidden, "账号订阅链接无效或已失效", false
+	}
+	matched, err := user.ValidateViewerSubscription(c.Request.Context(), key)
+	if err != nil {
+		return ProvideAccess{}, http.StatusServiceUnavailable, "暂时无法验证订阅，请稍后重试", false
+	}
+	if !matched {
+		recordProvideKeyFailure(ip)
+		return ProvideAccess{}, http.StatusForbidden, "账号订阅链接无效或已失效", false
+	}
+	clearProvideKeyFailures(ip)
+	return ProvideAccess{Mode: model.SubscriptionAccount, Key: key}, http.StatusOK, "", true
+}
+
+// HasValidPrivateRequestAuth 校验当前请求是否携带有效登录态，不写响应。
+func HasValidPrivateRequestAuth(c *gin.Context) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
-	expectedKey = strings.TrimSpace(expectedKey)
-	if key := extractProvideKey(c); key != "" && !strings.HasPrefix(key, "s_") && (len(subscriptionsDisabled) == 0 || !subscriptionsDisabled[0]) {
-		matched, _, _ := checkProvideKeyWithLimit(c, key, expectedKey)
-		return matched
-	}
-	authToken := httpx.ReadAuthToken(c)
-	if authToken == "" {
-		return false
-	}
-	uc, err := utils.ParseToken(authToken)
-	if err != nil || uc == nil || uc.UserID == 0 {
-		return false
-	}
-	tokenStatus, tokenErr := user.UserSvc.VerifyToken(uc.UserID, uc.Role, authToken)
-	if tokenErr != nil || tokenStatus != user.TokenValid {
-		return false
-	}
-	status, role, statusErr := user.UserSvc.AccountGate(uc.UserID)
-	return statusErr == nil && status == 0 && uc.Role == role
+	uc, _, _ := resolveAuthenticatedUser(c, false)
+	return uc != nil
 }
 
-// PrivateAccessGuard 动态私有化守卫
-// 当后台开启「私有化访问」时，前台业务接口必须携带有效登录态或有效的订阅密钥（X-Provide-Key / ?key=）
+// PrivateAccessGuard 前台登录访问守卫
+// 当后台开启「前台需登录访问」时，前台业务接口必须携带有效登录态。
 func PrivateAccessGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg, err := repobase.GetSiteBasic()
@@ -206,102 +238,71 @@ func PrivateAccessGuard() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		key := extractProvideKey(c)
-		disabled := cfg.SubscriptionsDisabled
-
-		// 1. 携带站点共享订阅密钥时（s_ 个人订阅仅用于 /api/provide/*）：先校验限流与配置完整性，再使用恒定时间比对
-		if key != "" && !disabled && !strings.HasPrefix(key, "s_") {
-			matched, rateLimited, missingExpected := checkProvideKeyWithLimit(c, key, strings.TrimSpace(cfg.ProvideKey))
-			if matched {
-				c.Next()
-				return
+		uc, statusCode, msg := resolveAuthenticatedUser(c, true)
+		if uc == nil {
+			data := any(gin.H{"private_access": true})
+			if statusCode == http.StatusServiceUnavailable {
+				data = nil
 			}
-			if rateLimited {
-				dto.CustomResult(http.StatusTooManyRequests, dto.FAILED, gin.H{"private_access": true}, "订阅密钥尝试过于频繁，请稍后再试", c)
-				c.Abort()
-				return
-			}
-			if missingExpected {
-				dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "该软件源已开启私有化访问，但管理员未设置订阅密钥，请联系管理员", c)
-				c.Abort()
-				return
-			}
-			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "私有化订阅密钥错误，请核对后重试", c)
+			dto.CustomResult(statusCode, dto.FAILED, data, msg, c)
 			c.Abort()
 			return
 		}
-
-		// 2. 检查 Web 端用户 Token
-		authToken := httpx.ReadAuthToken(c)
-
-		if authToken != "" {
-			uc, err := utils.ParseToken(authToken)
-			if err == nil && uc != nil && uc.UserID > 0 {
-				tokenStatus, tokenErr := user.UserSvc.VerifyToken(uc.UserID, uc.Role, authToken)
-				if tokenErr != nil {
-					dto.CustomResult(http.StatusServiceUnavailable, dto.FAILED, nil, "登录状态暂不可用", c)
-					c.Abort()
-					return
-				}
-				if tokenStatus == user.TokenValid {
-					status, role, statusErr := user.UserSvc.AccountGate(uc.UserID)
-					if statusErr != nil {
-						dto.CustomResult(http.StatusServiceUnavailable, dto.FAILED, nil, "登录状态暂不可用", c)
-						c.Abort()
-						return
-					}
-					if status != 0 {
-						_ = user.UserSvc.ClearUserSessions(uc.UserID)
-						clearAuthCookieIfPresent(c)
-						dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "账号已被禁用", c)
-						c.Abort()
-						return
-					}
-					if uc.Role != role {
-						_ = user.UserSvc.UserLogout(uc.UserID, uc.Role, authToken)
-						clearAuthCookieIfPresent(c)
-						dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "身份验证信息已失效,请重新登录!!!", c)
-						c.Abort()
-						return
-					}
-					uc.Role = role
-					c.Set(config.AuthUserClaims, uc)
-					c.Set("user_id", uc.UserID)
-					c.Set("role", role)
-					c.Next()
-					return
-				}
-			}
-			// 仅当请求携带了登录 Cookie 且校验失效时清理残留 Cookie，避免无 Cookie 的 Header 调用多出 Set-Cookie
-			clearAuthCookieIfPresent(c)
-		}
-
-		if disabled && key != "" {
-			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "该站点已关闭第三方订阅，请登录账号后访问", c)
-			c.Abort()
-			return
-		}
-		if strings.HasPrefix(key, "s_") {
-			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "请登录账号访问网站，账号订阅链接仅可用于第三方订阅", c)
-			c.Abort()
-			return
-		}
-		if disabled {
-			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "该站点已开启私有化访问，请登录账号", c)
-			c.Abort()
-			return
-		}
-		// 3. 既未提供有效 key，又无有效登录态，明确提示私有化
-		dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "该站点已开启私有化访问，请登录账号或使用有效订阅密钥", c)
-		c.Abort()
+		setAuthenticatedUser(c, uc)
+		c.Next()
 	}
 }
 
-// ProvideKeyGuard TVBox/影视仓/客户端专属访问密钥校验
-// 当开启私有化时：
-// 1. 若未配置 ProvideKey，拒绝访问
-// 2. 若未带 key，提示需要提供订阅密钥
-// 3. 若配置了 ProvideKey，使用恒定时间校验 ?key= 或 Header X-Provide-Key，并限制错误频次
+// HlsCleanGuard HLS 过滤子清单守卫：
+// - 前台无需登录，或第三方订阅为「站点共享订阅（免密）」时直接放行；
+// - 「仅账号专属订阅」模式下支持携带有效 s_ 个人链接或有效登录态；
+// - 「关闭」第三方订阅时仅支持有效登录态。
+func HlsCleanGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		cfg, err := repobase.GetSiteBasic()
+		if err != nil {
+			dto.Failed("站点配置读取失败", c)
+			c.Abort()
+			return
+		}
+		mode := cfg.SubscriptionMode()
+		if !cfg.PrivateAccess || mode == model.SubscriptionLegacy {
+			c.Next()
+			return
+		}
+		if mode == model.SubscriptionAccount {
+			if key := extractProvideKey(c); key != "" {
+				access, statusCode, msg, ok := verifyAccountSubscriptionKey(c, key)
+				if !ok {
+					dto.CustomResult(statusCode, dto.FAILED, gin.H{"private_access": true}, msg, c)
+					c.Abort()
+					return
+				}
+				c.Header("Cache-Control", "private, no-store")
+				c.Set(provideAccessContext, access)
+				c.Next()
+				return
+			}
+		}
+		uc, statusCode, msg := resolveAuthenticatedUser(c, true)
+		if uc == nil {
+			data := any(gin.H{"private_access": true})
+			if statusCode == http.StatusServiceUnavailable {
+				data = nil
+			}
+			dto.CustomResult(statusCode, dto.FAILED, data, msg, c)
+			c.Abort()
+			return
+		}
+		setAuthenticatedUser(c, uc)
+		c.Next()
+	}
+}
+
+// ProvideKeyGuard 第三方订阅接口守卫（三态完全由 SubscriptionMode 决定）：
+// 1. disabled：拒绝所有订阅接口
+// 2. legacy（站点共享订阅）：免密钥，直接放行
+// 3. account（仅账号专属订阅）：必须携带有效的 s_ 个人链接，且禁止访问 /api/provide/app
 func ProvideKeyGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cfg, err := repobase.GetSiteBasic()
@@ -310,76 +311,37 @@ func ProvideKeyGuard() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if cfg.SubscriptionsDisabled {
+		switch cfg.SubscriptionMode() {
+		case model.SubscriptionDisabled:
 			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "站点已关闭第三方订阅", c)
 			c.Abort()
 			return
-		}
-		if !cfg.PrivateAccess {
+		case model.SubscriptionLegacy:
+			c.Set(provideAccessContext, ProvideAccess{Mode: model.SubscriptionLegacy})
 			c.Next()
 			return
-		}
-
-		key := extractProvideKey(c)
-		if key == "" {
-			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "该软件源已开启私有化访问，请输入订阅密钥", c)
-			c.Abort()
-			return
-		}
-
-		// 私有化站点同时支持个人专属订阅（s_ 前缀）与站点共享密钥
-		if strings.HasPrefix(key, "s_") {
-			c.Header("Cache-Control", "private, no-store")
+		case model.SubscriptionAccount:
 			if c.FullPath() == "/api/provide/app" {
 				dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "账号专属订阅不支持 App 源", c)
 				c.Abort()
 				return
 			}
-			ip := rateLimitClientKey(c)
-			if !isProvideKeyAllowed(ip) {
-				dto.CustomResult(http.StatusTooManyRequests, dto.FAILED, nil, "订阅密钥尝试过于频繁，请稍后再试", c)
+			key := extractProvideKey(c)
+			if key == "" {
+				dto.CustomResult(http.StatusUnauthorized, dto.FAILED, nil, "该软件源已开启账号专属订阅，请使用个人订阅链接", c)
 				c.Abort()
 				return
 			}
-			matched, err := user.ValidateViewerSubscription(c.Request.Context(), key)
-			if err != nil {
-				dto.CustomResult(http.StatusServiceUnavailable, dto.FAILED, nil, "暂时无法验证订阅，请稍后重试", c)
+			access, statusCode, msg, ok := verifyAccountSubscriptionKey(c, key)
+			if !ok {
+				dto.CustomResult(statusCode, dto.FAILED, nil, msg, c)
 				c.Abort()
 				return
 			}
-			if !matched {
-				recordProvideKeyFailure(ip)
-				dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "账号订阅链接无效或已失效", c)
-				c.Abort()
-				return
-			}
-			clearProvideKeyFailures(ip)
-			c.Set(provideAccessContext, ProvideAccess{Mode: model.SubscriptionAccount, Key: key})
+			c.Header("Cache-Control", "private, no-store")
+			c.Set(provideAccessContext, access)
 			c.Next()
 			return
 		}
-
-		expectedKey := strings.TrimSpace(cfg.ProvideKey)
-		if expectedKey == "" {
-			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "该软件源已开启私有化访问，但管理员未设置订阅密钥，请联系管理员", c)
-			c.Abort()
-			return
-		}
-
-		matched, rateLimited, _ := checkProvideKeyWithLimit(c, key, expectedKey)
-		if !matched {
-			if rateLimited {
-				dto.CustomResult(http.StatusTooManyRequests, dto.FAILED, gin.H{"private_access": true}, "订阅密钥尝试过于频繁，请稍后再试", c)
-				c.Abort()
-				return
-			}
-			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "私有化订阅密钥错误，请核对后重试", c)
-			c.Abort()
-			return
-		}
-
-		c.Header("Cache-Control", "private, no-store")
-		c.Set(provideAccessContext, ProvideAccess{Mode: model.SubscriptionLegacy, Key: key})
-		c.Next()
 	}
 }

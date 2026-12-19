@@ -9,6 +9,7 @@ import {
   SettingOutlined,
   GlobalOutlined,
   CloudServerOutlined,
+  UserAddOutlined,
 } from "@ant-design/icons";
 import type { ThemeMode } from "@/components/theme/ThemeDock";
 
@@ -46,6 +47,7 @@ export const menuItems: MenuItem[] = [
   { key: "/manage/live", icon: <DesktopOutlined />, label: "电视直播" },
   { key: "/manage/subscribe", icon: <ShareAltOutlined />, label: "多端订阅" },
   { key: "/manage/system/website", icon: <GlobalOutlined />, label: "网站配置" },
+  { key: "/manage/system/invites", icon: <UserAddOutlined />, label: "我的邀请" },
   {
     key: "sub-integrations",
     icon: <CloudServerOutlined />,
@@ -85,6 +87,7 @@ export function resolveMenuKey(pathname: string): string {
   if (pathname.startsWith("/manage/system/sentry")) return "/manage/system/sentry";
   if (pathname.startsWith("/manage/system/umami")) return "/manage/system/umami";
   if (pathname.startsWith("/manage/system/users")) return "/manage/system/users";
+  if (pathname.startsWith("/manage/system/invites")) return "/manage/system/invites";
   if (pathname.startsWith("/manage/system/website")) return "/manage/system/website";
   if (pathname.startsWith("/manage/system/security")) return "/manage/system/security";
   if (pathname.startsWith("/manage/system/logs")) return "/manage/system/logs";

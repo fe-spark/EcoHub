@@ -7,6 +7,7 @@ import { ApiGet } from "@/lib/client-api";
 import { buildProvideSubscribeUrl, copyTextToClipboard } from "@/lib/provide-url";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { useAppMessage } from "@/lib/useAppMessage";
+import { resolveSubscriptionMode, type SubscriptionModeConfig } from "@/lib/subscription-mode";
 import { useExpired, type Subscription } from "@/components/common/SubscriptionLink";
 
 interface SubscribeItem {
@@ -14,14 +15,13 @@ interface SubscribeItem {
   label: string;
   title: string;
   path: string;
-  withKey?: boolean;
 }
 
 const ALL_ITEMS: SubscribeItem[] = [
-  { key: "tvbox", label: "TVBox", title: "TVBox / 影视仓配置", path: "/api/provide/tvbox", withKey: true },
-  { key: "live", label: "直播", title: "直播源订阅", path: "/api/provide/live", withKey: true },
-  { key: "vod", label: "MacCMS", title: "MacCMS V10 接口", path: "/api/provide/vod", withKey: true },
-  { key: "client", label: "App 源", title: "EcoHub 客户端软件源", path: "/api/provide/app", withKey: true },
+  { key: "tvbox", label: "TVBox", title: "TVBox / 影视仓配置", path: "/api/provide/tvbox" },
+  { key: "live", label: "直播", title: "直播源订阅", path: "/api/provide/live" },
+  { key: "vod", label: "MacCMS", title: "MacCMS V10 接口", path: "/api/provide/vod" },
+  { key: "client", label: "App 源", title: "EcoHub 客户端软件源", path: "/api/provide/app" },
 ];
 
 export interface SubscribeModalProps {
@@ -34,7 +34,7 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
   const { message } = useAppMessage();
   const { token } = theme.useToken();
   const [adminConfig, setAdminConfig] = useState<
-    { siteUrl?: string; provideKey?: string; privateAccess?: boolean; subscriptionsDisabled?: boolean } | null
+    ({ siteUrl?: string } & SubscriptionModeConfig) | null
   >(null);
   const [failed, setFailed] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -60,9 +60,9 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
             if (!active) return;
             const admin = me.code === 0 && Boolean(me.data?.isAdmin);
             setIsAdmin(admin);
-            if (!admin && resp.data.privateAccess && !resp.data.subscriptionsDisabled) {
-              const sub = await ApiGet<Subscription | null>("/account/subscription");
-              if (active) setOwnSub(sub.code === 0 ? sub.data : null);
+            if (resolveSubscriptionMode(resp.data) === "account") {
+              const sub = await ApiGet<{ subscription?: Subscription | null } | null>("/account/subscription");
+              if (active) setOwnSub(sub.code === 0 ? (sub.data?.subscription ?? null) : null);
             } else {
               setOwnSub(null);
             }
@@ -81,21 +81,19 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
     };
   }, [open]);
 
-  const disabled = Boolean((adminConfig ?? publicConfig)?.subscriptionsDisabled);
-  const isPrivate = Boolean(adminConfig ? adminConfig.privateAccess : publicConfig?.privateAccess);
-  const usePersonalLink = !isAdmin && isPrivate && !disabled;
+  const mode = resolveSubscriptionMode(adminConfig ?? publicConfig);
+  const disabled = mode === "disabled";
+  const usePersonalLink = mode === "account";
   const ownSubExpired = useExpired(ownSub?.expiresAt);
   const ownSubKey = usePersonalLink && ownSub?.key && !ownSubExpired ? ownSub.key : "";
-  const effectiveKey = usePersonalLink ? ownSubKey : (adminConfig?.provideKey || publicConfig?.provideKey)?.trim();
   const activeSiteUrl = adminConfig?.siteUrl || publicConfig?.siteUrl;
 
   const visibleItems = usePersonalLink ? ALL_ITEMS.filter((item) => item.key !== "client") : ALL_ITEMS;
   const activeItem = visibleItems.find((item) => item.key === activeKey) ?? visibleItems[0];
   const activeUrl = buildProvideSubscribeUrl(activeItem.path, {
     siteUrl: activeSiteUrl,
-    privateAccess: isPrivate,
-    provideKey: effectiveKey,
-    withKey: activeItem.withKey,
+    provideKey: ownSubKey,
+    withKey: usePersonalLink,
   });
 
   const handleCopy = async (text: string, label: string, inputEl?: HTMLInputElement | null) => {
@@ -122,8 +120,8 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
         onCancel={onClose}
         footer={
           waiting || failed || !isAdmin ? null : (
-            <Button type="primary" href="/manage/system/website">
-              前往网站配置
+            <Button type="primary" href={usePersonalLink ? "/manage/system/users" : "/manage/system/website"}>
+              {usePersonalLink ? "前往用户管理" : "前往网站配置"}
             </Button>
           )
         }

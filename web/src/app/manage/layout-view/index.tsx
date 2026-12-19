@@ -72,6 +72,7 @@ function ManageLayoutInner({
   const { config: siteInfo } = useSiteConfig();
   const { mode, setMode } = useThemeMode();
   const [userInfo, setUserInfo] = useState<any>(null);
+  const [registrationMode, setRegistrationMode] = useState<string | null>(null);
   const [showDevices, setShowDevices] = useState(false);
   const [notices, setNotices] = useState<AdminNotice[]>([]);
   const screens = useBreakpoint();
@@ -107,6 +108,36 @@ function ManageLayoutInner({
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (!userInfo?.isAdmin) {
+      setRegistrationMode(null);
+      return;
+    }
+    let active = true;
+    const loadMode = () => {
+      ApiGet<{ registrationMode?: string }>("/manage/viewer/settings")
+        .then((resp) => {
+          if (active && resp.code === 0) {
+            setRegistrationMode(resp.data?.registrationMode ?? null);
+          }
+        })
+        .catch(() => {
+          if (active) setRegistrationMode(null);
+        });
+    };
+    loadMode();
+    const handleModeChange = (event: Event) => {
+      const next = (event as CustomEvent<string>).detail;
+      if (next) setRegistrationMode(next);
+      else loadMode();
+    };
+    window.addEventListener("ecohub:registration-mode-change", handleModeChange);
+    return () => {
+      active = false;
+      window.removeEventListener("ecohub:registration-mode-change", handleModeChange);
+    };
+  }, [userInfo?.isAdmin]);
 
   useEffect(() => {
     if (pathname.startsWith("/manage/system")) {
@@ -154,10 +185,15 @@ function ManageLayoutInner({
   const visibleMenuItems = useMemo(() => {
     const isAdmin = Boolean(userInfo?.isAdmin);
     return menuItems.filter((item) => {
-      if (item?.key === "/manage/system/website" || item?.key === "sub-integrations" || item?.key === "sub-system") return isAdmin;
+      if (item?.key === "/manage/system/invites") return isAdmin && registrationMode === "invite";
+      if (
+        item?.key === "/manage/system/website" ||
+        item?.key === "sub-integrations" ||
+        item?.key === "sub-system"
+      ) return isAdmin;
       return true;
     });
-  }, [userInfo?.isAdmin]);
+  }, [userInfo?.isAdmin, registrationMode]);
   // 选中项加粗：给当前选中的菜单项挂本地类
   const menuItemsWithSelected = useMemo(() => {
     const mark = (items: typeof visibleMenuItems): typeof visibleMenuItems =>

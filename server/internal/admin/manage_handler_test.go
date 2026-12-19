@@ -149,10 +149,8 @@ func TestVerifyManagePassword_SafeNoSideEffects(t *testing.T) {
 func TestUpdateSiteAccess_Validation(t *testing.T) {
 	h := &ManageHandler{}
 
-	t.Run("PrivateAccess true requires ProvideKey", func(t *testing.T) {
-		c, w := testutil.NewTestContext(http.MethodPost, "/api/manage/config/access")
-		c.Request.Header.Set("Content-Type", "application/json")
-		c.Request.Body = http.NoBody
+	t.Run("Rejects invalid subscription mode", func(t *testing.T) {
+		c, w := testutil.NewJSONContext(http.MethodPost, "/api/manage/config/access", `{"state":true,"privateAccess":true,"subscriptionMode":"bad"}`)
 		h.UpdateSiteAccess(c)
 		resp := testutil.DecodeResponse(t, w)
 		if resp.Code != dto.FAILED {
@@ -160,53 +158,17 @@ func TestUpdateSiteAccess_Validation(t *testing.T) {
 		}
 	})
 
-	t.Run("PrivateAccess true requires min length ProvideKey", func(t *testing.T) {
-		c, w := testutil.NewJSONContext(http.MethodPost, "/api/manage/config/access", `{"state":true,"privateAccess":true,"provideKey":"short"}`)
-		h.UpdateSiteAccess(c)
-		resp := testutil.DecodeResponse(t, w)
-		if resp.Code != dto.FAILED {
-			t.Fatalf("code=%d want %d", resp.Code, dto.FAILED)
-		}
-	})
-}
-
-func TestSiteAccessConfig_HidesProvideKeyForNonAdmin(t *testing.T) {
-	setupManageConfigDB(t)
-	h := &ManageHandler{}
-	cases := []struct {
-		name   string
-		claims any
-	}{
-		{name: "no claims", claims: nil},
-		{
-			name:   "visitor",
-			claims: &utils.UserClaims{UserID: 10002, UserName: "guest", Role: model.UserRoleVisitor},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c, w := testutil.NewTestContext(http.MethodGet, "/api/manage/config/access")
-			if tc.claims != nil {
-				c.Set(config.AuthUserClaims, tc.claims)
-			}
-			h.SiteAccessConfig(c)
-			if w.Code != http.StatusOK {
-				t.Fatalf("status=%d want 200", w.Code)
-			}
+	t.Run("Accepts legacy, account, and disabled modes without provideKey", func(t *testing.T) {
+		setupManageConfigDB(t)
+		for _, mode := range []string{"legacy", "account", "disabled"} {
+			c, w := testutil.NewJSONContext(http.MethodPost, "/api/manage/config/access", `{"state":true,"privateAccess":true,"subscriptionMode":"`+mode+`"}`)
+			h.UpdateSiteAccess(c)
 			resp := testutil.DecodeResponse(t, w)
 			if resp.Code != dto.SUCCESS {
-				t.Fatalf("code=%d want %d", resp.Code, dto.SUCCESS)
+				t.Fatalf("mode=%s code=%d want %d msg=%s", mode, resp.Code, dto.SUCCESS, resp.Msg)
 			}
-			raw, _ := json.Marshal(resp.Data)
-			var cfg model.AccessConfig
-			if err := json.Unmarshal(raw, &cfg); err != nil {
-				t.Fatalf("unmarshal error: %v", err)
-			}
-			if cfg.ProvideKey != "" {
-				t.Fatalf("expected empty provideKey for non-admin, got %q", cfg.ProvideKey)
-			}
-		})
-	}
+		}
+	})
 }
 
 func TestUserHandler_SaveAndDelete_Validation(t *testing.T) {

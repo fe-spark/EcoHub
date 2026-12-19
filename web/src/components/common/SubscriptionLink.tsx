@@ -7,10 +7,15 @@ import { copyTextToClipboard } from "@/lib/provide-url";
 import { useAppMessage } from "@/lib/useAppMessage";
 
 export type Subscription = { requiresReissue?: boolean; key: string; expiresAt: string | null; createdAt: string };
-const FORMATS: { value: "tvbox" | "vod" | "live"; label: string }[] = [
+type SubscriptionFormat = "tvbox" | "vod" | "live" | "app";
+const PERSONAL_FORMATS: { value: SubscriptionFormat; label: string }[] = [
   { value: "tvbox", label: "TVBox" },
   { value: "vod", label: "MacCMS" },
   { value: "live", label: "直播" },
+];
+const SHARED_FORMATS: { value: SubscriptionFormat; label: string }[] = [
+  ...PERSONAL_FORMATS,
+  { value: "app", label: "App 源" },
 ];
 
 export function useExpired(expiresAt?: string | null) {
@@ -26,18 +31,22 @@ export function useExpired(expiresAt?: string | null) {
 
 export function SubscriptionLink({
   subscription,
+  shared = false,
   children,
 }: {
-  subscription: Subscription;
+  subscription?: Subscription;
+  shared?: boolean;
   children?: ReactNode;
 }) {
   const { config } = useSiteConfig();
   const { message } = useAppMessage();
   const { token } = theme.useToken();
-  const [format, setFormat] = useState<"tvbox" | "vod" | "live">("tvbox");
+  const [format, setFormat] = useState<SubscriptionFormat>("tvbox");
+  const formats = shared ? SHARED_FORMATS : PERSONAL_FORMATS;
+  const activeFormat = formats.some((item) => item.value === format) ? format : "tvbox";
   let link = "";
-  if (subscription?.key && typeof window !== "undefined") {
-    const relative = `/api/provide/${format}`;
+  if ((shared || subscription?.key) && typeof window !== "undefined") {
+    const relative = `/api/provide/${activeFormat}`;
     let url: URL;
     try {
       url = new URL(relative, config?.siteUrl || window.location.origin);
@@ -45,13 +54,15 @@ export function SubscriptionLink({
     } catch {
       url = new URL(relative, window.location.origin);
     }
-    url.searchParams.set("key", subscription.key);
+    if (!shared && subscription?.key) {
+      url.searchParams.set("key", subscription.key);
+    }
     link = url.toString();
   }
 
   const controls = (
     <Flex vertical gap={12} style={{ flex: 1, minWidth: 0, alignSelf: children ? "stretch" : undefined }}>
-      <Segmented block value={format} onChange={setFormat} options={FORMATS} />
+      <Segmented block value={activeFormat} onChange={setFormat} options={formats} />
       <Space.Compact style={{ width: "100%" }}>
         <Input
           aria-label="订阅链接"

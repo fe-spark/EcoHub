@@ -60,6 +60,7 @@ var AllModels = []any{
 	&ViewerSettings{},
 	&ViewerInvite{},
 	&ViewerSubscription{},
+	&ViewerSubscriptionRequest{},
 	&WatchProgress{},
 	&Favorite{},
 	&FilmIndex{},

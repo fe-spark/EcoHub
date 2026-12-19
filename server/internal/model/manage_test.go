@@ -2,15 +2,20 @@ package model
 
 import "testing"
 
-func TestValidateProvideKey_RejectsPersonalPrefix(t *testing.T) {
-	if _, err := ValidateProvideKey(true, "s_family123"); err == nil {
-		t.Fatal("expected s_ prefix provide key to be rejected when private access is enabled")
+func TestSubscriptionMode_Resolution(t *testing.T) {
+	if got := (BasicConfig{}).SubscriptionMode(); got != SubscriptionLegacy {
+		t.Fatalf("expected legacy by default, got %q", got)
 	}
-	if _, err := ValidateProvideKey(false, "s_family123"); err == nil {
-		t.Fatal("expected s_ prefix provide key to be rejected even when private access is disabled")
+	if got := (BasicConfig{SubscriptionsRequireAccount: true}).SubscriptionMode(); got != SubscriptionAccount {
+		t.Fatalf("expected account, got %q", got)
 	}
-	got, err := ValidateProvideKey(true, "  shared-key-123  ")
-	if err != nil || got != "shared-key-123" {
-		t.Fatalf("expected valid shared key, got %q err=%v", got, err)
+	if got := (BasicConfig{SubscriptionsDisabled: true, SubscriptionsRequireAccount: true}).SubscriptionMode(); got != SubscriptionDisabled {
+		t.Fatalf("expected disabled precedence, got %q", got)
+	}
+	if got, err := (AccessConfig{SubscriptionMode: SubscriptionAccount}).ResolveSubscriptionMode(); err != nil || got != SubscriptionAccount {
+		t.Fatalf("expected account mode, got %q err=%v", got, err)
+	}
+	if _, err := (AccessConfig{SubscriptionMode: "invalid"}).ResolveSubscriptionMode(); err == nil {
+		t.Fatal("expected invalid subscription mode error")
 	}
 }

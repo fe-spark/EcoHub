@@ -16,11 +16,11 @@ import {
 import { useRouter } from "next/navigation";
 import { ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
-import { Modal } from "antd";
-import { SubscriptionLink, useExpired, type Subscription } from "@/components/common/SubscriptionLink";
 import { useSiteConfig } from "@/components/common/SiteGuard";
-import { accountRequest, needsRecovery, type ViewerAccount } from "@/lib/viewer-account";
+import { resolveSubscriptionMode } from "@/lib/subscription-mode";
+import { accountRequest, type ViewerAccount } from "@/lib/viewer-account";
 import { AccountDialogs } from "../AccountDialogs";
+import { AccountSubscriptionModal } from "./account-subscription-modal";
 import { HeaderAccountDropdown } from "@/components/common/HeaderAccountDropdown";
 import { ViewerDevices } from "@/components/common/ViewerDevices";
 
@@ -29,39 +29,32 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
   const { message } = useAppMessage();
   const [panel, setPanel] = useState<"profile" | "password" | "devices" | null>(null);
   const { config } = useSiteConfig();
-  const [summary, setSummary] = useState<{ expiresAt: string | null } | null>(null);
-  const [subscription, setSubscription] = useState<Subscription | null>();
+  const [available, setAvailable] = useState(false);
   const [showLink, setShowLink] = useState(false);
-  const expired = useExpired(summary?.expiresAt);
-  const enabled = !config?.subscriptionsDisabled;
+  const mode = resolveSubscriptionMode(config);
+  const isShared = mode === "legacy";
+  const isAccount = mode === "account";
   useEffect(() => {
-    if (!enabled) return;
+    if (!isAccount) {
+      setAvailable(isShared);
+      return;
+    }
     const controller = new AbortController();
-    accountRequest<Subscription | null>({ id: account.id }, "/subscription?summary=1", {
+    accountRequest<{ available?: boolean } | null>({ id: account.id }, "/subscription?summary=1", {
       signal: controller.signal,
     })
       .then((value) => {
-        if (!controller.signal.aborted) setSummary(value);
+        if (!controller.signal.aborted) setAvailable(Boolean(value?.available));
       })
       .catch(() => {
-        if (!controller.signal.aborted) setSummary(null);
+        if (!controller.signal.aborted) setAvailable(false);
       });
     return () => controller.abort();
-  }, [account.id, enabled]);
-  const available = enabled && summary && !expired;
+  }, [account.id, isAccount, isShared]);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  async function openLink() {
-    setSubscription(undefined);
+  function openLink() {
     setShowLink(true);
-    try {
-      const value = await accountRequest<Subscription | null>(account, "/subscription");
-      setSubscription(value);
-      setSummary(value);
-    } catch (error) {
-      setShowLink(false);
-      if (!needsRecovery(error)) message.error("无法读取订阅，请重试");
-    }
   }
 
   async function logout() {
@@ -92,7 +85,7 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
     { key: "profile", icon: <EditOutlined aria-hidden />, label: "编辑资料" },
     { key: "password", icon: <LockOutlined aria-hidden />, label: "修改密码" },
     { key: "devices", icon: <DesktopOutlined aria-hidden />, label: "登录设备" },
-    ...(available ? [{ key: "subscription", icon: <LinkOutlined aria-hidden />, label: "我的订阅" }] : []),
+    ...(available ? [{ key: "subscription", icon: <LinkOutlined aria-hidden />, label: isShared ? "订阅地址" : "我的订阅" }] : []),
     ...(account.isAdmin || account.isVisitor ? [{ key: "/manage", icon: <DashboardOutlined aria-hidden />, label: "管理后台" }] : []),
     { type: "divider" },
     { key: "logout", icon: <LogoutOutlined aria-hidden />, label: "退出登录", danger: true, disabled: loggingOut },
@@ -107,27 +100,12 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
 
   return (
     <>
-      {showLink && (
-        <Modal
-          title="我的订阅"
-          open
-          onCancel={() => {
-            setShowLink(false);
-            setSubscription(null);
-          }}
-          footer={null}
-        >
-          {subscription === undefined ? (
-            "正在加载…"
-          ) : subscription?.requiresReissue ? (
-            "无法读取原链接"
-          ) : available && subscription?.key ? (
-            <SubscriptionLink subscription={subscription} />
-          ) : (
-            "链接已失效"
-          )}
-        </Modal>
-      )}
+      <AccountSubscriptionModal
+        account={account}
+        shared={isShared}
+        open={showLink}
+        onClose={() => setShowLink(false)}
+      />
       <HeaderAccountDropdown
         name={account.nickName || account.userName}
         subtitle={account.isAdmin ? "管理员" : account.isVisitor ? "访客" : `@${account.userName}`}

@@ -15,6 +15,8 @@ import {
   Alert,
   Typography,
   Segmented,
+  Tabs,
+  Badge,
 } from "antd";
 import {
   UserOutlined,
@@ -33,11 +35,12 @@ import type { ColumnsType } from "antd/es/table";
 import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import ManagePageHeader from "@/app/manage/components/page-header";
+import { useSiteConfig } from "@/components/common/SiteGuard";
+import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 import { useUserList } from "./use-user-list";
-import { SubscriptionPolicy } from "./subscription-policy";
+import { SubscriptionRequestsTab } from "./subscription-requests-tab";
 import { Status, Role, type AccountRow, type AccountForm } from "./account-types";
 import { ViewerDevices } from "@/components/common/ViewerDevices";
-import { ViewerRegistration } from "./viewer-registration";
 import { ViewerSubscription } from "./viewer-subscription";
 import { UserDrawer } from "./user-drawer";
 import styles from "./index.module.less";
@@ -77,7 +80,6 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
   } = useUserList();
   const [saving, setSaving] = useState(false);
   const [currentUser, setCurrentUser] = useState<AccountRow | null>(null);
-  const [registrationOpen, setRegistrationOpen] = useState(false);
   const [deviceUser, setDeviceUser] = useState<{ id: number }>();
   const [modal, contextHolder] = Modal.useModal();
   const [subscriptionUser, setSubscriptionUser] = useState<{
@@ -92,6 +94,8 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
   } | null>(null);
   const [renewDays, setRenewDays] = useState<7 | 30 | 90 | 0>(30);
   const [renewing, setRenewing] = useState(false);
+  const [activeTab, setActiveTab] = useState<"accounts" | "requests">("accounts");
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AccountRow | null>(null);
@@ -113,6 +117,26 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
   }, [fetchCurrentUser]);
 
   const isAdmin = Boolean(currentUser?.isAdmin);
+  const { config: siteConfig } = useSiteConfig();
+  const isAccountMode = resolveSubscriptionMode(siteConfig) === "account";
+
+  useEffect(() => {
+    if (!isAdmin || !isAccountMode) {
+      setPendingRequestCount(0);
+      return;
+    }
+    ApiGet<{ pendingCount?: number }>("/manage/viewer/subscription-requests", {
+      status: "pending",
+      current: 1,
+      pageSize: 1,
+    })
+      .then((resp) => {
+        if (resp.code === 0) setPendingRequestCount(resp.data?.pendingCount ?? 0);
+      })
+      .catch(() => {
+        // 仅用于角标提示
+      });
+  }, [isAdmin, isAccountMode]);
   const handleAdd = () => {
     setEditingUser(null);
     setIsModalOpen(true);
@@ -301,6 +325,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
         <AccountActions
           record={record}
           current={currentUser}
+          showSubscription={isAccountMode}
           edit={() => handleEdit(record)}
           subscription={() => setSubscriptionUser(record)}
           renew={
@@ -356,6 +381,32 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
       {deviceUser && <ViewerDevices managed account={deviceUser} onClose={() => setDeviceUser(undefined)} />}
       {embedded ? null : <ManagePageHeader title="用户账号" description="管理账号和权限。" />}
 
+      {isAdmin && isAccountMode && (
+        <Tabs
+          activeKey={activeTab}
+          onChange={(key) => setActiveTab(key as "accounts" | "requests")}
+          items={[
+            { key: "accounts", label: "账号列表" },
+            {
+              key: "requests",
+              label: (
+                <Space size={6}>
+                  <span>订阅申请</span>
+                  {pendingRequestCount > 0 && <Badge count={pendingRequestCount} size="small" />}
+                </Space>
+              ),
+            },
+          ]}
+        />
+      )}
+
+      {isAdmin && isAccountMode && activeTab === "requests" ? (
+        <SubscriptionRequestsTab
+          onPendingChange={setPendingRequestCount}
+          onReviewed={() => void fetchData()}
+        />
+      ) : (
+        <>
       <div className={styles.filterBar}>
         <div className={styles.filterLeft}>
           <Space size={8} wrap>
@@ -427,13 +478,6 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
           <div className={styles.tableHeader}>
             <div className={styles.tableTitle}>账号列表</div>
             <div className={styles.tableActions}>
-              {isAdmin && (
-                <>
-                  <SubscriptionPolicy />
-                  <span style={{ width: 1, height: 18, background: "var(--ant-color-split)" }} aria-hidden="true" />
-                </>
-              )}
-              {currentUser?.isAdmin && <Button onClick={() => setRegistrationOpen(true)}>邀请码</Button>}
               <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd} disabled={!currentUser?.canWrite}>
                 新增账号
               </Button>
@@ -457,10 +501,9 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
           </div>
         )}
       />
-
-      {currentUser?.isAdmin && (
-        <ViewerRegistration open={registrationOpen} onClose={() => setRegistrationOpen(false)} />
+        </>
       )}
+
       {subscriptionUser && (
         <ViewerSubscription
           user={subscriptionUser}
@@ -515,6 +558,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
 function AccountActions({
   record,
   current,
+  showSubscription,
   edit,
   devices,
   disable,
@@ -524,6 +568,7 @@ function AccountActions({
 }: {
   record: AccountRow;
   current: AccountRow | null;
+  showSubscription: boolean;
   edit: () => void;
   devices: () => void;
   disable: () => void;
@@ -538,12 +583,12 @@ function AccountActions({
       <Button type="text" size="small" icon={<EditOutlined />} onClick={edit}>
         编辑
       </Button>
-      {record.status === Status.Active && (
+      {showSubscription && record.status === Status.Active && (
         <Button type="text" size="small" icon={<LinkOutlined />} onClick={subscription}>
           {record.hasSubscription ? "订阅链接" : "生成订阅"}
         </Button>
       )}
-      {record.status === Status.Active && record.hasSubscription && renew && (
+      {showSubscription && record.status === Status.Active && record.hasSubscription && renew && (
         <Button type="text" size="small" icon={<FieldTimeOutlined />} onClick={renew}>
           续期
         </Button>

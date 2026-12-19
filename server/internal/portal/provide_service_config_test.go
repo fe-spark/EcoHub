@@ -56,7 +56,6 @@ func TestProvideService_GetTVBoxConfig_PrimarySites(t *testing.T) {
 	if err := repobase.SaveSiteBasic(model.BasicConfig{
 		SiteName:      "ECOHUB私人影库",
 		PrivateAccess: true,
-		ProvideKey:    "mysecretkey",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +100,6 @@ func TestProvideService_GetAppSourceConfig(t *testing.T) {
 	if err := repobase.SaveSiteBasic(model.BasicConfig{
 		SiteName:      "ECOHUB私人影库",
 		PrivateAccess: true,
-		ProvideKey:    "mysecretkey",
 	}); err != nil {
 		t.Fatal(err)
 	}

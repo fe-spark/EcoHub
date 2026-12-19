@@ -187,6 +187,9 @@ func deleteUser(tx *gorm.DB, id uint) error {
 	if err := tx.Delete(&model.ViewerSubscription{}, id).Error; err != nil {
 		return err
 	}
+	if err := tx.Delete(&model.ViewerSubscriptionRequest{}, id).Error; err != nil {
+		return err
+	}
 	return tx.Where("user_id = ?", id).Delete(&model.Favorite{}).Error
 }
 

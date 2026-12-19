@@ -94,14 +94,12 @@ func (s *ManageService) GetSiteAccessConfig() (model.AccessConfig, error) {
 		SubscriptionsRequireAccount: b.SubscriptionsRequireAccount,
 		SubscriptionMode:            b.SubscriptionMode(),
 		PrivateAccess:               b.PrivateAccess,
-		ProvideKey:                  b.ProvideKey,
 	}, nil
 }
 
 // UpdateSiteAccessConfig 更新网站访问控制配置
 func (s *ManageService) UpdateSiteAccessConfig(ac model.AccessConfig) error {
-	disabled := ac.SubscriptionsDisabled || ac.SubscriptionMode == model.SubscriptionDisabled
-	key, err := model.ValidateProvideKey(ac.PrivateAccess && !disabled, ac.ProvideKey)
+	mode, err := ac.ResolveSubscriptionMode()
 	if err != nil {
 		return err
 	}
@@ -114,9 +112,8 @@ func (s *ManageService) UpdateSiteAccessConfig(ac model.AccessConfig) error {
 	curr.State = ac.State
 	curr.Hint = ac.Hint
 	curr.PrivateAccess = ac.PrivateAccess
-	curr.SubscriptionsDisabled = disabled
-	curr.SubscriptionsRequireAccount = false
-	curr.ProvideKey = key
+	curr.SubscriptionsDisabled = mode == model.SubscriptionDisabled
+	curr.SubscriptionsRequireAccount = mode == model.SubscriptionAccount
 	return repobase.SaveSiteBasic(curr)
 }
 

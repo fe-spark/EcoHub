@@ -51,6 +51,7 @@ var (
 		model.TableViewerSettings,
 		model.TableViewerInvite,
 		model.TableViewerSubscription,
+		model.TableViewerSubscriptionRequest,
 		model.TableCrontabRecord,
 		model.TableSiteConfig,
 		model.TableTMDBConfig,

@@ -54,7 +54,7 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 	if err := user.SaveUserToken(auth, admin.ID, admin.Role); err != nil {
 		t.Fatal(err)
 	}
-	site := model.BasicConfig{State: true, PrivateAccess: true, ProvideKey: "legacy-subscription-test", SubscriptionsRequireAccount: true}
+	site := model.BasicConfig{State: true, PrivateAccess: true, SubscriptionsRequireAccount: true}
 	if err := repobase.SaveSiteBasic(site); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 		}
 	}
 	requireStatus(call(http.MethodGet, "/api/provide/tvbox", "", ""), http.StatusUnauthorized)
-	requireStatus(call(http.MethodGet, "/api/provide/tvbox?key=legacy-subscription-test", "", ""), http.StatusOK)
+	requireStatus(call(http.MethodGet, "/api/provide/tvbox?key=legacy-subscription-test", "", ""), http.StatusForbidden)
 	first := keyFrom(call(http.MethodPut, manage, auth, `{"expiresAt":null}`))
 	get := call(http.MethodGet, manage, auth, "")
 	if keyFrom(get) != first || !strings.Contains(get.Header().Get("Cache-Control"), "no-store") {
@@ -110,10 +110,10 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 	if !strings.Contains(configWithKey.Body.String(), "/api/provide/vod?key="+first) {
 		t.Fatal("TVBox configuration must propagate the account key to VOD requests")
 	}
-	requireStatus(call(http.MethodGet, "/api/categories?key="+first, "", ""), http.StatusForbidden)
+	requireStatus(call(http.MethodGet, "/api/categories?key="+first, "", ""), http.StatusUnauthorized)
 	requireStatus(call(http.MethodGet, "/api/account/history?key="+first, "", ""), http.StatusUnauthorized)
 	requireStatus(call(http.MethodGet, "/api/provide/app?key="+first, "", ""), http.StatusForbidden)
-	requireStatus(call(http.MethodGet, "/api/provide/app?key=legacy-subscription-test", "", ""), http.StatusOK)
+	requireStatus(call(http.MethodGet, "/api/provide/app?key=legacy-subscription-test", "", ""), http.StatusForbidden)
 	expires := time.Now().UTC().Truncate(time.Second).Add(24*time.Hour + 777*time.Millisecond)
 	issued := keyFrom(call(http.MethodPut, manage, auth, fmt.Sprintf(`{"expiresAt":%q}`, expires.Format(time.RFC3339Nano))))
 	var saved model.ViewerSubscription
@@ -166,7 +166,7 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 	if err := repobase.SaveSiteBasic(site); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(call(http.MethodGet, "/api/provide/tvbox", "", ""), http.StatusOK)
+	requireStatus(call(http.MethodGet, "/api/provide/tvbox", "", ""), http.StatusUnauthorized)
 	requireStatus(call(http.MethodGet, "/api/provide/tvbox?key="+final, "", ""), http.StatusOK)
 	site.SubscriptionsDisabled = true
 	if err := repobase.SaveSiteBasic(site); err != nil {
@@ -191,7 +191,7 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 		db.Mdb, db.Rdb = prevDB, prevRedis
 		_ = client.Close()
 	})
-	site := model.BasicConfig{State: true, PrivateAccess: true, ProvideKey: "a-valid-subscription-test-key"}
+	site := model.BasicConfig{State: true, PrivateAccess: true}
 	if err := repobase.SaveSiteBasic(site); err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +235,8 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	check(http.MethodGet, "/api/manage/user/info", visitor, "", 200)
 	check(http.MethodPost, "/api/manage/user/profile", visitor, "", 403)
 	check(http.MethodGet, "/api/account/info", viewer, "", 200)
-	check(http.MethodGet, "/api/account/favorites", "", site.ProvideKey, 401)
-	check(http.MethodGet, "/api/categories", "", site.ProvideKey, 200)
+	check(http.MethodGet, "/api/account/favorites", "", "any-key", 401)
+	check(http.MethodGet, "/api/categories", "", "any-key", 401)
 	if err := conn.Exec("INSERT INTO film_index (mid, name) VALUES (23, '同步测试影片')").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -295,10 +295,10 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	if err := repobase.SaveSiteBasic(site); err != nil {
 		t.Fatal(err)
 	}
-	check(http.MethodGet, "/api/provide/tvbox", "", site.ProvideKey, 403)
-	check(http.MethodGet, "/api/categories", "", site.ProvideKey, 403)
+	check(http.MethodGet, "/api/provide/tvbox", "", "any-key", 403)
+	check(http.MethodGet, "/api/categories", "", "any-key", 401)
 	check(http.MethodGet, "/api/categories", viewer, "", 200)
-	check(http.MethodGet, "/api/categories", viewer, site.ProvideKey, 200)
+	check(http.MethodGet, "/api/categories", viewer, "any-key", 200)
 	if err := conn.Model(&model.User{}).Where("id = ?", 101).Update("status", 1).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -375,5 +375,77 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	res = request(http.MethodPost, "/api/register", "", "", strings.Replace(invited, "invited-viewer", "other-invited", 1))
 	if strings.Contains(res.Body.String(), `"code":0`) {
 		t.Fatal("a deleted invitation was accepted")
+	}
+
+	// 验证「申请理由 → 管理员审批决定时效 → 提前续期保留原密钥」完整闭环
+	site.SubscriptionsDisabled = false
+	site.SubscriptionsRequireAccount = true
+	if err := repobase.SaveSiteBasic(site); err != nil {
+		t.Fatal(err)
+	}
+	selfViewer := makeToken(205, model.UserRoleViewer)
+	summary := request(http.MethodGet, "/api/account/subscription?summary=1", selfViewer, "", "")
+	requireSuccess(summary)
+	if !strings.Contains(summary.Body.String(), `"available":true`) {
+		t.Fatalf("expected summary available=true: %s", summary.Body)
+	}
+	// 空理由拒绝
+	if got := request(http.MethodPost, "/api/account/subscription/request", selfViewer, "", `{"reason":"   "}`); strings.Contains(got.Body.String(), `"code":0`) {
+		t.Fatalf("blank reason must be rejected: %s", got.Body)
+	}
+	// 首次申请 -> 重复申请拒绝
+	requireSuccess(request(http.MethodPost, "/api/account/subscription/request", selfViewer, "", `{"reason":"客厅电视使用"}`))
+	if got := request(http.MethodPost, "/api/account/subscription/request", selfViewer, "", `{"reason":"再申请一次"}`); strings.Contains(got.Body.String(), `"code":0`) {
+		t.Fatalf("duplicate pending request must be rejected: %s", got.Body)
+	}
+	// 管理员查看待审核列表 -> 拒绝并附原因
+	listResp := request(http.MethodGet, "/api/manage/viewer/subscription-requests?status=pending", admin, "", "")
+	requireSuccess(listResp)
+	if !strings.Contains(listResp.Body.String(), "客厅电视使用") || !strings.Contains(listResp.Body.String(), `"pendingCount":1`) {
+		t.Fatalf("expected pending request in admin list: %s", listResp.Body)
+	}
+	requireSuccess(request(http.MethodPost, "/api/manage/viewer/subscription-requests/205/review", admin, "", `{"action":"reject","rejectReason":"请补充设备信息"}`))
+	// 用户重新申请 -> 管理员通过并决定 30 天有效期
+	requireSuccess(request(http.MethodPost, "/api/account/subscription/request", selfViewer, "", `{"reason":"Apple TV 家庭观影"}`))
+	requireSuccess(request(http.MethodPost, "/api/manage/viewer/subscription-requests/205/review", admin, "", `{"action":"approve","days":30}`))
+	ownResp := request(http.MethodGet, "/api/account/subscription", selfViewer, "", "")
+	requireSuccess(ownResp)
+	var ownParsed struct {
+		Data struct {
+			Subscription struct {
+				Key       string     `json:"key"`
+				ExpiresAt *time.Time `json:"expiresAt"`
+			} `json:"subscription"`
+			Request struct {
+				Status string `json:"status"`
+			} `json:"request"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(ownResp.Body.Bytes(), &ownParsed); err != nil || !strings.HasPrefix(ownParsed.Data.Subscription.Key, "s_") || ownParsed.Data.Request.Status != "approved" {
+		t.Fatalf("expected approved subscription with s_ key: %s", ownResp.Body)
+	}
+	firstKey := ownParsed.Data.Subscription.Key
+	firstExpiry := *ownParsed.Data.Subscription.ExpiresAt
+	// 提前续期申请 -> 通过后沿用原 s_ 密钥并顺延 7 天
+	requireSuccess(request(http.MethodPost, "/api/account/subscription/request", selfViewer, "", `{"reason":"继续使用"}`))
+	requireSuccess(request(http.MethodPost, "/api/manage/viewer/subscription-requests/205/review", admin, "", `{"action":"approve","days":7}`))
+	renewedResp := request(http.MethodGet, "/api/account/subscription", selfViewer, "", "")
+	requireSuccess(renewedResp)
+	var renewedParsed struct {
+		Data struct {
+			Subscription struct {
+				Key       string     `json:"key"`
+				ExpiresAt *time.Time `json:"expiresAt"`
+			} `json:"subscription"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(renewedResp.Body.Bytes(), &renewedParsed); err != nil {
+		t.Fatal(err)
+	}
+	if renewedParsed.Data.Subscription.Key != firstKey {
+		t.Fatalf("expected early renewal to preserve key, got %q want %q", renewedParsed.Data.Subscription.Key, firstKey)
+	}
+	if renewedParsed.Data.Subscription.ExpiresAt == nil || !renewedParsed.Data.Subscription.ExpiresAt.After(firstExpiry.Add(6*24*time.Hour)) {
+		t.Fatalf("expected expiry extended by 7 days from %v, got %v", firstExpiry, renewedParsed.Data.Subscription.ExpiresAt)
 	}
 }

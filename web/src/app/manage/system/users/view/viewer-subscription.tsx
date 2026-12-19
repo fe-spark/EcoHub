@@ -6,6 +6,7 @@ import { ApiDelete, ApiGet, ApiPut } from "@/lib/client-api";
 import { SubscriptionLink, useExpired, type Subscription } from "@/components/common/SubscriptionLink";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useSiteConfig } from "@/components/common/SiteGuard";
+import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 
 const { Text } = Typography;
 const DAYS = { week: 7, month: 30, quarter: 90 };
@@ -24,7 +25,8 @@ export function ViewerSubscription({
   onClose: () => void;
 }) {
   const { config } = useSiteConfig();
-  const disabled = Boolean(config?.subscriptionsDisabled);
+  const mode = resolveSubscriptionMode(config);
+  const disabled = mode === "disabled";
   const { message } = useAppMessage();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [loading, setLoading] = useState(true);
@@ -95,7 +97,9 @@ export function ViewerSubscription({
           ? { label: "无法读取原链接", color: "warning" }
           : disabled
             ? { label: "订阅已关闭", color: "error" }
-            : { label: "生效中", color: "success" };
+            : mode === "legacy"
+              ? { label: "未切至专属模式", color: "default" }
+              : { label: "生效中", color: "success" };
 
   const manageControls = subscription && (
     <Flex justify="space-between" align="center" gap={8} style={{ marginTop: "auto" }}>
@@ -115,6 +119,7 @@ export function ViewerSubscription({
   return (
     <Modal
       open
+      centered
       width={showQR ? 620 : 440}
       onCancel={() => !busy && onClose()}
       title={

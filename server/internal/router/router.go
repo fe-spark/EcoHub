@@ -78,6 +78,7 @@ func SetupRouter() *gin.Engine {
 	account.POST("/profile", user.UserHd.ViewerProfile)
 	account.POST("/avatar", user.UserHd.UploadAvatar)
 	account.GET("/subscription", user.UserHd.OwnSubscription)
+	account.POST("/subscription/request", user.UserHd.SubmitSubscriptionRequest)
 	account.POST("/history/remove", user.UserHd.RemoveLibraryItems)
 	account.POST("/favorites/remove", user.UserHd.RemoveLibraryItems)
 	account.GET("/devices", user.UserHd.ViewerDevices)
@@ -90,7 +91,10 @@ func SetupRouter() *gin.Engine {
 	account.PUT("/favorites/:mid", user.UserHd.AddFavorite)
 	account.DELETE("/favorites/:mid", user.UserHd.RemoveFavorite)
 
-	// 前台业务接口，开启私有化模式时需携带有效登录态
+	// HLS 过滤子清单单独守卫：前台需登录访问时兼容登录态或有效订阅密钥（含个人 s_ 链接）
+	api.GET(`/hls/clean`, middleware.HlsCleanGuard(), hlsfilter.HlsFilterHd.Clean)
+
+	// 前台业务接口，开启前台需登录访问时仅校验有效登录态
 	frontApi := api.Group("/", middleware.PrivateAccessGuard())
 	{
 		frontApi.GET("/profile-avatar/:id/:revision", user.UserHd.ServeAvatar)
@@ -107,7 +111,6 @@ func SetupRouter() *gin.Engine {
 		frontApi.GET(`/film/danmaku`, danmaku.DanmakuHd.GetDanmaku)
 		frontApi.POST(`/film/danmaku`, danmaku.DanmakuHd.PostDanmaku)
 		frontApi.GET(`/live/channels`, live.LiveHd.GetPublicChannels)
-		frontApi.GET(`/hls/clean`, hlsfilter.HlsFilterHd.Clean)
 	}
 
 	manageRoute := api.Group(`/manage`)
@@ -215,11 +218,12 @@ func SetupRouter() *gin.Engine {
 		viewerAdmin.GET("/invites", user.UserHd.ViewerInvites)
 		viewerAdmin.POST("/invites", user.UserHd.CreateViewerInvite)
 		viewerAdmin.DELETE("/invites/:id", user.UserHd.DeleteViewerInvite)
-		viewerAdmin.PUT("/subscription-policy", user.UserHd.SubscriptionPolicy)
 		viewerAdmin.POST("/subscriptions/:id/renew", user.UserHd.RenewSubscription)
 		viewerAdmin.GET("/subscriptions/:id", user.UserHd.ViewerSubscription)
 		viewerAdmin.PUT("/subscriptions/:id", user.UserHd.IssueViewerSubscription)
 		viewerAdmin.DELETE("/subscriptions/:id", user.UserHd.RevokeViewerSubscription)
+		viewerAdmin.GET("/subscription-requests", user.UserHd.SubscriptionRequests)
+		viewerAdmin.POST("/subscription-requests/:id/review", user.UserHd.ReviewSubscriptionRequest)
 
 		// 用户相关
 		userRoute := manageRoute.Group(`/user`)

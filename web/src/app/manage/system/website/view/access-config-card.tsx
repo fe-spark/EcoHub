@@ -13,12 +13,12 @@ import {
   Typography,
 } from "antd";
 import {
-  ReloadOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
 import { ApiGet, ApiPut } from "@/lib/client-api";
 import type { ConfigCardHandle } from "./types";
 import { useManagePermission } from "@/lib/manage-permission";
+import { resolveSubscriptionMode, type SubscriptionMode } from "@/lib/subscription-mode";
 import { ConfigLoadErrorAlert, useSiteConfigCard } from "./use-config-card";
 import styles from "./access-config-card.module.less";
 
@@ -29,29 +29,25 @@ const REGISTRATION_MODE_OPTIONS: { value: RegistrationMode; label: string }[] = 
   { value: "public", label: "公开" },
 ];
 
-function generateRandomKey(length: number = 16): string {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-  let res = "";
-  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-    const bytes = new Uint8Array(length);
-    crypto.getRandomValues(bytes);
-    for (let i = 0; i < length; i++) {
-      res += chars[bytes[i] % chars.length];
-    }
-  } else {
-    for (let i = 0; i < length; i++) {
-      res += chars[Math.floor(Math.random() * chars.length)];
-    }
-  }
-  return res;
-}
+const SUBSCRIPTION_MODE_OPTIONS: { value: SubscriptionMode; label: string }[] = [
+  { value: "legacy", label: "站点共享" },
+  { value: "account", label: "仅账号专属" },
+  { value: "disabled", label: "关闭" },
+];
+
+const SUBSCRIPTION_MODE_DESC: Record<SubscriptionMode, string> = {
+  legacy: "免密钥访问，任何人均可获取并使用 TVBox、MacCMS、直播与客户端订阅地址",
+  account: "仅允许在用户管理中生成的账号专属链接访问（TVBox、MacCMS、直播），停用 App 源",
+  disabled: "拒绝所有 TVBox、MacCMS、直播与客户端订阅接口",
+};
 
 export interface AccessConfigPayload {
   state: boolean;
   hint: string;
   privateAccess: boolean;
   subscriptionsDisabled: boolean;
-  provideKey: string;
+  subscriptionsRequireAccount: boolean;
+  subscriptionMode: SubscriptionMode;
 }
 
 const DEFAULT_ACCESS_CONFIG: AccessConfigPayload = {
@@ -59,22 +55,23 @@ const DEFAULT_ACCESS_CONFIG: AccessConfigPayload = {
   hint: "网站升级中, 暂时无法访问 !!!",
   privateAccess: false,
   subscriptionsDisabled: false,
-  provideKey: "",
+  subscriptionsRequireAccount: false,
+  subscriptionMode: "legacy",
 };
 
 const MAX_HINT_LEN = 256;
-const MIN_PROVIDE_KEY_LEN = 8;
-const MAX_PROVIDE_KEY_LEN = 64;
 
 function normalizeAccessConfig(
   raw?: Partial<AccessConfigPayload> | null,
 ): AccessConfigPayload {
+  const subscriptionMode = resolveSubscriptionMode(raw);
   return {
     state: raw?.state === undefined ? true : Boolean(raw.state),
     hint: String(raw?.hint ?? "").trim() || DEFAULT_ACCESS_CONFIG.hint,
     privateAccess: Boolean(raw?.privateAccess),
-    subscriptionsDisabled: Boolean(raw?.subscriptionsDisabled),
-    provideKey: String(raw?.provideKey ?? "").trim(),
+    subscriptionsDisabled: subscriptionMode === "disabled",
+    subscriptionsRequireAccount: subscriptionMode === "account",
+    subscriptionMode,
   };
 }
 
@@ -158,6 +155,7 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
             return false;
           }
           setInitialRegMode(regMode);
+          window.dispatchEvent(new CustomEvent("ecohub:registration-mode-change", { detail: regMode }));
         } catch {
           message.error("保存注册方式失败");
           return false;
@@ -175,27 +173,11 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
       ref,
       () => ({
         isDirty: () => combinedDirty,
-        validate: () => {
-          if (!hasDirty) return true;
-          const trimmedKey = draft.provideKey.trim();
-          if (draft.privateAccess && !draft.subscriptionsDisabled && !trimmedKey) {
-            message.error("开启私有化访问时，订阅密钥不能为空");
-            return false;
-          }
-          if (draft.privateAccess && !draft.subscriptionsDisabled && trimmedKey.length < MIN_PROVIDE_KEY_LEN) {
-            message.error(`开启私有化访问时，订阅密钥长度不能少于 ${MIN_PROVIDE_KEY_LEN} 位`);
-            return false;
-          }
-          if (trimmedKey.startsWith("s_")) {
-            message.error("订阅密钥不能以 s_ 开头");
-            return false;
-          }
-          return true;
-        },
+        validate: () => true,
         save: handleSave,
         discard: handleDiscard,
       }),
-      [combinedDirty, hasDirty, draft.privateAccess, draft.subscriptionsDisabled, draft.provideKey, handleSave, handleDiscard, message],
+      [combinedDirty, handleSave, handleDiscard],
     );
 
     const currentValues = draft;
@@ -262,12 +244,12 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
               </Typography.Text>
             </div>
 
-            {/* 私有化访问控制 */}
+            {/* 前台登录访问控制 */}
             <Flex align="center" justify="space-between">
               <Flex vertical gap={4}>
                 <Typography.Text strong>前台需登录访问</Typography.Text>
                 <Typography.Text type="secondary">
-                  开启后，未登录访客访问前台页面将跳转至登录页
+                  开启后，未登录访客访问前台页面与业务接口需先登录账号
                 </Typography.Text>
               </Flex>
               <Switch
@@ -277,40 +259,30 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
                 unCheckedChildren="关闭"
                 onChange={(privateAccess) => {
                   setIsTouched(true);
-                  setDraft((prev) => {
-                    let provideKey = prev.provideKey;
-                    if (privateAccess && !prev.subscriptionsDisabled && !provideKey.trim()) {
-                      provideKey = generateRandomKey(16);
-                    }
-                    return { ...prev, privateAccess, provideKey };
-                  });
+                  setDraft((prev) => ({ ...prev, privateAccess }));
                 }}
               />
             </Flex>
 
-            <Flex align="center" justify="space-between">
+            <Flex align="center" justify="space-between" gap={12} wrap>
               <Flex vertical gap={4}>
-                <Typography.Text strong>第三方订阅</Typography.Text>
+                <Typography.Text id="subscription-mode-label" strong>第三方订阅</Typography.Text>
                 <Typography.Text type="secondary">
-                  {currentValues.subscriptionsDisabled
-                    ? "已关闭 TVBox、MacCMS、直播与客户端订阅接口"
-                    : currentValues.privateAccess
-                      ? "同时支持站点共享密钥与账号专属链接"
-                      : "公开免密钥订阅"}
+                  {SUBSCRIPTION_MODE_DESC[currentValues.subscriptionMode]}
                 </Typography.Text>
               </Flex>
-              <Switch
+              <Segmented<SubscriptionMode>
+                aria-labelledby="subscription-mode-label"
                 disabled={!editable}
-                checked={!currentValues.subscriptionsDisabled}
-                checkedChildren="开启"
-                unCheckedChildren="关闭"
-                onChange={(enabled) => {
+                value={currentValues.subscriptionMode}
+                options={SUBSCRIPTION_MODE_OPTIONS}
+                onChange={(subscriptionMode) => {
                   setIsTouched(true);
                   setDraft((prev) => ({
                     ...prev,
-                    subscriptionsDisabled: !enabled,
-                    provideKey: enabled && prev.privateAccess && !prev.provideKey.trim()
-                      ? generateRandomKey(16) : prev.provideKey,
+                    subscriptionMode,
+                    subscriptionsDisabled: subscriptionMode === "disabled",
+                    subscriptionsRequireAccount: subscriptionMode === "account",
                   }));
                 }}
               />
@@ -336,57 +308,6 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
                   />
                 )}
               </Flex>
-            )}
-
-            {currentValues.privateAccess && !currentValues.subscriptionsDisabled && (
-              <div className={styles.field}>
-                <Flex justify="space-between" align="baseline">
-                  <Typography.Text strong>
-                    订阅密钥{" "}
-                    <span style={{ color: "var(--ant-color-error)" }}>*</span>
-                  </Typography.Text>
-                  <Typography.Text type="secondary">
-                    {currentValues.provideKey.length}/{MAX_PROVIDE_KEY_LEN}
-                  </Typography.Text>
-                </Flex>
-                <Space.Compact style={{ width: "100%" }}>
-                  <Input
-                    disabled={!editable}
-                    maxLength={MAX_PROVIDE_KEY_LEN}
-                    placeholder="必填，至少 8 位，例如 mysecret888"
-                    status={
-                      !currentValues.provideKey.trim() ||
-                      currentValues.provideKey.trim().length < MIN_PROVIDE_KEY_LEN
-                        ? "error"
-                        : undefined
-                    }
-                    value={currentValues.provideKey}
-                    onChange={(e) => {
-                      setIsTouched(true);
-                      setDraft((prev) => ({
-                        ...prev,
-                        provideKey: e.target.value,
-                      }));
-                    }}
-                  />
-                  <Button
-                    icon={<ReloadOutlined />}
-                    disabled={!editable}
-                    onClick={() => {
-                      setIsTouched(true);
-                      setDraft((prev) => ({
-                        ...prev,
-                        provideKey: generateRandomKey(16),
-                      }));
-                    }}
-                  >
-                    随机生成
-                  </Button>
-                </Space.Compact>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  开启私有化后必填，至少 8 位。客户端及 TVBox 订阅地址需在末尾追加 ?key=您的密钥。
-                </Typography.Text>
-              </div>
             )}
           </Flex>
         </Spin>

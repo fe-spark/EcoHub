@@ -365,6 +365,11 @@ func updateUser(conn *gorm.DB, operatorID uint, operatorRole int, req model.User
 				if err := tx.Delete(&model.ViewerSubscription{}, u.ID).Error; err != nil {
 					return err
 				}
+				if err := tx.Model(&model.ViewerSubscriptionRequest{}).
+					Where("user_id = ? AND status = ?", u.ID, model.SubscriptionRequestPending).
+					Updates(map[string]any{"status": model.SubscriptionRequestRejected, "reject_reason": "账号已被禁用"}).Error; err != nil {
+					return err
+				}
 			}
 			if req.Avatar != nil && *req.Avatar == "" {
 				if err := tx.Where("user_id = ?", u.ID).Delete(&model.UserAvatar{}).Error; err != nil {

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Button,
-  Drawer,
+  Card,
   Flex,
   InputNumber,
   Popconfirm,
@@ -20,11 +20,12 @@ import {
   PlusOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
+import ManagePageHeader from "@/app/manage/components/page-header";
 import { ApiDelete, ApiGet, ApiPost } from "@/lib/client-api";
 import { copyTextToClipboard } from "@/lib/provide-url";
 import { useAppMessage } from "@/lib/useAppMessage";
 
-type Mode = "closed" | "public" | "invite";
+type RegistrationMode = "closed" | "public" | "invite";
 type Expiry = "day" | "week" | "month" | "never";
 type Invite = {
   id: number;
@@ -37,7 +38,7 @@ type Invite = {
 
 const PAGE_SIZE = 10;
 const EXPIRY_OPTIONS: { value: Expiry; label: string }[] = [
-  { value: "day", label: "24 小时" },
+  { value: "day", label: "1 天" },
   { value: "week", label: "7 天" },
   { value: "month", label: "30 天" },
   { value: "never", label: "长期" },
@@ -49,9 +50,9 @@ const INVITE_STATUS = {
   revoked: "已失效",
 };
 
-export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function InvitesPageView() {
   const { message } = useAppMessage();
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [mode, setMode] = useState<RegistrationMode | null>(null);
 
   const [expiry, setExpiry] = useState<Expiry>("week");
   const [maxUses, setMaxUses] = useState<number>(1);
@@ -65,7 +66,7 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
 
   const loadMode = useCallback(async () => {
     try {
-      const response = await ApiGet<{ registrationMode: Mode }>("/manage/viewer/settings");
+      const response = await ApiGet<{ registrationMode: RegistrationMode }>("/manage/viewer/settings");
       if (response.code === 0) setMode(response.data.registrationMode);
     } catch {
       // 仅用于状态标签提示，失败不阻断邀请码管理
@@ -90,10 +91,12 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
   }, []);
 
   useEffect(() => {
-    if (!open) return;
     void loadMode();
+  }, [loadMode]);
+
+  useEffect(() => {
     void loadInvites(page);
-  }, [open, page, loadMode, loadInvites]);
+  }, [page, loadInvites]);
 
   async function copyCode(code: string) {
     if (await copyTextToClipboard(code)) message.success("邀请码已复制");
@@ -105,7 +108,7 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
     setGenerating(true);
     try {
       const days: Record<Exclude<Expiry, "never">, number> = { day: 1, week: 7, month: 30 };
-      const expiresAt = expiry === "never" ? null : dayjs().add(days[expiry], "day").toISOString();
+      const expiresAt = expiry === "never" ? null : dayjs().add(days[expiry] + 1, "day").startOf("day").toISOString();
       const result = await ApiPost<Invite>("/manage/viewer/invites", {
         maxUses: maxUses || 1,
         expiresAt,
@@ -137,19 +140,25 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
   }
 
   return (
-    <Drawer title="邀请码" open={open} onClose={onClose} size={560}>
-      <Flex vertical gap={16}>
-        {mode && mode !== "invite" && (
-          <Flex align="center" justify="space-between">
-            <Tag color="warning">未开启邀请码注册</Tag>
-            <Button type="link" size="small" href="/manage/system/website">
-              前往配置
-            </Button>
-          </Flex>
-        )}
+    <Flex vertical gap={16}>
+      <ManagePageHeader title="我的邀请" />
 
-        <Flex align="center" justify="space-between" gap={8} wrap>
-          <Typography.Text type="secondary">生成新邀请码</Typography.Text>
+      {mode && mode !== "invite" && (
+        <Alert
+          type="warning"
+          showIcon
+          title="当前未开启邀请码注册"
+          action={
+            <Button type="link" size="small" href="/manage/system/website">
+              前往网站配置
+            </Button>
+          }
+        />
+      )}
+
+      <Card
+        title="邀请码列表"
+        extra={
           <Space size={8} wrap>
             <Select<Expiry>
               value={expiry}
@@ -172,11 +181,11 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
               loading={generating}
               onClick={() => void generateInvite()}
             >
-              生成
+              生成邀请码
             </Button>
           </Space>
-        </Flex>
-
+        }
+      >
         {listError ? (
           <Alert
             type="error"
@@ -199,9 +208,8 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
               total: invites.total,
               onChange: setPage,
               showSizeChanger: false,
-              hideOnSinglePage: true,
+              showTotal: (total) => `共 ${total} 条`,
             }}
-            size="small"
             columns={[
               {
                 title: "邀请码",
@@ -223,15 +231,15 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
                     <Typography.Text type="secondary">-</Typography.Text>
                   ),
               },
-              { title: "使用", width: 80, render: (_, invite) => `${invite.uses} / ${invite.maxUses}` },
+              { title: "使用", width: 100, render: (_, invite) => `${invite.uses} / ${invite.maxUses}` },
               {
                 title: "到期时间",
                 render: (_, invite) =>
-                  invite.expiresAt ? new Date(invite.expiresAt).toLocaleString() : "长期",
+                  invite.expiresAt ? dayjs(invite.expiresAt).format("YYYY-MM-DD HH:mm") : "长期",
               },
               {
                 title: "状态",
-                width: 72,
+                width: 96,
                 render: (_, invite) => (
                   <Tag color={invite.status === "active" ? "green" : undefined}>
                     {INVITE_STATUS[invite.status]}
@@ -240,7 +248,7 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
               },
               {
                 title: "操作",
-                width: 56,
+                width: 72,
                 align: "center",
                 render: (_, invite) => (
                   <Popconfirm
@@ -264,7 +272,7 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
             ]}
           />
         )}
-      </Flex>
-    </Drawer>
+      </Card>
+    </Flex>
   );
 }

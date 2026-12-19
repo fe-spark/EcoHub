@@ -37,8 +37,6 @@ export default function ManageLivePageView() {
   const [globalProxyReady, setGlobalProxyReady] = useState(false);
   const [adminBasicConfig, setAdminBasicConfig] = useState<{
     siteUrl?: string;
-    provideKey?: string;
-    privateAccess?: boolean;
   } | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -83,8 +81,6 @@ export default function ManageLivePageView() {
     try {
       const resp = await ApiGet<{
         siteUrl?: string;
-        provideKey?: string;
-        privateAccess?: boolean;
       }>("/manage/config/basic");
       if (resp.code === 0 && resp.data) {
         setAdminBasicConfig(resp.data);
@@ -173,11 +169,6 @@ export default function ManageLivePageView() {
     const latestAdminCfg = adminBasicConfig ?? (await loadBasicConfig());
     const url = buildProvideSubscribeUrl("/api/provide/live", {
       siteUrl: latestAdminCfg?.siteUrl || publicConfig?.siteUrl,
-      privateAccess: Boolean(
-        latestAdminCfg ? latestAdminCfg.privateAccess : publicConfig?.privateAccess,
-      ),
-      provideKey: latestAdminCfg?.provideKey || publicConfig?.provideKey,
-      withKey: true,
     });
     const copied = await copyTextToClipboard(url);
     if (copied) {

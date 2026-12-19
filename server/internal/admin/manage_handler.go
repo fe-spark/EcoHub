@@ -62,7 +62,7 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 		return
 	}
 	if !httpx.IsAdminRequest(c) {
-		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c, cfg.ProvideKey, cfg.SubscriptionsDisabled) {
+		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c) {
 			cfg = model.BasicConfig{
 				SiteName:      cfg.SiteName,
 				Logo:          cfg.Logo,
@@ -73,7 +73,6 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 			dto.Success(cfg, "网站基本信息获取成功", c)
 			return
 		}
-		cfg.ProvideKey = ""
 		cfg.Danmaku.AppID = ""
 		cfg.Danmaku.AppSecret = ""
 		cfg.Danmaku.ApiURL = ""
@@ -125,9 +124,6 @@ func (h *ManageHandler) SiteAccessConfig(c *gin.Context) {
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
-	}
-	if !httpx.IsAdminRequest(c) {
-		cfg.ProvideKey = ""
 	}
 	dto.Success(cfg, "访问控制配置获取成功", c)
 }

@@ -6,14 +6,14 @@ const (
 	TableWatchProgress      = "watch_progresses"
 	TableFavorite           = "favorites"
 	TableViewerSettings     = "viewer_settings"
-	TableViewerInvite       = "viewer_invites"
-	TableViewerSubscription = "viewer_subscriptions"
+	TableViewerInvite              = "viewer_invites"
+	TableViewerSubscription        = "viewer_subscriptions"
+	TableViewerSubscriptionRequest = "viewer_subscription_requests"
 )
 
 type ViewerSettings struct {
-	AllowOwnSubscription bool   `json:"allowOwnSubscription"`
-	ID                   uint   `gorm:"primaryKey;autoIncrement:false" json:"-"`
-	RegistrationMode     string `gorm:"size:12;not null" json:"registrationMode"`
+	ID               uint   `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	RegistrationMode string `gorm:"size:12;not null" json:"registrationMode"`
 }
 
 type ViewerInvite struct {
@@ -34,6 +34,22 @@ type ViewerSubscription struct {
 	EncryptedKey []byte     `json:"-"`
 	ExpiresAt    *time.Time `gorm:"index" json:"expiresAt"`
 	CreatedAt    time.Time  `json:"createdAt"`
+}
+
+const (
+	SubscriptionRequestPending  = "pending"
+	SubscriptionRequestApproved = "approved"
+	SubscriptionRequestRejected = "rejected"
+)
+
+type ViewerSubscriptionRequest struct {
+	UserID       uint       `gorm:"primaryKey;autoIncrement:false" json:"userId"`
+	Reason       string     `gorm:"size:256;not null" json:"reason"`
+	Status       string     `gorm:"size:16;not null;index:idx_sub_req_status_created,priority:1" json:"status"`
+	RejectReason string     `gorm:"size:256;not null;default:''" json:"rejectReason"`
+	CreatedAt    time.Time  `gorm:"index:idx_sub_req_status_created,priority:2" json:"createdAt"`
+	ReviewedAt   *time.Time `json:"reviewedAt"`
+	ReviewedBy   *uint      `json:"reviewedBy"`
 }
 
 type WatchProgress struct {
@@ -62,6 +78,7 @@ type UserAvatar struct {
 
 func (ViewerSettings) TableName() string     { return TableViewerSettings }
 func (ViewerInvite) TableName() string       { return TableViewerInvite }
-func (ViewerSubscription) TableName() string { return TableViewerSubscription }
+func (ViewerSubscription) TableName() string        { return TableViewerSubscription }
+func (ViewerSubscriptionRequest) TableName() string { return TableViewerSubscriptionRequest }
 func (WatchProgress) TableName() string      { return TableWatchProgress }
 func (Favorite) TableName() string           { return TableFavorite }
