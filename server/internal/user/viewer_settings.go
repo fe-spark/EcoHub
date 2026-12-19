@@ -29,7 +29,7 @@ func (h *UserHandler) SaveViewerSettings(c *gin.Context) {
 		return
 	}
 	switch req.RegistrationMode {
-	case registrationClosed, registrationPublic, registrationInvite, registrationApproval:
+	case registrationClosed, registrationPublic, registrationInvite:
 	default:
 		dto.Failed("注册模式无效", c)
 		return

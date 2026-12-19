@@ -21,8 +21,6 @@ const (
 	TokenMissing
 )
 
-var errDeviceLimit = errors.New("已达到同时登录的设备上限，请先在另一台设备退出登录")
-
 func tokenDigest(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
@@ -58,15 +56,11 @@ var issueSession = redis.NewScript(pruneDevices + `
 		redis.call('ZREM', KEYS[1], previous)
 		redis.call('HDEL', KEYS[3], previous)
 	elseif redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
-		local oldest = ARGV[8]
- if oldest == '' then
-  if ARGV[7] ~= '1' then return 0 end
-  oldest = redis.call('ZRANGE', KEYS[1], 0, 0)[1]
- elseif not redis.call('ZSCORE',KEYS[1],oldest) then
-  return 0
- end
-		redis.call('ZREM', KEYS[1], oldest)
-		prune()
+		local oldest = redis.call('ZRANGE', KEYS[1], 0, 0)[1]
+		if oldest then
+			redis.call('ZREM', KEYS[1], oldest)
+			prune()
+		end
 	end
 	local expires = tonumber(ARGV[3])
 	local last = redis.call('ZREVRANGE', KEYS[1], 0, 0, 'WITHSCORES')
@@ -80,29 +74,11 @@ var issueSession = redis.NewScript(pruneDevices + `
 	return 1
 `)
 
-var trimSessions = redis.NewScript(pruneDevices + `
- redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',ARGV[2])
-	local extra = redis.call('ZCARD', KEYS[1]) - tonumber(ARGV[1])
-	if extra > 0 then redis.call('ZREMRANGEBYRANK', KEYS[1], 0, extra - 1) end
- prune()
-	return 1
-`)
-
-func normalizeDeviceLimit(limit int) int {
-	if limit < 1 || limit > model.MaxDeviceLimit {
-		return model.DefaultDeviceLimit
-	}
-	return limit
+func saveUserSession(token string, userID uint, deviceID string, _ int) error {
+	return saveDeviceSession(token, userID, deviceID, "")
 }
 
-func saveUserSession(token string, userID uint, deviceID string, limit int) error {
-	return saveDeviceSession(token, userID, deviceID, limit, "", false)
-}
-
-func saveDeviceSession(token string, userID uint, deviceID string, limit int, label string, replaceOldest bool) error {
-	return issueDeviceSession(token, userID, deviceID, limit, label, replaceOldest, "")
-}
-func issueDeviceSession(token string, userID uint, deviceID string, limit int, label string, replaceOldest bool, target string) error {
+func saveDeviceSession(token string, userID uint, deviceID, label string) error {
 	if db.Rdb == nil || token == "" || userID == 0 {
 		return errors.New("登录状态不可用")
 	}
@@ -111,24 +87,13 @@ func issueDeviceSession(token string, userID uint, deviceID string, limit int, l
 		deviceID = digest
 	}
 	now := time.Now()
-	replace := 0
-	if replaceOldest {
-		replace = 1
-	}
-	saved, err := issueSession.Run(db.Cxt, db.Rdb, sessionKeys(userID),
-		now.UnixMilli(), normalizeDeviceLimit(limit), now.Add(config.AuthTokenExpires*time.Hour).UnixMilli(), deviceID, digest, label, replace, target).Int()
-	if err != nil {
-		return err
-	}
-	if saved == 0 {
-		return errDeviceLimit
-	}
-	return nil
+	return issueSession.Run(db.Cxt, db.Rdb, sessionKeys(userID),
+		now.UnixMilli(), model.MaxDeviceLimit, now.Add(config.AuthTokenExpires*time.Hour).UnixMilli(), deviceID, digest, label).Err()
 }
 
-// SaveUserToken saves a session with the default device limit when no browser ID is available.
+// SaveUserToken saves a session when no browser device ID is available.
 func SaveUserToken(token string, userID uint, _ int) error {
-	return saveUserSession(token, userID, "", model.DefaultDeviceLimit)
+	return saveDeviceSession(token, userID, "", "")
 }
 
 func CheckUserToken(userID uint, _ int, token string) (TokenCheckStatus, error) {
@@ -153,13 +118,6 @@ func RevokeUserToken(userID uint, _ int, token string) error {
 		return errors.New("登录状态不可用")
 	}
 	return revokeSessions.Run(db.Cxt, db.Rdb, sessionKeys(userID), tokenDigest(token)).Err()
-}
-
-func trimUserSessions(userID uint, limit int) error {
-	if db.Rdb == nil {
-		return errors.New("登录状态不可用")
-	}
-	return trimSessions.Run(db.Cxt, db.Rdb, sessionKeys(userID), normalizeDeviceLimit(limit), time.Now().UnixMilli()).Err()
 }
 
 func ClearUserToken(userID uint) error {

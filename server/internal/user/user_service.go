@@ -24,10 +24,10 @@ func (s *UserService) UserLogin(account, password string) (token string, err err
 }
 
 func (s *UserService) UserLoginOnDevice(account, password, deviceID string) (token string, err error) {
-	return s.loginOnDevice(account, password, deviceID, "", false, "")
+	return s.loginOnDevice(account, password, deviceID, "")
 }
 
-func (s *UserService) loginOnDevice(account, password, deviceID, label string, replaceOldest bool, selected string) (token string, err error) {
+func (s *UserService) loginOnDevice(account, password, deviceID, label string) (token string, err error) {
 	// 根据 username 或 email 查询用户信息
 	u, err := GetUserByNameOrEmail(account)
 	if err != nil {
@@ -40,12 +40,6 @@ func (s *UserService) loginOnDevice(account, password, deviceID, label string, r
 	matched, needsUpgrade := utils.VerifyPassword(password, u.Salt, u.Password)
 	if !matched {
 		return "", errors.New("用户名或密码错误")
-	}
-	if u.Status == model.UserStatusPendingApproval {
-		return "", errRegistrationPending
-	}
-	if u.Status == model.UserStatusRegistrationRejected {
-		return "", &rejectedApplication{reason: u.ReviewReason}
 	}
 	if u.Status != 0 {
 		return "", errors.New("账号已被禁用")
@@ -70,28 +64,11 @@ func (s *UserService) loginOnDevice(account, password, deviceID, label string, r
 		if err != nil {
 			return err
 		}
-		target := ""
-		if selected != "" {
-			entries, err := activeViewerSessions(db.Cxt, current.ID)
-			if err != nil {
-				return err
-			}
-			for _, entry := range entries {
-				digest, ok := entry.Member.(string)
-				if ok && tokenDigest(digest) == selected {
-					target = digest
-					break
-				}
-			}
-			if target == "" {
-				return errDeviceLimit
-			}
-		}
 		previousLogin := current.LastLoginAt
 		if err := tx.Model(&model.User{}).Where("id = ?", current.ID).UpdateColumns(updates).Error; err != nil {
 			return err
 		}
-		if err := issueDeviceSession(token, current.ID, deviceID, current.DeviceLimit, label, replaceOldest, target); err != nil {
+		if err := saveDeviceSession(token, current.ID, deviceID, label); err != nil {
 			// The account lock still serializes logins. A failed session must not count as a login.
 			if restoreErr := tx.Model(&model.User{}).Where("id = ?", current.ID).UpdateColumn("last_login_at", previousLogin).Error; restoreErr != nil {
 				return errors.Join(err, restoreErr)
@@ -160,8 +137,25 @@ func (s *UserService) GetUserPage(page *dto.Page, userName string, role, status 
 		return nil, err
 	}
 	voList := make([]model.UserInfoVo, 0, len(list))
+	ids := make([]uint, 0, len(list))
 	for _, u := range list {
 		voList = append(voList, buildUserInfoVo(u))
+		ids = append(ids, u.ID)
+	}
+	if len(ids) > 0 && db.Mdb != nil && db.Mdb.Migrator().HasTable(&model.ViewerSubscription{}) {
+		var subs []model.ViewerSubscription
+		if err := db.Mdb.Select("user_id", "expires_at").Where("user_id IN ?", ids).Find(&subs).Error; err == nil {
+			byUser := make(map[uint]model.ViewerSubscription, len(subs))
+			for _, sub := range subs {
+				byUser[sub.UserID] = sub
+			}
+			for i := range voList {
+				if sub, ok := byUser[voList[i].Id]; ok {
+					voList[i].HasSubscription = true
+					voList[i].SubscriptionExpiresAt = sub.ExpiresAt
+				}
+			}
+		}
 	}
 	return voList, nil
 }
@@ -183,17 +177,16 @@ func (s *UserService) AddUser(u model.User) error {
 		}
 	}
 	u.RegistrationSource = model.RegistrationSourceAdmin
-	u.DeviceLimit = normalizeDeviceLimit(u.DeviceLimit)
+	u.DeviceLimit = model.DefaultDeviceLimit
 	u.Password = utils.PasswordEncrypt(u.Password, u.Salt)
 	if u.Password == "" {
 		return errors.New("无法生成密码哈希")
 	}
 	return db.Mdb.Transaction(func(tx *gorm.DB) error {
-		settings, err := lockViewerSettings(tx)
-		if err != nil {
+		if _, err := lockViewerSettings(tx); err != nil {
 			return err
 		}
-		if err := checkAccountLimit(tx, settings); err != nil {
+		if err := checkAccountLimit(tx); err != nil {
 			return err
 		}
 		var count int64
@@ -217,8 +210,7 @@ func (s *UserService) UpdateProfile(userID uint, req model.UserUpdatePayload) er
 	req.ID = userID
 	req.Role = nil
 	req.Status = nil
-	req.DeviceLimit = nil
-	return s.UpdateUser(userID, model.UserRoleNormal, req)
+	return s.UpdateUser(userID, model.UserRoleViewer, req)
 }
 
 func verifyCurrentPassword(u model.User, password *string) error {
@@ -239,14 +231,6 @@ func (s *UserService) UpdateUser(operatorID uint, operatorRole int, req model.Us
 	if req.Role != nil && (*req.Role == model.UserRoleNormal || *req.Role == model.UserRoleVisitor) {
 		role := model.UserRoleViewer
 		req.Role = &role
-	}
-	if req.DeviceLimit != nil {
-		if !model.IsAdmin(operatorID, operatorRole) {
-			return errors.New("仅管理员可修改登录设备上限")
-		}
-		if *req.DeviceLimit < 1 || *req.DeviceLimit > model.MaxDeviceLimit {
-			return errors.New("登录设备上限须为 1 至 32 台")
-		}
 	}
 	return updateUser(db.Mdb, operatorID, operatorRole, req, nil)
 }
@@ -351,7 +335,7 @@ func updateUser(conn *gorm.DB, operatorID uint, operatorRole int, req model.User
 		if err := c.First(&current, u.ID).Error; err != nil {
 			return err
 		}
-		if current.Password != oldUser.Password || current.Role != oldUser.Role || current.Status != oldUser.Status || current.DeviceLimit != oldUser.DeviceLimit || current.Email != oldUser.Email || current.NickName != oldUser.NickName || current.Avatar != oldUser.Avatar {
+		if current.Password != oldUser.Password || current.Role != oldUser.Role || current.Status != oldUser.Status || current.Email != oldUser.Email || current.NickName != oldUser.NickName || current.Avatar != oldUser.Avatar {
 			return errors.New("账号信息已变化，请刷新后重试")
 		}
 		if emailChanged && u.Email != "" {
@@ -387,23 +371,12 @@ func updateUser(conn *gorm.DB, operatorID uint, operatorRole int, req model.User
 					return err
 				}
 			}
-			if req.DeviceLimit != nil && *req.DeviceLimit != oldUser.DeviceLimit {
-				if err := tx.Model(&u).UpdateColumn("device_limit", *req.DeviceLimit).Error; err != nil {
-					return err
-				}
-			}
 			if extra != nil {
 				return extra(tx)
 			}
 			return nil
 		})
-		if err != nil {
-			return err
-		}
-		if req.DeviceLimit != nil && *req.DeviceLimit < normalizeDeviceLimit(oldUser.DeviceLimit) {
-			return trimUserSessions(u.ID, *req.DeviceLimit)
-		}
-		return nil
+		return err
 	})
 }
 
@@ -450,6 +423,6 @@ func buildUserInfoVo(u model.User) model.UserInfoVo {
 		CreatedAt:          u.CreatedAt,
 		LastLoginAt:        u.LastLoginAt,
 		RegistrationSource: u.RegistrationSource,
-		DeviceLimit:        normalizeDeviceLimit(u.DeviceLimit),
+		DeviceLimit:        u.DeviceLimit,
 	}
 }

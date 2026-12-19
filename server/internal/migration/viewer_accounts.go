@@ -25,9 +25,6 @@ func migrateViewerAccounts(db *gorm.DB) error {
 		if err := users().Where("registration_source = ? AND invite_id IS NOT NULL", model.RegistrationSourceLegacy).UpdateColumn("registration_source", model.RegistrationSourceInvite).Error; err != nil {
 			return err
 		}
-		if err := users().Where("registration_source = ? AND status = ?", model.RegistrationSourceLegacy, model.UserStatusPendingApproval).UpdateColumn("registration_source", model.RegistrationSourceApproval).Error; err != nil {
-			return err
-		}
 		return users().Where("registration_source = ? AND id = ?", model.RegistrationSourceLegacy, config.UserIdInitialVal).UpdateColumn("registration_source", model.RegistrationSourceAdmin).Error
 	})
 }

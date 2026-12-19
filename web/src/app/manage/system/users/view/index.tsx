@@ -11,10 +11,10 @@ import {
   Input,
   Select,
   Tag,
-  Popconfirm,
   Avatar,
   Alert,
   Typography,
+  Segmented,
 } from "antd";
 import {
   UserOutlined,
@@ -25,6 +25,9 @@ import {
   StopOutlined,
   SearchOutlined,
   ReloadOutlined,
+  LinkOutlined,
+  MoreOutlined,
+  FieldTimeOutlined,
 } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { ApiGet, ApiPost } from "@/lib/client-api";
@@ -32,7 +35,6 @@ import { useAppMessage } from "@/lib/useAppMessage";
 import ManagePageHeader from "@/app/manage/components/page-header";
 import { useUserList } from "./use-user-list";
 import { SubscriptionPolicy } from "./subscription-policy";
-import { Retention } from "./retention";
 import { Status, type AccountRow, type AccountForm } from "./account-types";
 import { ViewerDevices } from "@/components/common/ViewerDevices";
 import { ViewerRegistration } from "./viewer-registration";
@@ -45,7 +47,6 @@ const registrationSourceLabels: Record<string, string> = {
   admin: "后台创建",
   public: "公开注册",
   invite: "邀请码注册",
-  approval: "审核注册",
 };
 
 interface UsersPageViewProps {
@@ -65,30 +66,32 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
     statusFilter,
     setRoleFilter,
     setStatusFilter,
-    setInputValue,
-    setSearchKeyword,
     setCurrent,
     setPageSize,
     handleSearch,
     handleReset,
     handleInputChange,
     fetchData,
-    pendingCount,
     loadFailed,
     loading,
   } = useUserList();
   const [saving, setSaving] = useState(false);
   const [currentUser, setCurrentUser] = useState<AccountRow | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState(false);
-  const [deviceUser, setDeviceUser] = useState<{ id: number; deviceLimit: number }>();
-  const [rejectId, setRejectId] = useState<number>();
-  const [reason, setReason] = useState("");
+  const [deviceUser, setDeviceUser] = useState<{ id: number }>();
   const [modal, contextHolder] = Modal.useModal();
   const [subscriptionUser, setSubscriptionUser] = useState<{
     id: number;
     userName: string;
     status: number;
   } | null>(null);
+  const [renewUser, setRenewUser] = useState<{
+    id: number;
+    userName: string;
+    expiresAt: string;
+  } | null>(null);
+  const [renewDays, setRenewDays] = useState<7 | 30 | 90 | 0>(30);
+  const [renewing, setRenewing] = useState(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AccountRow | null>(null);
@@ -134,23 +137,26 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
     }
   };
 
-  const handleReview = async (id: number, approve: boolean) => {
+  const handleRenew = async () => {
+    if (!renewUser) return;
+    setRenewing(true);
     try {
-      const response = await ApiPost(`/manage/viewer/registrations/${id}/review`, {
-        approve,
-        reason: approve ? "" : reason,
+      const response = await ApiPost(`/manage/viewer/subscriptions/${renewUser.id}/renew`, {
+        previousExpiry: renewUser.expiresAt,
+        permanent: renewDays === 0,
+        days: renewDays,
       });
       if (response.code !== 0) {
-        message.error(response.msg);
+        message.error(response.msg || "续期失败");
         return;
       }
-      setRejectId(undefined);
-      setReason("");
-      message.success(approve ? "已通过注册申请" : "已拒绝注册申请");
-
+      setRenewUser(null);
+      message.success("已续期");
       void fetchData();
     } catch {
-      message.error("处理申请失败，请重试");
+      message.error("续期失败，请重试");
+    } finally {
+      setRenewing(false);
     }
   };
 
@@ -158,8 +164,6 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
     const warnings: string[] = [];
     if (editingUser?.status === Status.Active && values.status === Status.Disabled)
       warnings.push("禁用会退出全部设备，并永久撤销该账号的订阅链接。");
-    if (editingUser && values.deviceLimit < editingUser.deviceLimit)
-      warnings.push("超过新上限的设备将按登录时间从早到晚退出。");
     const relogin =
       editingUser?.id === currentUser?.id &&
       (values.password || (editingUser?.builtin && (values.email ?? "") !== (editingUser.email ?? "")));
@@ -204,7 +208,11 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
       width: 80,
       fixed: "left",
       align: "center",
-      render: (value: number) => <Tag color="purple">{value}</Tag>,
+      render: (value: number) => (
+        <Text type="secondary" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {value}
+        </Text>
+      ),
     },
     {
       title: "用户账户",
@@ -216,7 +224,11 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
           <Avatar
             src={record.avatar?.trim() && record.avatar !== "empty" ? record.avatar.trim() : null}
             icon={<UserOutlined />}
-            style={{ backgroundColor: record.isAdmin ? "#f5222d" : "#1677ff" }}
+            style={
+              record.isAdmin
+                ? { backgroundColor: "rgba(250, 140, 22, 0.16)", color: "#fa8c16" }
+                : { backgroundColor: "var(--ant-color-fill-tertiary)", color: "var(--ant-color-text-secondary)" }
+            }
           />
           <div className={styles.userInfo}>
             <span className={styles.userName}>{text}</span>
@@ -268,19 +280,14 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
       dataIndex: "status",
       key: "status",
       align: "center",
-      render: (status: number) =>
-        status === Status.Pending ? (
-          <Tag color="gold">待审核</Tag>
-        ) : status === Status.Rejected ? (
-          <Tag color="error">申请未通过</Tag>
-        ) : (
-          <Tag
-            color={status === Status.Active ? "success" : "error"}
-            icon={status === Status.Active ? <CheckCircleOutlined /> : <StopOutlined />}
-          >
-            {status === Status.Active ? "启用" : "禁用"}
-          </Tag>
-        ),
+      render: (status: number) => (
+        <Tag
+          color={status === Status.Active ? "success" : "error"}
+          icon={status === Status.Active ? <CheckCircleOutlined /> : <StopOutlined />}
+        >
+          {status === Status.Active ? "启用" : "禁用"}
+        </Tag>
+      ),
     },
     {
       title: "操作",
@@ -292,8 +299,19 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
           record={record}
           current={currentUser}
           edit={() => handleEdit(record)}
-          review={(approve) => (approve ? handleReview(record.id, true) : setRejectId(record.id))}
           subscription={() => setSubscriptionUser(record)}
+          renew={
+            record.subscriptionExpiresAt
+              ? () => {
+                  setRenewDays(30);
+                  setRenewUser({
+                    id: record.id,
+                    userName: record.userName,
+                    expiresAt: record.subscriptionExpiresAt!,
+                  });
+                }
+              : undefined
+          }
           devices={() => setDeviceUser(record)}
           disable={() =>
             modal.confirm({
@@ -329,28 +347,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
     <div className={styles.pageStack}>
       {contextHolder}
       {deviceUser && <ViewerDevices managed account={deviceUser} onClose={() => setDeviceUser(undefined)} />}
-      <Modal
-        open={rejectId !== undefined}
-        title="拒绝这个注册申请？"
-        okText="拒绝"
-        cancelText="取消"
-        okButtonProps={{ danger: true }}
-        onCancel={() => {
-          setRejectId(undefined);
-          setReason("");
-        }}
-        onOk={() => rejectId && handleReview(rejectId, false)}
-      >
-        <p>申请人登录时可查看原因，未通过的申请按数据管理设置保留。</p>
-        <Input.TextArea
-          placeholder="拒绝原因（选填）"
-          maxLength={200}
-          showCount
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-        />
-      </Modal>
-      {embedded ? null : <ManagePageHeader title="用户账号" description="管理账号、注册方式和权限。" />}
+      {embedded ? null : <ManagePageHeader title="用户账号" description="管理账号和权限。" />}
 
       <div className={styles.filterBar}>
         <div className={styles.filterLeft}>
@@ -382,8 +379,6 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
                 { value: -1, label: "全部状态" },
                 { value: 0, label: "启用" },
                 { value: 1, label: "禁用" },
-                { value: 2, label: "待审核" },
-                { value: 3, label: "申请未通过" },
               ]}
               style={{ width: 120 }}
             />
@@ -401,23 +396,6 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
             <Button icon={<ReloadOutlined />} onClick={handleReset}>
               重置
             </Button>
-            {isAdmin && (
-              <Button
-                type={statusFilter === Status.Pending ? "primary" : "default"}
-                onClick={() => {
-                  setInputValue("");
-                  setSearchKeyword("");
-                  setRoleFilter(-1);
-                  setStatusFilter(2);
-                  setCurrent(1);
-
-                  if (statusFilter === Status.Pending && !searchKeyword && roleFilter === -1 && current === 1)
-                    void fetchData();
-                }}
-              >
-                {pendingCount === null ? "待审核" : `待审核（${pendingCount}）`}
-              </Button>
-            )}
           </Space>
         </div>
       </div>
@@ -444,10 +422,10 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
               {isAdmin && (
                 <>
                   <SubscriptionPolicy />
-                  <Retention refresh={() => void fetchData()} />
+                  <span style={{ width: 1, height: 18, background: "var(--ant-color-split)" }} aria-hidden="true" />
                 </>
               )}
-              {currentUser?.isAdmin && <Button onClick={() => setRegistrationOpen(true)}>注册与邀请码</Button>}
+              {currentUser?.isAdmin && <Button onClick={() => setRegistrationOpen(true)}>邀请码</Button>}
               <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd} disabled={!currentUser?.canWrite}>
                 新增账号
               </Button>
@@ -476,8 +454,44 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
         <ViewerRegistration open={registrationOpen} onClose={() => setRegistrationOpen(false)} />
       )}
       {subscriptionUser && (
-        <ViewerSubscription user={subscriptionUser} onClose={() => setSubscriptionUser(null)} />
+        <ViewerSubscription
+          user={subscriptionUser}
+          onClose={() => {
+            setSubscriptionUser(null);
+            void fetchData();
+          }}
+        />
       )}
+      <Modal
+        open={renewUser !== null}
+        title={renewUser ? `${renewUser.userName} 订阅续期` : "订阅续期"}
+        width={400}
+        okText="确认续期"
+        cancelText="取消"
+        confirmLoading={renewing}
+        onOk={() => void handleRenew()}
+        onCancel={() => !renewing && setRenewUser(null)}
+      >
+        <Space orientation="vertical" size={12} style={{ display: "flex", paddingTop: 6 }}>
+          {renewUser && (
+            <Text type="secondary" style={{ fontSize: 13 }}>
+              当前到期：{new Date(renewUser.expiresAt).toLocaleString()}
+            </Text>
+          )}
+          <Segmented<7 | 30 | 90 | 0>
+            block
+            value={renewDays}
+            disabled={renewing}
+            onChange={setRenewDays}
+            options={[
+              { value: 7, label: "7 天" },
+              { value: 30, label: "30 天" },
+              { value: 90, label: "90 天" },
+              { value: 0, label: "长期" },
+            ]}
+          />
+        </Space>
+      </Modal>
       <UserDrawer
         open={isModalOpen}
         editingUser={editingUser}
@@ -493,51 +507,37 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
 function AccountActions({
   record,
   current,
-  review,
   edit,
   devices,
   disable,
   remove,
   subscription,
+  renew,
 }: {
   record: AccountRow;
   current: AccountRow | null;
-  review: (approve: boolean) => void;
   edit: () => void;
   devices: () => void;
   disable: () => void;
   remove: () => void;
   subscription: () => void;
+  renew?: () => void;
 }) {
   if (!current?.isAdmin || (record.isAdmin && !current.builtin && current.id !== record.id)) return null;
-  if (record.status === Status.Pending)
-    return (
-      <Space>
-        <Popconfirm title="通过这个注册申请？" onConfirm={() => review(true)} okText="通过" cancelText="取消">
-          <Button type="link" size="small">
-            通过
-          </Button>
-        </Popconfirm>
-        <Button type="link" size="small" danger onClick={() => review(false)}>
-          拒绝
-        </Button>
-      </Space>
-    );
-  if (record.status === Status.Rejected)
-    return (
-      <Button type="link" danger onClick={remove}>
-        删除
-      </Button>
-    );
   const other = !record.builtin && current.id !== record.id;
   return (
-    <Space size={4}>
-      <Button type="link" size="small" icon={<EditOutlined />} onClick={edit}>
+    <Space size={2}>
+      <Button type="text" size="small" icon={<EditOutlined />} onClick={edit}>
         编辑
       </Button>
       {record.status === Status.Active && (
-        <Button type="link" size="small" onClick={subscription}>
-          订阅链接
+        <Button type="text" size="small" icon={<LinkOutlined />} onClick={subscription}>
+          {record.hasSubscription ? "订阅链接" : "生成订阅"}
+        </Button>
+      )}
+      {record.status === Status.Active && record.hasSubscription && renew && (
+        <Button type="text" size="small" icon={<FieldTimeOutlined />} onClick={renew}>
+          续期
         </Button>
       )}
       <Dropdown
@@ -552,9 +552,7 @@ function AccountActions({
           ],
         }}
       >
-        <Button type="text" size="small">
-          更多
-        </Button>
+        <Button type="text" size="small" icon={<MoreOutlined />} aria-label="更多操作" />
       </Dropdown>
     </Space>
   );

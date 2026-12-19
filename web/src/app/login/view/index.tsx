@@ -4,11 +4,11 @@ import { notifyAuthChange } from "@/lib/auth-change";
 import { cleanMailbox } from "@/lib/mailbox";
 
 import { useEffect, useState } from "react";
-import { Alert, Button, Form, Input, Modal, Radio, Space, Spin, Tooltip } from "antd";
+import { Alert, Button, Form, Input, Space, Spin } from "antd";
 import {
   GithubOutlined,
+  KeyOutlined,
   MailOutlined,
-  QuestionCircleOutlined,
   LockOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -20,7 +20,7 @@ import { useAppMessage } from "@/lib/useAppMessage";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import styles from "./index.module.less";
 
-type RegistrationMode = "closed" | "public" | "invite" | "approval";
+type RegistrationMode = "closed" | "public" | "invite";
 type AuthFields = {
   email?: string;
   userName: string;
@@ -28,19 +28,13 @@ type AuthFields = {
   confirmPassword?: string;
   inviteCode?: string;
 };
-const fieldClassNames = { affixWrapper: styles.field };
+const fieldClassNames = { root: styles.field };
 
 export default function LoginPageView({ registration = false }: { registration?: boolean }) {
   const [form] = Form.useForm<AuthFields>();
-  const [devices, setDevices] = useState<{ id: string; label: string; signedInAt: string }[]>([]);
-  const [selected, setSelected] = useState("");
-  const [deviceLimitReached, setDeviceLimitReached] = useState(false);
-  const [confirmReplacement, setConfirmReplacement] = useState(false);
   const [interactive, setInteractive] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [reviewReason, setReviewReason] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
-  const [awaitingApproval, setAwaitingApproval] = useState(false);
   const [mode, setMode] = useState<RegistrationMode | null>(null);
   const [modeFailed, setModeFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -68,44 +62,22 @@ export default function LoginPageView({ registration = false }: { registration?:
     return () => controller.abort();
   }, [retry]);
 
-  async function submit({ userName, password, inviteCode, email }: AuthFields, replaceOldest = false) {
+  async function submit({ userName, password, inviteCode, email }: AuthFields) {
     if (loading) return;
-    setReviewReason(null);
     setFailure("");
     setLoading(true);
     try {
       const response = await ApiPost<{
-        registrationRejected?: boolean;
-        reviewReason?: string;
         isViewer?: boolean;
         signedIn?: boolean;
-        pendingApproval?: boolean;
-        deviceLimitReached?: boolean;
-        devices?: typeof devices;
       }>(registration ? "/register" : "/login", {
         userName: !registration && /[@＠]/.test(userName) ? cleanMailbox(userName) : userName.trim(),
         password,
         ...(registration ? { email: email?.trim() } : {}),
         ...(registration && mode === "invite" ? { inviteCode: inviteCode?.trim() } : {}),
-        ...(!registration && replaceOldest
-          ? selected
-            ? { replaceDevice: selected }
-            : { replaceOldest: true }
-          : {}),
       });
       if (response.code !== 0) {
-        setConfirmReplacement(false);
-        const full = !registration && Boolean(response.data?.deviceLimitReached);
-        setDeviceLimitReached(full);
-        setDevices(response.data?.devices ?? []);
-        setSelected("");
-        if (response.data?.registrationRejected)
-          setReviewReason(response.data.reviewReason?.trim() || null);
-        if (!full) setFailure(response.msg || (registration ? "注册失败，请重试" : "登录失败，请重试"));
-        return;
-      }
-      if (registration && response.data?.pendingApproval) {
-        setAwaitingApproval(true);
+        setFailure(response.msg || (registration ? "注册失败，请重试" : "登录失败，请重试"));
         return;
       }
       if (registration && !response.data?.signedIn) {
@@ -119,7 +91,6 @@ export default function LoginPageView({ registration = false }: { registration?:
         redirect && (!viewer || !redirect.startsWith("/manage")) ? redirect : viewer ? "/" : "/manage",
       );
     } catch {
-      setConfirmReplacement(false);
       setFailure(registration ? "暂时无法注册，请重试" : "暂时无法登录，请重试");
     } finally {
       setLoading(false);
@@ -127,27 +98,17 @@ export default function LoginPageView({ registration = false }: { registration?:
   }
 
   const displaySiteName = siteInfo?.siteName || DEFAULT_SITE_NAME;
-  const canRegister = mode === "public" || mode === "invite" || mode === "approval";
+  const canRegister = mode === "public" || mode === "invite";
 
   return (
     <main className={styles.container}>
-      <div className={styles.card}>
+      <div className={`${styles.card} ${registration ? styles.cardRegister : ""}`}>
         <div className={styles.brand}>
           <div className={styles.siteName}>{displaySiteName}</div>
-          <h1 className={styles.subTitle}>{registration ? "注册观影账号" : "登录"}</h1>
+          <h1 className={styles.subTitle}>{registration ? "注册观影账号" : "账号登录"}</h1>
         </div>
 
-        {awaitingApproval ? (
-          <Space orientation="vertical" style={{ width: "100%" }}>
-            <Alert
-              type="success"
-              title="申请已提交"
-              description="稍后可用刚才设置的用户名和密码登录，查看审核结果。审核通过后即可开始观影。"
-              showIcon
-            />
-            <Button href={"/login" + redirectQuery}>返回登录</Button>
-          </Space>
-        ) : registration && !canRegister ? (
+        {registration && !canRegister ? (
           <Space orientation="vertical" style={{ width: "100%" }}>
             {modeFailed ? (
               <Alert
@@ -170,9 +131,11 @@ export default function LoginPageView({ registration = false }: { registration?:
             ) : (
               <Spin description="正在读取注册设置…" />
             )}
-            <Button type="link" href={"/login" + redirectQuery}>
-              返回登录
-            </Button>
+            <div className={styles.switchRow}>
+              <a href={"/login" + redirectQuery} className={styles.switchLink}>
+                返回登录
+              </a>
+            </div>
           </Space>
         ) : (
           <Form<AuthFields>
@@ -183,45 +146,12 @@ export default function LoginPageView({ registration = false }: { registration?:
             disabled={!interactive || loading}
             onFinish={(values) => submit(values)}
             onValuesChange={() => {
-              setDeviceLimitReached(false);
               setFailure("");
-              setReviewReason(null);
             }}
             className={styles.form}
           >
-            {failure && (
-              <Alert
-                type="error"
-                title={
-                  <Space size={6}>
-                    <span>{failure}</span>
-                    {reviewReason !== null && (
-                      <Tooltip title={reviewReason} trigger={["hover", "focus", "click"]}>
-                        <button type="button" aria-label="查看未通过原因" className={styles.reasonButton}>
-                          <QuestionCircleOutlined />
-                        </button>
-                      </Tooltip>
-                    )}
-                  </Space>
-                }
-                showIcon
-              />
-            )}
-            {deviceLimitReached && (
-              <Alert
-                type="warning"
-                showIcon
-                title="登录设备已满"
-                description={
-                  <Button size="small" onClick={() => setConfirmReplacement(true)}>
-                    选择退出设备
-                  </Button>
-                }
-              />
-            )}
-            {registration && mode === "approval" && <Alert type="info" title="账号经管理员审核后才能登录。" />}
+            {failure && <Alert type="error" title={failure} showIcon />}
             <Form.Item
-              label={registration ? "用户名" : "用户名 / 邮箱"}
               name="userName"
               className={styles.fieldRow}
               rules={[
@@ -238,6 +168,8 @@ export default function LoginPageView({ registration = false }: { registration?:
             >
               <Input
                 size="large"
+                placeholder={registration ? "用户名" : "用户名 / 邮箱"}
+                aria-label={registration ? "用户名" : "用户名 / 邮箱"}
                 autoComplete="username"
                 maxLength={registration ? 32 : undefined}
                 prefix={<UserOutlined className={styles.fieldIcon} />}
@@ -246,7 +178,6 @@ export default function LoginPageView({ registration = false }: { registration?:
             </Form.Item>
             {registration && (
               <Form.Item
-                label="邮箱"
                 name="email"
                 className={styles.fieldRow}
                 rules={[
@@ -257,6 +188,8 @@ export default function LoginPageView({ registration = false }: { registration?:
               >
                 <Input
                   size="large"
+                  placeholder="邮箱地址"
+                  aria-label="邮箱地址"
                   autoComplete="email"
                   inputMode="email"
                   maxLength={254}
@@ -266,7 +199,6 @@ export default function LoginPageView({ registration = false }: { registration?:
               </Form.Item>
             )}
             <Form.Item
-              label="密码"
               name="password"
               className={styles.fieldRow}
               rules={[
@@ -276,6 +208,8 @@ export default function LoginPageView({ registration = false }: { registration?:
             >
               <Input.Password
                 size="large"
+                placeholder={registration ? "密码（至少 8 位）" : "密码"}
+                aria-label="密码"
                 autoComplete={registration ? "new-password" : "current-password"}
                 prefix={<LockOutlined className={styles.fieldIcon} />}
                 classNames={fieldClassNames}
@@ -284,7 +218,6 @@ export default function LoginPageView({ registration = false }: { registration?:
             {registration && (
               <Form.Item
                 name="confirmPassword"
-                label="确认密码"
                 className={styles.fieldRow}
                 dependencies={["password"]}
                 rules={[
@@ -299,6 +232,8 @@ export default function LoginPageView({ registration = false }: { registration?:
               >
                 <Input.Password
                   size="large"
+                  placeholder="确认密码"
+                  aria-label="确认密码"
                   autoComplete="new-password"
                   prefix={<LockOutlined className={styles.fieldIcon} />}
                   classNames={fieldClassNames}
@@ -308,57 +243,34 @@ export default function LoginPageView({ registration = false }: { registration?:
             {registration && mode === "invite" && (
               <Form.Item
                 name="inviteCode"
-                label="邀请码"
                 className={styles.fieldRow}
-                rules={[{ required: true, whitespace: true, message: "请输入管理员发给你的邀请码" }]}
+                rules={[{ required: true, whitespace: true, message: "请输入邀请码" }]}
               >
                 <Input
                   size="large"
                   autoComplete="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  placeholder="由站点管理员提供"
+                  placeholder="邀请码"
+                  aria-label="邀请码"
+                  prefix={<KeyOutlined className={styles.fieldIcon} />}
                   classNames={fieldClassNames}
                 />
               </Form.Item>
             )}
             <Button type="primary" htmlType="submit" size="large" loading={loading} className={styles.btn} block>
-              {registration ? (mode === "approval" ? "提交申请" : "注册并登录") : "登录"}
+              {registration ? "注册并登录" : "登录"}
             </Button>
             {canRegister && (
-              <Button type="link" href={(registration ? "/login" : "/register") + redirectQuery}>
-                {registration ? "已有账号，返回登录" : "注册观影账号"}
-              </Button>
+              <div className={styles.switchRow}>
+                <span>{registration ? "已有账号？" : "没有账号？"}</span>
+                <a href={(registration ? "/login" : "/register") + redirectQuery} className={styles.switchLink}>
+                  {registration ? "返回登录" : "注册账号"}
+                </a>
+              </div>
             )}
           </Form>
         )}
-        <Modal
-          title="选择要退出的设备"
-          open={confirmReplacement}
-          okText="退出旧设备并登录"
-          cancelText="取消"
-          confirmLoading={loading}
-          onCancel={() => !loading && setConfirmReplacement(false)}
-          onOk={() =>
-            void form
-              .validateFields()
-              .then((values) => submit(values, true))
-              .catch(() => setConfirmReplacement(false))
-          }
-        >
-          <Radio.Group value={selected} onChange={(event) => setSelected(event.target.value)}>
-            <Space orientation="vertical" style={{ maxHeight: "50vh", overflow: "auto" }}>
-              <Radio value="">最早登录的设备</Radio>
-              {devices.map((device) => (
-                <Radio value={device.id} key={device.id}>
-                  {device.label} · {device.id.slice(-4)}
-                  <br />
-                  {new Date(device.signedInAt).toLocaleString()}
-                </Radio>
-              ))}
-            </Space>
-          </Radio.Group>
-        </Modal>
 
         <div className={styles.footer}>
           <span>

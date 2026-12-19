@@ -36,13 +36,13 @@
 .card {
   width: min(440px, 100%);
   box-sizing: border-box;
-  padding: 36px 36px;
-  border-radius: 28px;
+  padding: 44px 40px 36px;
+  border-radius: 24px;
   background: rgba(255, 255, 255, 0.03);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.45);
   z-index: 10;
   display: flex;
   flex-direction: column;
@@ -50,11 +50,11 @@
 }
 
 .brand {
-  margin-bottom: 24px;
+  margin-bottom: 30px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .siteName {
@@ -67,60 +67,130 @@
 
 .subTitle {
   margin: 0;
-  font-size: 20px;
-  color: rgba(255, 255, 255, 0.82);
-  font-weight: 600;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.45);
+  font-weight: 500;
+  letter-spacing: 2px;
+  text-transform: uppercase;
 }
 
 .form {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 4px;
 }
 
 .fieldRow {
-  margin-bottom: 4px;
+  margin-bottom: 14px;
 }
 
-.field {
-  min-height: 48px;
+.card .form .field {
+  min-height: 50px;
   padding-inline: 16px;
-  border-radius: 16px;
+  border-radius: 14px;
   background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-.fieldIcon {
-  color: var(--ant-color-primary);
-}
-
-.btn {
-  height: 48px;
-  margin-top: 4px;
-  font-weight: 700;
-  border: none;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #fa8c16 0%, #fa541c 100%);
-  box-shadow: 0 8px 20px rgba(250, 140, 22, 0.2);
+  border-color: rgba(255, 255, 255, 0.12);
+  font-size: 15px;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
 
   &:hover {
-    transform: translateY(-2px);
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.2);
   }
 
-  &:active {
+  &:focus-within {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(250, 140, 22, 0.65);
+    box-shadow: 0 0 0 3px rgba(250, 140, 22, 0.14);
+  }
+}
+
+.card .form .fieldIcon {
+  color: #fa8c16;
+  margin-right: 4px;
+}
+
+.card .form .btn {
+  height: 50px;
+  margin-top: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  border: none;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #fa8c16 0%, #fa541c 100%);
+  box-shadow: 0 10px 24px rgba(250, 140, 22, 0.24);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+
+  &:hover:not(:disabled) {
+    background: linear-gradient(135deg, #fa8c16 0%, #fa541c 100%);
+    filter: brightness(1.06);
+    box-shadow: 0 14px 28px rgba(250, 140, 22, 0.34);
+    transform: translateY(-1px);
+  }
+
+  &:active:not(:disabled) {
     transform: translateY(0);
   }
 }
 
-.footer {
-  margin-top: 20px;
+.switchRow {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.switchLink {
+  color: #fa8c16;
+  text-decoration: none;
+  font-weight: 500;
+  transition: color 0.2s ease, opacity 0.2s ease;
+
+  &:hover {
+    color: #ffa940;
+  }
+}
+
+.footer {
+  margin-top: 24px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.32);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
+}
+
+.card.cardRegister {
+  width: min(500px, 100%);
+  padding: 36px 44px 30px;
+
+  .brand {
+    margin-bottom: 24px;
+  }
+
+  .fieldRow {
+    margin-bottom: 12px;
+  }
+
+  .form .field {
+    min-height: 46px;
+  }
+
+  .form .btn {
+    height: 48px;
+    margin-top: 6px;
+    letter-spacing: 1px;
+  }
+
+  .footer {
+    margin-top: 20px;
+  }
 }
 
 .githubLink {
@@ -163,13 +233,25 @@ html[data-theme="light"] {
     color: #64748b;
   }
 
+  .switchRow {
+    color: #64748b;
+  }
+
+  .switchLink {
+    color: #d46b08;
+
+    &:hover {
+      color: #fa8c16;
+    }
+  }
+
   .footer {
     color: #94a3b8;
   }
 
-  .field {
+  .card .form .field {
     background: #ffffff;
-    border-color: rgba(250, 140, 22, 0.2);
+    border-color: rgba(250, 140, 22, 0.24);
   }
 
   .githubLink:hover {
@@ -178,23 +260,8 @@ html[data-theme="light"] {
 }
 
 @media (max-width: 480px) {
-  .card {
+  .card,
+  .card.cardRegister {
     padding: 24px 20px;
   }
-}
-
-.reasonButton {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: 50%;
-  color: inherit;
-  cursor: help;
-  font-size: 16px;
-  vertical-align: middle;
-  &:focus-visible { outline: 2px solid currentColor; }
 }

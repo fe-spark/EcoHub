@@ -3,12 +3,20 @@
 import { cleanMailbox } from "@/lib/mailbox";
 
 import { useRef, useState } from "react";
-import { Alert, Form, Input, Modal } from "antd";
+import { Alert, Button, Form, Input, Modal } from "antd";
+import { CloseOutlined, EditOutlined, LockOutlined, MailOutlined, UserOutlined } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { accountRequest, needsRecovery, type ViewerAccount } from "@/lib/viewer-account";
 import { AvatarEditor, type AvatarEditorHandle } from "./AvatarEditor";
-import profileStyles from "./ViewerProfile.module.less";
+import styles from "./ViewerProfile.module.less";
+
+const modalClassNames = {
+  mask: styles.modalMask,
+  wrapper: styles.modalWrapper,
+  container: styles.modalContainer,
+  body: styles.modalBody,
+};
 
 export function AccountDialogs({
   account,
@@ -80,7 +88,7 @@ function ProfileDialog({ account, onClose }: Props) {
       }
       onClose();
       router.refresh();
-      message.success("个人资料已保存");
+      message.success("已保存");
     } catch (err) {
       if (!needsRecovery(err)) setFailure(err instanceof Error ? err.message : "保存失败，请重试");
     } finally {
@@ -88,80 +96,124 @@ function ProfileDialog({ account, onClose }: Props) {
     }
   }
 
+  const requestClose = () => {
+    if (saving) return;
+    if (avatar.current?.changed() || profileForm.isFieldsTouched()) setDiscard(true);
+    else onClose();
+  };
+
   return (
     <>
       <Modal
         open
-        title="编辑资料"
-        width={460}
+        centered
+        closable={false}
+        footer={null}
+        width="min(420px, calc(100vw - 32px))"
         zIndex={1250}
-        okText="保存资料"
-        cancelText="取消"
         destroyOnHidden
-        confirmLoading={saving}
-        okButtonProps={{ disabled: avatarProcessing }}
-        cancelButtonProps={{ disabled: saving }}
-        onOk={() => profileForm.submit()}
-        onCancel={() => {
-          if (saving) return;
-          if (avatar.current?.changed() || profileForm.isFieldsTouched()) setDiscard(true);
-          else onClose();
-        }}
+        className={styles.modal}
+        classNames={modalClassNames}
+        onCancel={requestClose}
       >
-        <Form
-          className={profileStyles.form}
-          form={profileForm}
-          layout="vertical"
-          clearOnDestroy
-          initialValues={{ nickName: account.nickName, email: account.email || "" }}
-          onFinish={saveProfile}
-        >
-          {failure && <Alert type="error" title={failure} />}
-          <AvatarEditor
-            ref={avatar}
-            initialAvatar={account.avatar === "empty" ? "" : account.avatar}
-            disabled={saving}
-            onProcessingChange={setAvatarProcessing}
-          />
-          <Form.Item className={profileStyles.nickname} label="昵称" name="nickName">
-            <Input size="large" showCount maxLength={64} autoComplete="nickname" disabled={saving} />
-          </Form.Item>
-          <Form.Item
-            label="邮箱"
-            name="email"
-            normalize={cleanMailbox}
-            rules={[
-              { required: !!account.email, message: "请输入邮箱" },
-              { type: "email", message: "请输入有效的邮箱地址" },
-            ]}
-          >
-            <Input
-              size="large"
-              inputMode="email"
-              autoComplete="email"
-              maxLength={254}
+        <div className={styles.shell}>
+          <div className={styles.head}>
+            <div className={styles.headLeft}>
+              <div className={styles.iconBadge}>
+                <EditOutlined />
+              </div>
+              <h3 className={styles.title}>编辑资料</h3>
+            </div>
+            <Button
+              type="text"
+              size="small"
+              icon={<CloseOutlined />}
+              className={styles.closeBtn}
+              aria-label="关闭"
               disabled={saving}
-              placeholder="请输入邮箱地址"
+              onClick={requestClose}
             />
-          </Form.Item>
-          {needsPassword && (
-            <Form.Item
-              name="oldPassword"
-              label="当前密码"
-              preserve={false}
-              extra="修改超级管理员邮箱后需重新登录。"
-              rules={[{ required: true, message: "请输入当前密码" }]}
-            >
-              <Input.Password autoComplete="current-password" size="large" disabled={saving} />
+          </div>
+          <Form
+            className={styles.form}
+            form={profileForm}
+            layout="vertical"
+            requiredMark={false}
+            initialValues={{ nickName: account.nickName, email: account.email || "" }}
+            onFinish={saveProfile}
+          >
+            {failure && <Alert type="error" title={failure} showIcon style={{ marginBottom: 14 }} />}
+            <AvatarEditor
+              ref={avatar}
+              initialAvatar={account.avatar === "empty" ? "" : account.avatar}
+              disabled={saving}
+              onProcessingChange={setAvatarProcessing}
+            />
+            <Form.Item className={styles.fieldItem} label="昵称" name="nickName">
+              <Input
+                size="large"
+                showCount
+                maxLength={64}
+                autoComplete="nickname"
+                placeholder="输入昵称"
+                prefix={<UserOutlined className={styles.fieldIcon} />}
+                disabled={saving}
+              />
             </Form.Item>
-          )}
-        </Form>
+            <Form.Item
+              className={styles.fieldItem}
+              label="邮箱"
+              name="email"
+              normalize={cleanMailbox}
+              rules={[
+                { required: !!account.email, message: "请输入邮箱" },
+                { type: "email", message: "请输入有效的邮箱地址" },
+              ]}
+            >
+              <Input
+                size="large"
+                inputMode="email"
+                autoComplete="email"
+                maxLength={254}
+                placeholder="输入邮箱地址"
+                prefix={<MailOutlined className={styles.fieldIcon} />}
+                disabled={saving}
+              />
+            </Form.Item>
+            {needsPassword && (
+              <Form.Item
+                className={styles.fieldItem}
+                name="oldPassword"
+                label="当前密码"
+                preserve={false}
+                rules={[{ required: true, message: "请输入当前密码" }]}
+              >
+                <Input.Password
+                  autoComplete="current-password"
+                  size="large"
+                  placeholder="输入当前密码"
+                  prefix={<LockOutlined className={styles.fieldIcon} />}
+                  disabled={saving}
+                />
+              </Form.Item>
+            )}
+            <div className={styles.footer}>
+              <Button disabled={saving} onClick={requestClose}>
+                取消
+              </Button>
+              <Button type="primary" htmlType="submit" loading={saving} disabled={avatarProcessing}>
+                保存
+              </Button>
+            </div>
+          </Form>
+        </div>
       </Modal>
       <Modal
         title="放弃未保存的修改？"
+        centered
         open={discard}
         zIndex={1270}
-        okText="放弃修改"
+        okText="放弃"
         cancelText="继续编辑"
         onOk={onClose}
         onCancel={() => setDiscard(false)}
@@ -190,53 +242,104 @@ function PasswordDialog({ account, onClose }: Props) {
   return (
     <Modal
       open
-      title="修改密码"
+      centered
+      closable={false}
+      footer={null}
+      width="min(400px, calc(100vw - 32px))"
       zIndex={1250}
-      okText="修改并重新登录"
-      cancelText="取消"
       destroyOnHidden
-      confirmLoading={saving}
-      onOk={() => passwordForm.submit()}
+      className={styles.modal}
+      classNames={modalClassNames}
       onCancel={() => !saving && onClose()}
     >
-      <Alert
-        type={failure ? "error" : "info"}
-        title={failure ? failure : "修改后，此账号在所有设备上都需要重新登录。"}
-        style={{ marginBottom: 16 }}
-      />
-      <Form
-        form={passwordForm}
-        layout="vertical"
-        clearOnDestroy
-        onFinish={({ oldPassword, password }) => changePassword({ oldPassword, password })}
-      >
-        <Form.Item label="当前密码" name="oldPassword" rules={[{ required: true, message: "请输入当前密码" }]}>
-          <Input.Password autoComplete="current-password" />
-        </Form.Item>
-        <Form.Item
-          label="新密码"
-          name="password"
-          rules={[{ required: true, min: 8, message: "请输入至少 8 个字符的新密码" }]}
+      <div className={styles.shell}>
+        <div className={styles.head}>
+          <div className={styles.headLeft}>
+            <div className={styles.iconBadge}>
+              <LockOutlined />
+            </div>
+            <h3 className={styles.title}>修改密码</h3>
+          </div>
+          <Button
+            type="text"
+            size="small"
+            icon={<CloseOutlined />}
+            className={styles.closeBtn}
+            aria-label="关闭"
+            disabled={saving}
+            onClick={() => !saving && onClose()}
+          />
+        </div>
+        <Form
+          className={styles.form}
+          form={passwordForm}
+          layout="vertical"
+          requiredMark={false}
+          onFinish={({ oldPassword, password }) => changePassword({ oldPassword, password })}
         >
-          <Input.Password autoComplete="new-password" maxLength={128} />
-        </Form.Item>
-        <Form.Item
-          label="确认新密码"
-          name="confirmPassword"
-          dependencies={["password"]}
-          rules={[
-            { required: true, message: "请再次输入新密码" },
-            ({ getFieldValue }) => ({
-              validator: (_, value) =>
-                !value || value === getFieldValue("password")
-                  ? Promise.resolve()
-                  : Promise.reject(new Error("两次输入的新密码不一致")),
-            }),
-          ]}
-        >
-          <Input.Password autoComplete="new-password" maxLength={128} />
-        </Form.Item>
-      </Form>
+          {failure && <Alert type="error" title={failure} showIcon style={{ marginBottom: 14 }} />}
+          <Form.Item
+            className={styles.fieldItem}
+            label="当前密码"
+            name="oldPassword"
+            rules={[{ required: true, message: "请输入当前密码" }]}
+          >
+            <Input.Password
+              size="large"
+              autoComplete="current-password"
+              placeholder="输入当前密码"
+              prefix={<LockOutlined className={styles.fieldIcon} />}
+              disabled={saving}
+            />
+          </Form.Item>
+          <Form.Item
+            className={styles.fieldItem}
+            label="新密码"
+            name="password"
+            rules={[{ required: true, min: 8, message: "请输入至少 8 个字符的新密码" }]}
+          >
+            <Input.Password
+              size="large"
+              autoComplete="new-password"
+              maxLength={128}
+              placeholder="至少 8 位"
+              prefix={<LockOutlined className={styles.fieldIcon} />}
+              disabled={saving}
+            />
+          </Form.Item>
+          <Form.Item
+            className={styles.fieldItem}
+            label="确认新密码"
+            name="confirmPassword"
+            dependencies={["password"]}
+            rules={[
+              { required: true, message: "请再次输入新密码" },
+              ({ getFieldValue }) => ({
+                validator: (_, value) =>
+                  !value || value === getFieldValue("password")
+                    ? Promise.resolve()
+                    : Promise.reject(new Error("两次输入的新密码不一致")),
+              }),
+            ]}
+          >
+            <Input.Password
+              size="large"
+              autoComplete="new-password"
+              placeholder="再次输入新密码"
+              prefix={<LockOutlined className={styles.fieldIcon} />}
+              disabled={saving}
+            />
+          </Form.Item>
+          <div className={styles.footer}>
+            <Button disabled={saving} onClick={onClose}>
+              取消
+            </Button>
+            <Button type="primary" htmlType="submit" loading={saving}>
+              修改并重新登录
+            </Button>
+          </div>
+        </Form>
+      </div>
     </Modal>
   );
 }

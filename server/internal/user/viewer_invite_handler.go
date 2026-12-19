@@ -1,12 +1,14 @@
 package user
 
 import (
-	"github.com/gin-gonic/gin"
-	"gorm.io/gorm/clause"
+	"time"
+
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/model/dto"
-	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm/clause"
 )
 
 func (h *UserHandler) ViewerInvites(c *gin.Context) {
@@ -26,19 +28,12 @@ func (h *UserHandler) ViewerInvites(c *gin.Context) {
 	}
 	type item struct {
 		model.ViewerInvite
-		Masked  string `json:"masked"`
-		CanCopy bool   `json:"canCopy"`
-		Status  string `json:"status"`
+		Status string `json:"status"`
 	}
 	items := make([]item, 0, len(list))
 	now := time.Now()
 	for _, invite := range list {
-		status, code := viewerInviteAvailability(invite, now)
-		masked := ""
-		if len(code) == 8 {
-			masked = code[:2] + "••••" + code[6:]
-		}
-		items = append(items, item{ViewerInvite: invite, Masked: masked, CanCopy: code != "", Status: status})
+		items = append(items, item{ViewerInvite: invite, Status: viewerInviteStatus(invite, now)})
 	}
 	dto.Success(gin.H{"list": items, "total": total}, "获取成功", c)
 }
@@ -54,13 +49,9 @@ func (h *UserHandler) CreateViewerInvite(c *gin.Context) {
 		dto.Failed("使用次数或有效期无效", c)
 		return
 	}
-	type result struct {
-		model.ViewerInvite
-		Code string `json:"code"`
-	}
 	conn := db.Mdb.WithContext(c.Request.Context())
 	for range 5 {
-		invite, code, err := newViewerInvite(req.MaxUses, req.ExpiresAt)
+		invite, _, err := newViewerInvite(req.MaxUses, req.ExpiresAt)
 		if err != nil {
 			dto.Failed("无法生成邀请码", c)
 			return
@@ -71,35 +62,11 @@ func (h *UserHandler) CreateViewerInvite(c *gin.Context) {
 			return
 		}
 		if insert.RowsAffected == 1 {
-			dto.Success(result{ViewerInvite: invite, Code: code}, "生成成功", c)
+			dto.Success(invite, "生成成功", c)
 			return
 		}
 	}
 	dto.Failed("无法生成邀请码，请重试", c)
-}
-
-func (h *UserHandler) ViewerInviteCode(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	id, ok := positiveID(c.Param("id"))
-	if !ok {
-		dto.Failed("邀请码编号无效", c)
-		return
-	}
-	var invite model.ViewerInvite
-	if err := db.Mdb.WithContext(c.Request.Context()).First(&invite, id).Error; err != nil {
-		dto.Failed("无法读取邀请码", c)
-		return
-	}
-	status, code := viewerInviteAvailability(invite, time.Now())
-	if status != "active" {
-		dto.Failed("邀请码已失效，请使用其他邀请码", c)
-		return
-	}
-	if code == "" {
-		dto.Failed("旧版邀请码无法重新复制，请生成新码", c)
-		return
-	}
-	dto.Success(gin.H{"code": code}, "获取成功", c)
 }
 
 func (h *UserHandler) DeleteViewerInvite(c *gin.Context) {

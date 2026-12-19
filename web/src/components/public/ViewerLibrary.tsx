@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Alert, Button, Input, Pagination, Popconfirm, Space, Spin } from "antd";
-import { HistoryOutlined, StarOutlined } from "@ant-design/icons";
+import { Alert, Button, Pagination, Popconfirm, Space, Spin } from "antd";
+import { DeleteOutlined, HistoryOutlined, SearchOutlined, StarOutlined } from "@ant-design/icons";
 import { useAppMessage } from "@/lib/useAppMessage";
 import {
   accountRequest,
@@ -37,6 +37,7 @@ function Library({ id, history }: { id: number; history: boolean }) {
   const { message } = useAppMessage();
   const [page, setPage] = useState(1);
   const [keyword, setKeyword] = useState("");
+  const [searchText, setSearchText] = useState("");
   const [revision, refresh] = useState(0);
   const [result, setResult] = useState<{ query: string; data?: Page; failed?: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -79,65 +80,84 @@ function Library({ id, history }: { id: number; history: boolean }) {
     }
   }
   const list = data?.list ?? [];
+  const hasControls = Boolean(keyword || (data && data.total > 0));
   const toggle = (mid: string) =>
     select((ids) => (ids?.includes(mid) ? ids.filter((id) => id !== mid) : [...(ids ?? []), mid]));
+  const applySearch = (raw: string) => {
+    setKeyword(raw.trim());
+    setPage(1);
+    select(null);
+  };
   return (
     <div className={styles.container}>
-      <LibraryHeader title={title} icon={icon} />
-      <Space wrap style={{ marginBottom: 16, maxWidth: "100%" }}>
-        <Input.Search
-          allowClear
-          placeholder="搜索片名"
-          aria-label={`搜索${title}`}
-          disabled={busy}
-          style={{ width: "min(280px, 72vw)" }}
-          onSearch={(value) => {
-            setKeyword(value.trim());
-            setPage(1);
-            select(null);
-          }}
-        />
-        {selection ? (
-          <>
-            <Button
-              disabled={busy}
-              onClick={() => select(selection.length === list.length ? [] : list.map((item) => item.id))}
+      <LibraryHeader title={title} icon={icon}>
+        {hasControls && (
+          <div className={styles.controls}>
+            <form
+              className={styles.filterBox}
+              onSubmit={(event) => {
+                event.preventDefault();
+                applySearch(searchText);
+              }}
             >
-              {selection.length === list.length ? "取消全选" : "全选本页"}
-            </Button>
-            <Popconfirm title={`移除选中的 ${selection.length} 条记录？`} onConfirm={() => remove(selection)}>
-              <Button danger disabled={!selection.length || busy}>
-                移除所选
-              </Button>
-            </Popconfirm>
-            <Button disabled={busy} onClick={() => select(null)}>
-              完成
-            </Button>
-          </>
-        ) : (
-          data &&
-          data.total > 0 && (
-            <>
-              <Button disabled={busy} onClick={() => select([])}>
-                批量管理
-              </Button>
-              {!keyword && (
-                <Popconfirm
-                  title={`清空全部${title}？`}
-                  description="所有设备上的记录都会移除，无法恢复。"
-                  okText="清空"
-                  cancelText="取消"
-                  onConfirm={() => remove([], true)}
+              <SearchOutlined className={styles.filterIcon} />
+              <input
+                type="search"
+                value={searchText}
+                placeholder="搜索片名"
+                aria-label={`搜索${title}`}
+                disabled={busy}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setSearchText(next);
+                  if (!next.trim() && keyword) applySearch("");
+                }}
+              />
+            </form>
+            {selection ? (
+              <>
+                <Button
+                  disabled={busy}
+                  onClick={() => select(selection.length === list.length ? [] : list.map((item) => item.id))}
                 >
-                  <Button danger disabled={busy}>
-                    清空
+                  {selection.length === list.length ? "取消全选" : "全选本页"}
+                </Button>
+                <Popconfirm title={`移除选中的 ${selection.length} 条记录？`} onConfirm={() => remove(selection)}>
+                  <Button danger disabled={!selection.length || busy}>
+                    移除所选
                   </Button>
                 </Popconfirm>
-              )}
-            </>
-          )
+                <Button disabled={busy} onClick={() => select(null)}>
+                  完成
+                </Button>
+              </>
+            ) : (
+              data &&
+              data.total > 0 && (
+                <>
+                  <Button disabled={busy} onClick={() => select([])}>
+                    批量管理
+                  </Button>
+                  {!keyword && (
+                    <Popconfirm
+                      title={`清空全部${title}？`}
+                      description="所有设备上的记录都会移除，无法恢复。"
+                      okText="清空"
+                      cancelText="取消"
+                      onConfirm={() => remove([], true)}
+                    >
+                      <button type="button" className={styles.clearAllBtn} disabled={busy}>
+                        <DeleteOutlined />
+                        <span className={styles.clearText}>清空</span>
+                      </button>
+                    </Popconfirm>
+                  )}
+                </>
+              )
+            )}
+          </div>
         )}
-      </Space>
+      </LibraryHeader>
       {!current ? (
         <Space role="status">
           <Spin size="small" />

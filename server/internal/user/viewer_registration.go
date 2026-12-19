@@ -21,10 +21,9 @@ import (
 )
 
 const (
-	registrationClosed   = "closed"
-	registrationPublic   = "public"
-	registrationInvite   = "invite"
-	registrationApproval = "approval"
+	registrationClosed = "closed"
+	registrationPublic = "public"
+	registrationInvite = "invite"
 )
 
 type registerRequest struct {
@@ -36,22 +35,14 @@ type registerRequest struct {
 }
 
 var (
-	errRegistrationClosed   = errors.New("站点暂未开放注册")
-	errRegistrationPending  = errors.New("注册申请正在等待管理员审核")
-	errRegistrationRejected = errors.New("注册申请未通过")
-	errInvalidInvite        = errors.New("邀请码无效、已过期或已用完")
-	errNameTaken            = errors.New("用户名已被使用")
-	errInvalidUsername      = errors.New("用户名须为 3 至 32 个字符，仅支持文字、数字、下划线和连字符")
-	errInvalidPassword      = errors.New("密码至少 8 个字符，最多 128 字节")
+	errRegistrationClosed = errors.New("站点暂未开放注册")
+	errInvalidInvite      = errors.New("邀请码无效、已过期或已用完")
+	errNameTaken          = errors.New("用户名已被使用")
+	errInvalidUsername    = errors.New("用户名须为 3 至 32 个字符，仅支持文字、数字、下划线和连字符")
+	errInvalidPassword    = errors.New("密码至少 8 个字符，最多 128 字节")
+	errInvalidEmail       = errors.New("请输入有效的邮箱地址")
+	errEmailTaken         = errors.New("邮箱已被其它账号使用")
 )
-
-type rejectedApplication struct{ reason string }
-
-func (e *rejectedApplication) Error() string { return errRegistrationRejected.Error() }
-func (e *rejectedApplication) Unwrap() error { return errRegistrationRejected }
-
-var errInvalidEmail = errors.New("请输入有效的邮箱地址")
-var errEmailTaken = errors.New("邮箱已被其它账号使用")
 
 // Fold common keyboard variants only in email fields, never in passwords.
 func cleanMailbox(raw string) string {
@@ -124,8 +115,6 @@ func getViewerSettings(tx *gorm.DB) (model.ViewerSettings, error) {
 	return settings, err
 }
 
-var errPendingLimit = errors.New("待审核申请已达上限，请联系管理员处理")
-
 func registerViewer(conn *gorm.DB, req registerRequest) (model.User, error) {
 	name := strings.TrimSpace(req.UserName)
 	n := utf8.RuneCountInString(name)
@@ -147,18 +136,6 @@ func registerViewer(conn *gorm.DB, req registerRequest) (model.User, error) {
 	email, err := normalizeEmail(req.Email)
 	if err != nil {
 		return model.User{}, err
-	}
-	var prior model.User
-	if settings.RegistrationMode == registrationApproval {
-		e := conn.Where("user_name = ? AND status = ? AND role = ?", name, model.UserStatusRegistrationRejected, model.UserRoleViewer).Take(&prior).Error
-		if e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
-			return model.User{}, e
-		}
-		if e == nil {
-			if ok, _ := utils.VerifyPassword(req.Password, prior.Salt, prior.Password); !ok {
-				return model.User{}, errNameTaken
-			}
-		}
 	}
 	salt, err := utils.GenerateSalt()
 	if err != nil {
@@ -182,9 +159,8 @@ func registerViewer(conn *gorm.DB, req registerRequest) (model.User, error) {
 		}
 		if current.RegistrationMode == registrationInvite {
 			var invite model.ViewerInvite
-			code := strings.TrimSpace(req.InviteCode)
-			digests := []string{viewerInviteDigest(strings.ToUpper(code)), tokenDigest(code)}
-			if err := tx.Where("digest IN ?", digests).First(&invite).Error; err != nil {
+			code := strings.ToUpper(strings.TrimSpace(req.InviteCode))
+			if err := tx.Where("digest = ?", tokenDigest(code)).First(&invite).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return errInvalidInvite
 				}
@@ -205,46 +181,10 @@ func registerViewer(conn *gorm.DB, req registerRequest) (model.User, error) {
 			}
 			u.InviteID = &invite.ID
 		}
-
-		if current.RegistrationMode == registrationApproval {
-			var count int64
-			if err := tx.Model(&model.User{}).Where("status = ?", model.UserStatusPendingApproval).Count(&count).Error; err != nil {
-				return err
-			}
-			if count >= 500 {
-				return errPendingLimit
-			}
-		} else if err := checkAccountLimit(tx, current); err != nil {
+		if err := checkAccountLimit(tx); err != nil {
 			return err
 		}
-		if current.RegistrationMode == registrationApproval {
-			u.Status = model.UserStatusPendingApproval
-		}
 		u.RegistrationSource = current.RegistrationMode
-		if current.RegistrationMode == registrationApproval {
-			var previous model.User
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("user_name = ? AND status = ? AND role = ?", name, model.UserStatusRegistrationRejected, model.UserRoleViewer).
-				Take(&previous).Error
-			if err == nil {
-				if prior.ID != previous.ID || prior.Password != previous.Password || prior.Salt != previous.Salt {
-					return errNameTaken
-				}
-				if err := checkEmailAvailable(tx, email, previous.ID); err != nil {
-					return err
-				}
-				previous.Email = email
-				if err := tx.Model(&previous).Updates(map[string]any{"email": email, "status": model.UserStatusPendingApproval, "review_reason": ""}).Error; err != nil {
-					return err
-				}
-				u = previous
-				u.Status = model.UserStatusPendingApproval
-				return nil
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
-		}
 		var count int64
 		if err := tx.Model(&model.User{}).Where("user_name = ? OR email = ?", name, name).Count(&count).Error; err != nil {
 			return err
@@ -280,15 +220,11 @@ func (h *UserHandler) Register(c *gin.Context) {
 	u, err := registerViewer(db.Mdb.WithContext(c.Request.Context()), req)
 	if err != nil {
 		switch err {
-		case errPendingLimit, errInvalidEmail, errEmailTaken, errAccountLimit, errRegistrationClosed, errInvalidInvite, errNameTaken, errInvalidUsername, errInvalidPassword:
+		case errInvalidEmail, errEmailTaken, errAccountLimit, errRegistrationClosed, errInvalidInvite, errNameTaken, errInvalidUsername, errInvalidPassword:
 			dto.Failed(err.Error(), c)
 		default:
 			dto.Failed("暂时无法完成注册，请稍后重试", c)
 		}
-		return
-	}
-	if u.Status == model.UserStatusPendingApproval {
-		dto.Success(gin.H{"pendingApproval": true, "signedIn": false}, "申请已提交，审核通过后即可登录", c)
 		return
 	}
 	device, err := httpx.BrowserDeviceID(c)
@@ -296,7 +232,7 @@ func (h *UserHandler) Register(c *gin.Context) {
 		dto.Success(gin.H{"signedIn": false}, "注册成功，请登录", c)
 		return
 	}
-	token, err := UserSvc.loginOnDevice(u.UserName, req.Password, device, sessionLabel(c.Request.UserAgent(), req.ClientDevice), false, "")
+	token, err := UserSvc.loginOnDevice(u.UserName, req.Password, device, sessionLabel(c.Request.UserAgent(), req.ClientDevice))
 	if err != nil {
 		dto.Success(gin.H{"signedIn": false}, "注册成功，请登录", c)
 		return
@@ -304,60 +240,4 @@ func (h *UserHandler) Register(c *gin.Context) {
 	httpx.SetAuthCookie(c, token)
 	httpx.SetBrowserDeviceCookie(c, device)
 	dto.Success(gin.H{"signedIn": true}, "注册成功", c)
-}
-
-func (h *UserHandler) ReviewViewerRegistration(c *gin.Context) {
-	id, ok := positiveID(c.Param("id"))
-	var req struct {
-		Reason  string `json:"reason"`
-		Approve *bool  `json:"approve"`
-	}
-	if !ok || c.ShouldBindJSON(&req) != nil || req.Approve == nil {
-		dto.Failed("审核请求无效", c)
-		return
-	}
-	conn := db.Mdb.WithContext(c.Request.Context())
-	status := model.UserStatusRegistrationRejected
-	if *req.Approve {
-		status = 0
-	}
-	reason := strings.TrimSpace(req.Reason)
-	if *req.Approve {
-		reason = ""
-	}
-	if utf8.RuneCountInString(reason) > 200 {
-		dto.Failed("拒绝原因最多 200 字", c)
-		return
-	}
-	err := conn.Transaction(func(tx *gorm.DB) error {
-		if *req.Approve {
-			settings, err := lockViewerSettings(tx)
-			if err != nil {
-				return err
-			}
-			if err := checkAccountLimit(tx, settings); err != nil {
-				return err
-			}
-		}
-		result := tx.Model(&model.User{}).Where("id = ? AND status = ? AND role = ?", id, model.UserStatusPendingApproval, model.UserRoleViewer).Updates(map[string]any{"status": status, "review_reason": reason})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
-		}
-		return nil
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, errAccountLimit):
-			dto.Failed(err.Error(), c)
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			dto.Failed("申请不存在或已处理，请刷新列表", c)
-		default:
-			dto.Failed("无法处理注册申请，请重试", c)
-		}
-		return
-	}
-	dto.SuccessOnlyMsg("已处理", c)
 }

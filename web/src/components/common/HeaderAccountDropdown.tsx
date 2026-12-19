@@ -7,17 +7,20 @@ import styles from "./HeaderAccountDropdown.module.less";
 
 export function HeaderAccountDropdown({
   name,
+  subtitle,
   avatar,
   menu,
   popupZIndex,
 }: {
   name: string;
+  subtitle?: string;
   avatar?: string;
-  menu: MenuProps;
+  menu: { items: MenuProps["items"]; onClick?: (info: { key: string }) => void };
   popupZIndex?: number;
 }) {
   const [open, setOpen] = useState(false);
   const layer = useRef<HTMLDivElement | null>(null);
+  const avatarSrc = avatar?.trim() && avatar !== "empty" ? avatar.trim() : undefined;
   // A browser top-layer host keeps the menu above composited video surfaces.
   useEffect(() => {
     if (!popupZIndex || typeof HTMLElement.prototype.showPopover !== "function") return;
@@ -48,22 +51,57 @@ export function HeaderAccountDropdown({
     if (open) host.showPopover();
     else if (host.matches(":popover-open")) host.hidePopover();
   }, [open]);
+
+  const panel = (
+    <div className={styles.panel} role="menu">
+      <div className={styles.panelHeader}>
+        <Avatar size={36} className={styles.avatar} src={avatarSrc} icon={<UserOutlined />} aria-hidden="true" />
+        <div className={styles.panelIdentity}>
+          <span className={styles.panelName}>{name}</span>
+          {subtitle && <span className={styles.panelMeta}>{subtitle}</span>}
+        </div>
+      </div>
+      <div className={styles.panelList}>
+        {(menu.items ?? []).map((item, index) => {
+          if (!item) return null;
+          if ("type" in item && item.type === "divider") {
+            return <div key={`divider-${index}`} className={styles.panelDivider} role="separator" />;
+          }
+          if (!("label" in item) || !item.key) return null;
+          const danger = "danger" in item && Boolean(item.danger);
+          const disabled = "disabled" in item && Boolean(item.disabled);
+          const icon = "icon" in item ? item.icon : null;
+          const key = String(item.key);
+          return (
+            <button
+              key={key}
+              type="button"
+              role="menuitem"
+              disabled={disabled}
+              className={`${styles.panelItem} ${danger ? styles.panelItemDanger : ""}`}
+              onClick={() => {
+                setOpen(false);
+                menu.onClick?.({ key });
+              }}
+            >
+              {icon && <span className={styles.panelItemIcon}>{icon}</span>}
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <Dropdown
       getPopupContainer={popupZIndex ? () => layer.current ?? document.body : undefined}
       open={open}
       onOpenChange={setOpen}
-      menu={{
-        ...menu,
-        onClick: (event) => {
-          setOpen(false);
-          menu.onClick?.(event);
-        },
-      }}
+      popupRender={() => panel}
       placement="bottomRight"
+      align={{ offset: [0, 12] }}
       trigger={["click"]}
-      arrow
-      autoFocus
       destroyOnHidden
       styles={{ root: { zIndex: popupZIndex, pointerEvents: "auto" } }}
     >
@@ -74,11 +112,12 @@ export function HeaderAccountDropdown({
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <Space size="small">
+        <Space size={8}>
           <Avatar
-            src={avatar?.trim() && avatar !== "empty" ? avatar.trim() : undefined}
+            size={30}
+            className={styles.avatar}
+            src={avatarSrc}
             icon={<UserOutlined />}
-            style={{ backgroundColor: "#1890ff" }}
             aria-hidden="true"
           />
           <span className={styles.name}>{name}</span>

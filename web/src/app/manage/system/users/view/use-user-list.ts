@@ -10,7 +10,6 @@ export function useUserList() {
   const [searchKeyword, setSearchKeyword] = useState("");
   const [roleFilter, setRoleFilter] = useState(-1);
   const [statusFilter, setStatusFilter] = useState(-1);
-  const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const listRequest = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
@@ -36,7 +35,6 @@ export function useUserList() {
         );
         if (controller.signal.aborted) return;
         if (resp.code === 0) {
-          setPendingCount(resp.data.pendingCount);
           const last = Math.max(1, Math.ceil(resp.data.total / size));
           if (page > last) {
             setCurrent(last);
@@ -96,15 +94,12 @@ export function useUserList() {
     statusFilter,
     setRoleFilter,
     setStatusFilter,
-    setInputValue,
-    setSearchKeyword,
     setCurrent,
     setPageSize,
     handleSearch,
     handleReset,
     handleInputChange,
     fetchData,
-    pendingCount,
     loadFailed,
     loading,
   };

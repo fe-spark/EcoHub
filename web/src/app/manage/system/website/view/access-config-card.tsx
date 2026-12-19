@@ -1,11 +1,12 @@
 "use client";
 
-import React, { forwardRef, useImperativeHandle } from "react";
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from "react";
 import {
   Button,
   Card,
   Flex,
   Input,
+  Segmented,
   Select,
   Space,
   Spin,
@@ -16,10 +17,18 @@ import {
   ReloadOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
+import { ApiGet, ApiPut } from "@/lib/client-api";
 import type { ConfigCardHandle } from "./types";
 import { ConfigLoadErrorAlert, useSiteConfigCard } from "./use-config-card";
 import { resolveSubscriptionMode, type SubscriptionMode, type SubscriptionModeConfig } from "@/lib/subscription-mode";
 import styles from "./access-config-card.module.less";
+
+type RegistrationMode = "closed" | "invite" | "public";
+const REGISTRATION_MODE_OPTIONS: { value: RegistrationMode; label: string }[] = [
+  { value: "closed", label: "关闭" },
+  { value: "invite", label: "邀请码" },
+  { value: "public", label: "公开" },
+];
 
 function generateRandomKey(length: number = 16): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -97,14 +106,76 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
       loadErrorText: "加载访问控制配置失败",
       saveErrorText: "保存访问控制配置失败",
       canWrite,
-      onDirtyChange,
     });
+
+    const [initialRegMode, setInitialRegMode] = useState<RegistrationMode | null>(null);
+    const [regMode, setRegMode] = useState<RegistrationMode | null>(null);
+    const [regFetching, setRegFetching] = useState(true);
+    const [regLoadError, setRegLoadError] = useState(false);
+
+    const loadRegMode = useCallback(async () => {
+      setRegFetching(true);
+      setRegLoadError(false);
+      try {
+        const resp = await ApiGet<{ registrationMode: RegistrationMode }>("/manage/viewer/settings");
+        if (resp.code === 0 && resp.data?.registrationMode) {
+          setInitialRegMode(resp.data.registrationMode);
+          setRegMode(resp.data.registrationMode);
+          return;
+        }
+        setRegLoadError(true);
+      } catch {
+        setRegLoadError(true);
+      } finally {
+        setRegFetching(false);
+      }
+    }, []);
+
+    useEffect(() => {
+      void loadRegMode();
+    }, [loadRegMode]);
+
+    const regDirty = !regLoadError && initialRegMode !== null && regMode !== null && regMode !== initialRegMode;
+    const combinedDirty = hasDirty || regDirty;
+
+    useEffect(() => {
+      onDirtyChange?.(combinedDirty);
+    }, [combinedDirty, onDirtyChange]);
+
+    const regEditable = canWrite && !regFetching && !regLoadError && regMode !== null;
+
+    const handleSave = useCallback(async () => {
+      if (hasDirty) {
+        const ok = await save();
+        if (!ok) return false;
+      }
+      if (regDirty && regMode !== null) {
+        try {
+          const resp = await ApiPut("/manage/viewer/settings", { registrationMode: regMode });
+          if (resp.code !== 0) {
+            message.error(resp.msg || "保存注册方式失败");
+            return false;
+          }
+          setInitialRegMode(regMode);
+        } catch {
+          message.error("保存注册方式失败");
+          return false;
+        }
+      }
+      return true;
+    }, [hasDirty, regDirty, regMode, save, message]);
+
+    const handleDiscard = useCallback(() => {
+      discard();
+      setRegMode(initialRegMode);
+    }, [discard, initialRegMode]);
 
     useImperativeHandle(
       ref,
       () => ({
-        isDirty: () => hasDirty,
+        isDirty: () => combinedDirty,
         validate: () => {
+          if (!hasDirty) return true;
           const trimmedKey = draft.provideKey.trim();
           if (draft.privateAccess && draft.subscriptionMode === "legacy" && !trimmedKey) {
             message.error("开启私有化访问时，订阅密钥不能为空");
@@ -116,10 +187,10 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
           }
           return true;
         },
-        save: () => save(),
-        discard,
+        save: handleSave,
+        discard: handleDiscard,
       }),
-      [hasDirty, draft.privateAccess, draft.subscriptionMode, draft.provideKey, save, discard, message],
+      [combinedDirty, hasDirty, draft.privateAccess, draft.subscriptionMode, draft.provideKey, handleSave, handleDiscard, message],
     );
 
     const currentValues = draft;
@@ -241,6 +312,26 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
                     : "公开站点可直接订阅。开启私有化时，使用下方的站点订阅密钥。"}
               </Typography.Text>
             </div>
+
+            <Flex align="center" justify="space-between" gap={12} wrap>
+              <Typography.Text id="registration-mode-label" strong>注册方式</Typography.Text>
+              {regLoadError ? (
+                <Space size={8}>
+                  <Typography.Text type="danger">加载失败</Typography.Text>
+                  <Button size="small" loading={regFetching} onClick={() => void loadRegMode()}>
+                    重试
+                  </Button>
+                </Space>
+              ) : (
+                <Segmented<RegistrationMode>
+                  aria-labelledby="registration-mode-label"
+                  value={regMode ?? "closed"}
+                  options={REGISTRATION_MODE_OPTIONS}
+                  disabled={!regEditable}
+                  onChange={setRegMode}
+                />
+              )}
+            </Flex>
 
             {currentValues.privateAccess && currentValues.subscriptionMode === "legacy" && (
               <div className={styles.field}>

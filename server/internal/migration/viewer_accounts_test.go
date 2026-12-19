@@ -36,7 +36,7 @@ func TestMigrateViewerAccounts(t *testing.T) {
 		{20, model.UserRoleAdmin, model.RegistrationSourceLegacy},
 		{21, model.UserRoleViewer, model.RegistrationSourceLegacy},
 		{22, model.UserRoleViewer, model.RegistrationSourceInvite},
-		{23, model.UserRoleViewer, model.RegistrationSourceApproval},
+		{23, model.UserRoleViewer, model.RegistrationSourceLegacy},
 	}
 	for _, row := range rows {
 		var stored model.User

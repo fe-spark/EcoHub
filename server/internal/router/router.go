@@ -210,13 +210,9 @@ func SetupRouter() *gin.Engine {
 
 		viewerAdmin := manageRoute.Group("/viewer", middleware.AdminAccess())
 		viewerAdmin.GET("/devices/:id", user.UserHd.ManagedDevices)
-		viewerAdmin.GET("/retention", user.UserHd.Retention)
-		viewerAdmin.PUT("/retention", user.UserHd.SaveRetention)
-		viewerAdmin.POST("/retention/cleanup", user.UserHd.Cleanup)
 		viewerAdmin.GET("/settings", user.UserHd.ViewerSettings)
 		viewerAdmin.PUT("/settings", user.UserHd.SaveViewerSettings)
 		viewerAdmin.GET("/invites", user.UserHd.ViewerInvites)
-		viewerAdmin.GET("/invites/:id/code", user.UserHd.ViewerInviteCode)
 		viewerAdmin.POST("/invites", user.UserHd.CreateViewerInvite)
 		viewerAdmin.DELETE("/invites/:id", user.UserHd.DeleteViewerInvite)
 		viewerAdmin.PUT("/subscription-policy", user.UserHd.SubscriptionPolicy)
@@ -224,7 +220,6 @@ func SetupRouter() *gin.Engine {
 		viewerAdmin.GET("/subscriptions/:id", user.UserHd.ViewerSubscription)
 		viewerAdmin.PUT("/subscriptions/:id", user.UserHd.IssueViewerSubscription)
 		viewerAdmin.DELETE("/subscriptions/:id", user.UserHd.RevokeViewerSubscription)
-		viewerAdmin.POST("/registrations/:id/review", user.UserHd.ReviewViewerRegistration)
 
 		// 用户相关
 		userRoute := manageRoute.Group(`/user`)

@@ -85,7 +85,7 @@ func (h *UserHandler) UploadAvatar(c *gin.Context) {
 		password := c.PostForm("oldPassword")
 		profile.OldPassword = &password
 	}
-	err = updateUser(conn, uid, model.UserRoleNormal, profile, func(tx *gorm.DB) error {
+	err = updateUser(conn, uid, model.UserRoleViewer, profile, func(tx *gorm.DB) error {
 		item := model.UserAvatar{UserID: uid, Revision: revision, JPEG: clean.Bytes()}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}},

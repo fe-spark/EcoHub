@@ -12,7 +12,6 @@ export type ViewerAccount = {
   avatar: string;
   role: number;
   isAdmin: boolean;
-  deviceLimit?: number;
 };
 
 export * from "./account-api";

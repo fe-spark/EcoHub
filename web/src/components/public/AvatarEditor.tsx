@@ -2,7 +2,7 @@
 
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Avatar, Button, Slider } from "antd";
-import { UploadOutlined, UserOutlined } from "@ant-design/icons";
+import { CameraOutlined, UserOutlined } from "@ant-design/icons";
 import { avatarBitmap } from "./avatar-bitmap";
 import styles from "./ViewerProfile.module.less";
 
@@ -127,7 +127,7 @@ export function AvatarEditor({
   }
 
   return (
-    <section className={styles.avatarEditor} aria-labelledby="viewer-avatar-label">
+    <section className={styles.avatarEditor} aria-label="头像设置">
       {bitmap ? (
         <canvas
           ref={preview}
@@ -157,56 +157,63 @@ export function AvatarEditor({
           }}
         />
       ) : (
-        <Avatar
-          className={styles.preview}
-          size={76}
-          src={remove ? undefined : initialAvatar || undefined}
-          icon={<UserOutlined />}
-          alt="头像预览"
-        />
+        <button
+          type="button"
+          className={styles.avatarTrigger}
+          disabled={disabled || processing}
+          aria-label={initialAvatar && !remove ? "更换头像" : "上传头像"}
+          onClick={() => input.current?.click()}
+        >
+          <Avatar
+            size={76}
+            src={remove ? undefined : initialAvatar || undefined}
+            icon={<UserOutlined />}
+            alt="头像预览"
+            style={{
+              background: "color-mix(in srgb, var(--primary-color, #fa8c16) 14%, transparent)",
+              color: "var(--primary-color, #fa8c16)",
+            }}
+          />
+          <span className={styles.cameraBadge} aria-hidden>
+            <CameraOutlined />
+          </span>
+        </button>
       )}
-      <div className={styles.avatarDetails}>
-        <h3 id="viewer-avatar-label">头像</h3>
-        <p className={styles.fileHint}>
-          本地可选 8 MB 以内的 JPG、PNG、WebP，自动压缩至 192 × 192，上传不超过 64 KiB
-        </p>
+      {(bitmap || remove || initialAvatar) && (
         <div className={styles.avatarActions}>
-          <Button
-            icon={<UploadOutlined />}
-            loading={processing}
-            disabled={disabled}
-            onClick={() => input.current?.click()}
-          >
-            {bitmap || (initialAvatar && !remove) ? "更换头像" : "上传头像"}
-          </Button>
-          {(bitmap || remove || initialAvatar) && (
-            <Button
-              type="text"
-              disabled={processing || disabled}
-              onClick={() => {
-                setError("");
-                setBitmap(null);
-                setRemove(!bitmap && !remove);
-              }}
-            >
-              {bitmap ? "撤回更换" : remove ? "撤回移除" : "移除头像"}
+          {bitmap && (
+            <Button size="small" type="text" disabled={processing || disabled} onClick={() => input.current?.click()}>
+              重选
             </Button>
           )}
+          <Button
+            size="small"
+            type="text"
+            danger={!bitmap && !remove}
+            disabled={processing || disabled}
+            onClick={() => {
+              setError("");
+              setBitmap(null);
+              setRemove(!bitmap && !remove);
+            }}
+          >
+            {bitmap ? "撤回" : remove ? "恢复" : "移除头像"}
+          </Button>
         </div>
-        {error && (
-          <p className={styles.avatarError} role="alert">
-            {error}
-          </p>
-        )}
-        {!error && remove && (
-          <p className={styles.fileHint} role="status">
-            保存后恢复默认头像
-          </p>
-        )}
-      </div>
+      )}
+      {error && (
+        <p className={styles.avatarError} role="alert">
+          {error}
+        </p>
+      )}
+      {!error && remove && (
+        <p className={styles.fileHint} role="status">
+          保存后恢复默认头像
+        </p>
+      )}
       {bitmap && (
         <div className={styles.cropControls}>
-          <span className={styles.fileHint}>拖动头像调整取景 · 缩放 {zoom.toFixed(1)} 倍</span>
+          <span className={styles.fileHint}>缩放 {zoom.toFixed(1)}×</span>
           <Slider
             aria-label="头像缩放"
             min={1}

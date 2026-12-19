@@ -130,8 +130,8 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 	config.JwtSecret = "rotated-secret-for-test"
 	valid, checkErr := user.ValidateViewerSubscription(t.Context(), issued)
 	config.JwtSecret = secret
-	if valid || checkErr != nil {
-		t.Fatalf("old key survived secret rotation: valid=%v err=%v", valid, checkErr)
+	if !valid || checkErr != nil {
+		t.Fatalf("subscription digest validation should survive jwt secret rotation: valid=%v err=%v", valid, checkErr)
 	}
 	if err := conn.Model(&saved).Update("encrypted_key", []byte("unreadable")).Error; err != nil {
 		t.Fatal(err)
@@ -311,32 +311,20 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 			t.Fatalf("unexpected response: %d %s", res.Code, res.Body)
 		}
 	}
-	requireSuccess(request(http.MethodPut, "/api/manage/viewer/settings", admin, "", `{"registrationMode":"approval"}`))
-	const registration = `{"userName":"pending-viewer","email":"pending-viewer@example.test","password":"test-password-12"}`
+	requireSuccess(request(http.MethodPut, "/api/manage/viewer/settings", admin, "", `{"registrationMode":"public"}`))
+	const registration = `{"userName":"public-viewer","email":"public-viewer@example.test","password":"test-password-12"}`
 	for _, email := range []string{"", "invalid", "张三 <test@example.com>"} {
-		bad := strings.Replace(registration, "pending-viewer@example.test", email, 1)
+		bad := strings.Replace(registration, "public-viewer@example.test", email, 1)
 		if got := request(http.MethodPost, "/api/register", "", "", bad); !strings.Contains(got.Body.String(), "邮箱") {
 			t.Fatalf("invalid email accepted: %s", got.Body)
 		}
 	}
 	res = request(http.MethodPost, "/api/register", "", "", strings.Replace(registration, "@example.test", "＠example。test", 1))
 	requireSuccess(res)
-	if !strings.Contains(res.Body.String(), `"pendingApproval":true`) || len(res.Result().Cookies()) != 0 {
-		t.Fatal("pending registration should not create a session")
+	if !strings.Contains(res.Body.String(), `"signedIn":true`) || len(res.Result().Cookies()) == 0 {
+		t.Fatal("public registration should create a session")
 	}
-	var pending model.User
-	if err := conn.Where("user_name = ?", "pending-viewer").First(&pending).Error; err != nil || pending.Status != model.UserStatusPendingApproval {
-		t.Fatalf("pending registration was not stored: %v", err)
-	}
-	res = request(http.MethodPost, "/api/login", "", "", registration)
-	if !strings.Contains(res.Body.String(), "等待管理员审核") || len(res.Result().Cookies()) != 0 {
-		t.Fatal("pending account was allowed to sign in")
-	}
-	path := fmt.Sprintf("/api/manage/viewer/registrations/%d/review", pending.ID)
-	check(http.MethodPost, path, other, "", 403)
-	requireSuccess(request(http.MethodPost, path, admin, "", `{"approve":true}`))
-	requireSuccess(request(http.MethodPost, "/api/login", "", "", registration))
-	res = request(http.MethodPost, "/api/login", "", "", `{"userName":"pending-viewer＠example．test","password":"test-password-12","clientDevice":{"type":"phone","platform":"Android","model":"Example Model"}}`)
+	res = request(http.MethodPost, "/api/login", "", "", `{"userName":"public-viewer＠example．test","password":"test-password-12","clientDevice":{"type":"phone","platform":"Android","model":"Example Model"}}`)
 	requireSuccess(res)
 	var mobileToken string
 	for _, cookie := range res.Result().Cookies() {
@@ -349,37 +337,12 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	if !strings.Contains(devices.Body.String(), "Example Model · Android · 客户端") || !strings.Contains(devices.Body.String(), `"deviceType":"phone"`) {
 		t.Fatalf("missing client device: %s", devices.Body)
 	}
-	res = request(http.MethodPost, path, admin, "", `{"approve":false,"reason":"测试原因"}`)
-	if strings.Contains(res.Body.String(), `"code":0`) {
-		t.Fatal("rejection must not delete an already approved account")
-	}
-
-	if got := request(http.MethodPost, "/api/register", "", "", strings.Replace(strings.Replace(registration, "pending-viewer", "new-viewer", 1), "pending-viewer@example.test", "PENDING-VIEWER@EXAMPLE.TEST", 1)); !strings.Contains(got.Body.String(), "邮箱已被") {
+	if got := request(http.MethodPost, "/api/register", "", "", strings.Replace(strings.Replace(registration, "public-viewer", "new-viewer", 1), "public-viewer@example.test", "PUBLIC-VIEWER@EXAMPLE.TEST", 1)); !strings.Contains(got.Body.String(), "邮箱已被") {
 		t.Fatalf("duplicate email: %s", got.Body)
 	}
-	const rejectedRegistration = `{"userName":"rejected-viewer","email":"rejected-viewer@example.test","password":"test-password-12"}`
-	const wrongPassword = `{"userName":"rejected-viewer","email":"rejected-viewer@example.test","password":"different-password"}`
-	requireSuccess(request(http.MethodPost, "/api/register", "", "", rejectedRegistration))
-	var rejected model.User
-	if err := conn.Where("user_name = ?", "rejected-viewer").First(&rejected).Error; err != nil {
-		t.Fatal(err)
+	if got := request(http.MethodPut, "/api/manage/viewer/settings", admin, "", `{"registrationMode":"approval"}`); strings.Contains(got.Body.String(), `"code":0`) {
+		t.Fatal("approval mode must be rejected after simplification")
 	}
-	reviewPath := fmt.Sprintf("/api/manage/viewer/registrations/%d/review", rejected.ID)
-	requireSuccess(request(http.MethodPost, reviewPath, admin, "", `{"approve":false,"reason":"测试原因"}`))
-	if got := request(http.MethodPost, "/api/login", "", "", wrongPassword); strings.Contains(got.Body.String(), "注册申请未通过") {
-		t.Fatal("review decision must not be disclosed with invalid credentials")
-	}
-	if got := request(http.MethodPost, "/api/login", "", "", rejectedRegistration); !strings.Contains(got.Body.String(), `"msg":"注册申请未通过"`) || !strings.Contains(got.Body.String(), `"reviewReason":"测试原因"`) || len(got.Result().Cookies()) != 0 {
-		t.Fatalf("rejected applicant should see the decision without signing in: %s", got.Body)
-	}
-	if got := request(http.MethodPost, "/api/register", "", "", wrongPassword); strings.Contains(got.Body.String(), `"code":0`) {
-		t.Fatal("reapplication must use the applicant's password")
-	}
-	if got := request(http.MethodPost, "/api/register", "", "", rejectedRegistration); !strings.Contains(got.Body.String(), `"pendingApproval":true`) {
-		t.Fatalf("applicant should be able to reapply: %s", got.Body)
-	}
-	requireSuccess(request(http.MethodPost, reviewPath, admin, "", `{"approve":true}`))
-	requireSuccess(request(http.MethodPost, "/api/login", "", "", rejectedRegistration))
 
 	requireSuccess(request(http.MethodPut, "/api/manage/viewer/settings", admin, "", `{"registrationMode":"invite"}`))
 	res = request(http.MethodPost, "/api/manage/viewer/invites", admin, "", `{"maxUses":2}`)
@@ -394,16 +357,10 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 		t.Fatalf("expected a single invitation: %v", err)
 	}
 	invitePath := fmt.Sprintf("/api/manage/viewer/invites/%d", invite.Data.ID)
-	check(http.MethodGet, invitePath+"/code", other, "", http.StatusForbidden)
-	res = request(http.MethodGet, invitePath+"/code", admin, "", "")
-	requireSuccess(res)
-	if res.Header().Get("Cache-Control") != "no-store" || !strings.Contains(res.Body.String(), invite.Data.Code) {
-		t.Fatal("administrator could not retrieve the saved invitation")
-	}
 	res = request(http.MethodGet, "/api/manage/viewer/invites", admin, "", "")
 	requireSuccess(res)
-	if strings.Contains(res.Body.String(), invite.Data.Code) || !strings.Contains(res.Body.String(), `"canCopy":true`) {
-		t.Fatal("invitation list must offer copying without returning the invitation code")
+	if !strings.Contains(res.Body.String(), invite.Data.Code) {
+		t.Fatal("invitation list must return invitation code")
 	}
 	invited := fmt.Sprintf(`{"userName":"invited-viewer","email":"invited-viewer@example.test","password":"test-password-12","inviteCode":%q}`, invite.Data.Code)
 	requireSuccess(request(http.MethodPost, "/api/register", "", "", invited))

@@ -19,18 +19,12 @@ const (
 )
 
 const (
-	UserStatusPendingApproval      = 2
-	UserStatusRegistrationRejected = 3
-)
-
-const (
-	DefaultDeviceLimit         = 4
-	MaxDeviceLimit             = 32
-	RegistrationSourceLegacy   = "legacy"
-	RegistrationSourceAdmin    = "admin"
-	RegistrationSourcePublic   = "public"
-	RegistrationSourceInvite   = "invite"
-	RegistrationSourceApproval = "approval"
+	DefaultDeviceLimit       = 4
+	MaxDeviceLimit           = 32
+	RegistrationSourceLegacy = "legacy"
+	RegistrationSourceAdmin  = "admin"
+	RegistrationSourcePublic = "public"
+	RegistrationSourceInvite = "invite"
 )
 
 func GetUserRoleName(role int) string {
@@ -90,12 +84,6 @@ func CheckUserUpdate(operatorID uint, operatorRole int, targetID uint, targetNam
 	if !operatorIsAdmin && operatorID != targetID {
 		return "权限不足，仅可修改本人账号信息"
 	}
-	if targetStatus == UserStatusPendingApproval {
-		return "请先处理此账号的注册申请"
-	}
-	if targetStatus == UserStatusRegistrationRejected {
-		return "此注册申请已拒绝，请等待用户重新申请"
-	}
 	roleChanged := nextRole != nil && *nextRole != targetRole
 	statusChanged := nextStatus != nil && *nextStatus != targetStatus
 	if !operatorIsAdmin {
@@ -146,7 +134,6 @@ func CheckUserDelete(operatorID uint, operatorRole int, targetID uint, _ string)
 }
 
 type User struct {
-	ReviewReason string `gorm:"size:200" json:"-"`
 	gorm.Model
 	UserName           string     `gorm:"index:,length:191" json:"userName"`   // 用户名
 	Password           string     `json:"password"`                            // 密码
@@ -228,7 +215,9 @@ type UserInfoVo struct {
 	InviteID           *uint      `json:"inviteId,omitempty"`
 	RegistrationSource string     `json:"registrationSource"`
 	DeviceLimit        int        `json:"deviceLimit"`
-	CreatedAt          time.Time  `json:"createdAt"`
-	LastLoginAt        *time.Time `json:"lastLoginAt,omitempty"`
-	RoleName           string     `json:"roleName"` // 角色名称
+	CreatedAt             time.Time  `json:"createdAt"`
+	LastLoginAt           *time.Time `json:"lastLoginAt,omitempty"`
+	HasSubscription       bool       `json:"hasSubscription"`
+	SubscriptionExpiresAt *time.Time `json:"subscriptionExpiresAt,omitempty"`
+	RoleName              string     `json:"roleName"` // 角色名称
 }

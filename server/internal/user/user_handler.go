@@ -2,10 +2,7 @@ package user
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
-	"net/url"
-	"server/internal/infra/db"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,11 +139,9 @@ func releaseLoginAttempt(ipKey, accountKey string) {
 // Login 管理员登录接口
 func (h *UserHandler) Login(c *gin.Context) {
 	var u struct {
-		UserName      string        `json:"userName"`
-		Password      string        `json:"password"`
-		ClientDevice  *clientDevice `json:"clientDevice"`
-		ReplaceDevice string        `json:"replaceDevice"`
-		ReplaceOldest bool          `json:"replaceOldest"`
+		UserName     string        `json:"userName"`
+		Password     string        `json:"password"`
+		ClientDevice *clientDevice `json:"clientDevice"`
 	}
 	if err := c.ShouldBindJSON(&u); err != nil {
 		dto.Failed("登录信息异常!!!", c)
@@ -169,24 +164,8 @@ func (h *UserHandler) Login(c *gin.Context) {
 		dto.Failed("无法建立登录会话，请重试", c)
 		return
 	}
-	token, err := UserSvc.loginOnDevice(u.UserName, u.Password, device, sessionLabel(c.Request.UserAgent(), u.ClientDevice), u.ReplaceOldest, u.ReplaceDevice)
+	token, err := UserSvc.loginOnDevice(u.UserName, u.Password, device, sessionLabel(c.Request.UserAgent(), u.ClientDevice))
 	if err != nil {
-		if errors.Is(err, errRegistrationRejected) || err == errRegistrationPending || err == errDeviceLimit {
-			releaseLoginAttempt(ipKey, ipAcctKey)
-		}
-		var rejection *rejectedApplication
-		if errors.As(err, &rejection) {
-			dto.Result(dto.FAILED, gin.H{"registrationRejected": true, "reviewReason": rejection.reason}, errRegistrationRejected.Error(), c)
-			return
-		}
-		if err == errDeviceLimit {
-			var devices []viewerDevice
-			if owner, lookupErr := GetUserByNameOrEmail(u.UserName); lookupErr == nil && owner != nil {
-				devices, _ = listDevices(c.Request.Context(), owner.ID, "")
-			}
-			dto.Result(dto.FAILED, gin.H{"deviceLimitReached": true, "devices": devices}, err.Error(), c)
-			return
-		}
 		dto.Failed(err.Error(), c)
 		return
 	}
@@ -268,10 +247,10 @@ func (h *UserHandler) ViewerProfile(c *gin.Context) {
 		return
 	}
 	if req.Avatar != nil && *req.Avatar != "" {
-		target, err := url.Parse(*req.Avatar)
-		if err != nil || len(*req.Avatar) > 512 || target.User != nil ||
-			(target.Scheme != "https" && target.Scheme != "http") || target.Host == "" {
-			dto.Failed("请输入有效的 HTTP 或 HTTPS 头像地址", c)
+		prefix := "/api/profile-avatar/" + strconv.FormatUint(uint64(claims.UserID), 10) + "/"
+		rev := strings.TrimPrefix(*req.Avatar, prefix)
+		if !strings.HasPrefix(*req.Avatar, prefix) || len(rev) != 32 || strings.TrimLeft(rev, "0123456789abcdef") != "" {
+			dto.Failed("仅支持使用站内上传的头像或清空头像", c)
 			return
 		}
 	}
@@ -301,17 +280,9 @@ func (h *UserHandler) UserListPage(c *gin.Context) {
 		dto.Failed(err.Error(), c)
 		return
 	}
-	pending := int64(paging.Total)
-	if status != model.UserStatusPendingApproval || role >= 0 || userName != "" {
-		if err := db.Mdb.WithContext(c.Request.Context()).Model(&model.User{}).Where("status = ?", model.UserStatusPendingApproval).Count(&pending).Error; err != nil {
-			dto.Failed("无法读取待审核人数", c)
-			return
-		}
-	}
 	dto.Success(gin.H{
-		"pendingCount": pending,
-		"list":         list,
-		"total":        paging.Total,
+		"list":  list,
+		"total": paging.Total,
 	}, "用户列表获取成功", c)
 }
 
@@ -357,10 +328,6 @@ func (h *UserHandler) UserSave(c *gin.Context) {
 		return
 	}
 	operatorIsAdmin := model.IsAdmin(uc.UserID, uc.Role)
-	if u.DeviceLimit < 0 || u.DeviceLimit > model.MaxDeviceLimit {
-		dto.Failed("登录设备上限须为 1 至 32 台", c)
-		return
-	}
 	u.Role, u.Status = model.ClampNewUser(operatorIsAdmin, u.Role, u.Status)
 
 	if err := UserSvc.AddUser(u); err != nil {

@@ -1,37 +1,47 @@
 "use client";
 
-import { DesktopOutlined, MobileOutlined, TabletOutlined, VideoCameraOutlined, GlobalOutlined } from "@ant-design/icons";
+import {
+  CloseOutlined,
+  DesktopOutlined,
+  GlobalOutlined,
+  MobileOutlined,
+  TabletOutlined,
+  VideoCameraOutlined,
+} from "@ant-design/icons";
 import { useEffect, useState } from "react";
-import { Alert, Button, Flex, Modal, Popconfirm, Space, Spin, Tag } from "antd";
+import { Alert, Button, Modal, Popconfirm, Spin, Tag } from "antd";
 import { ApiGet } from "@/lib/client-api";
 import { accountRequest, needsRecovery, type ViewerAccount } from "@/lib/viewer-account";
+import styles from "./ViewerDevices.module.less";
 
 const deviceIcons = {
-  phone: MobileOutlined, tablet: TabletOutlined, tv: VideoCameraOutlined, desktop: DesktopOutlined,
+  phone: MobileOutlined,
+  tablet: TabletOutlined,
+  tv: VideoCameraOutlined,
+  desktop: DesktopOutlined,
 };
 
-function DeviceLabel({ device }: { device: Device }) {
-  const Icon = device.deviceType ? deviceIcons[device.deviceType] : GlobalOutlined;
-  const [title, ...details] = device.label.split(" · ");
-  return (
-    <Space>
-      <Icon aria-hidden style={{ fontSize: 20 }} />
-      <Space orientation="vertical" size={0}>
-        <strong>{title} · {device.id.slice(-4)}</strong>
-        {details.length > 0 && <span>{details.join(" · ")}</span>}
-      </Space>
-    </Space>
-  );
-}
+const modalClassNames = {
+  mask: styles.modalMask,
+  wrapper: styles.modalWrapper,
+  container: styles.modalContainer,
+  body: styles.modalBody,
+};
 
-type Device = { deviceType?: keyof typeof deviceIcons; id: string; label: string; signedInAt: string; current: boolean };
+type Device = {
+  deviceType?: keyof typeof deviceIcons;
+  id: string;
+  label: string;
+  signedInAt: string;
+  current: boolean;
+};
 
 export function ViewerDevices({
   account,
   managed,
   onClose,
 }: {
-  account: Pick<ViewerAccount, "id" | "deviceLimit">;
+  account: Pick<ViewerAccount, "id">;
   managed?: boolean;
   onClose: () => void;
 }) {
@@ -74,20 +84,47 @@ export function ViewerDevices({
     }
   }
 
+  const canKickOthers = !managed && devices && devices.length > 1;
+
   return (
     <Modal
       open
-      title="登录设备"
-      width={470}
+      centered
+      closable={false}
+      footer={null}
+      width="min(460px, calc(100vw - 32px))"
       zIndex={1250}
+      className={styles.modal}
+      classNames={modalClassNames}
       onCancel={onClose}
-      footer={<Button onClick={onClose}>完成</Button>}
     >
-      <Space orientation="vertical" style={{ display: "flex" }}>
+      <div className={styles.shell}>
+        <div className={styles.head}>
+          <div className={styles.headLeft}>
+            <div className={styles.iconBadge}>
+              <DesktopOutlined />
+            </div>
+            <h3 className={styles.title}>登录设备</h3>
+          </div>
+          <div className={styles.headRight}>
+            {devices ? <span className={styles.countPill}>{devices.length} 台</span> : null}
+            <Button
+              type="text"
+              size="small"
+              icon={<CloseOutlined />}
+              className={styles.closeBtn}
+              aria-label="关闭"
+              onClick={onClose}
+            />
+          </div>
+        </div>
+
         {error && (
           <Alert
             type="error"
+            showIcon
             title={error}
+            style={{ marginBottom: 12 }}
             action={
               <Button size="small" onClick={() => setReload((value) => value + 1)}>
                 重试
@@ -95,53 +132,84 @@ export function ViewerDevices({
             }
           />
         )}
-        {devices && account.deviceLimit && (
-          <p>
-            已登录 {devices.length} / {account.deviceLimit} 台
-          </p>
-        )}
-        {!managed && devices && devices.length > 1 && (
-          <Popconfirm title="退出其他所有设备？" onConfirm={() => remove("others")}>
-            <Button disabled={!!removing}>退出其他所有设备</Button>
-          </Popconfirm>
-        )}
-        {devices?.length === 0 && <p>暂无登录设备</p>}
+
         {devices ? (
-          <ul style={{ listStyle: "none", padding: 0, margin: 0, maxHeight: "50vh", overflow: "auto" }}>
-            {devices.map((device) => (
-              <li
-                key={device.id}
-                style={{ padding: "10px 0", borderTop: "1px solid var(--ant-color-border-secondary)" }}
-              >
-                <Flex justify="space-between" align="center" gap={8}>
-                  <Space orientation="vertical" size={2}>
-                    <DeviceLabel device={device} />
-                    <span>登录于 {new Date(device.signedInAt).toLocaleString()}</span>
-                  </Space>
-                  {device.current ? (
-                    <Tag>当前设备</Tag>
-                  ) : (
-                    !managed && (
+          devices.length === 0 ? (
+            <p className={styles.empty}>暂无登录设备</p>
+          ) : (
+            <ul className={styles.list}>
+              {devices.map((device) => {
+                const Icon = device.deviceType ? deviceIcons[device.deviceType] : GlobalOutlined;
+                const [title, ...details] = device.label.split(" · ");
+                const meta = [...details, new Date(device.signedInAt).toLocaleString()].join(" · ");
+                return (
+                  <li
+                    key={device.id}
+                    className={`${styles.item} ${device.current ? styles.itemCurrent : ""}`}
+                  >
+                    <div
+                      className={`${styles.deviceIcon} ${device.current ? styles.deviceIconCurrent : ""}`}
+                    >
+                      <Icon aria-hidden />
+                    </div>
+                    <div className={styles.deviceInfo}>
+                      <div className={styles.deviceTitleRow}>
+                        <span className={styles.deviceName}>
+                          {title} · {device.id.slice(-4)}
+                        </span>
+                        {device.current && <Tag className={styles.currentTag}>当前设备</Tag>}
+                      </div>
+                      <span className={styles.deviceMeta}>{meta}</span>
+                    </div>
+                    {!device.current && !managed && (
                       <Popconfirm
-                        title="让这台设备退出登录？"
-                        okText="退出设备"
+                        title="退出该设备？"
+                        okText="退出"
                         cancelText="取消"
+                        okButtonProps={{ danger: true }}
                         onConfirm={() => remove(device.id)}
                       >
-                        <Button size="small" danger disabled={removing !== ""}>
-                          退出设备
+                        <Button
+                          size="small"
+                          type="text"
+                          danger
+                          loading={removing === device.id}
+                          disabled={removing !== "" && removing !== device.id}
+                        >
+                          退出
                         </Button>
                       </Popconfirm>
-                    )
-                  )}
-                </Flex>
-              </li>
-            ))}
-          </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )
         ) : (
-          !error && <Spin description="正在读取设备…" />
+          !error && (
+            <div className={styles.loadingWrap}>
+              <Spin />
+            </div>
+          )
         )}
-      </Space>
+
+        <div className={`${styles.footer} ${canKickOthers ? "" : styles.footerEnd}`}>
+          {canKickOthers && (
+            <Popconfirm
+              title="退出其他所有设备？"
+              okText="退出"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => remove("others")}
+            >
+              <Button type="text" danger disabled={!!removing}>
+                退出其他设备
+              </Button>
+            </Popconfirm>
+          )}
+          <Button onClick={onClose}>完成</Button>
+        </div>
+      </div>
     </Modal>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Switch, Tooltip } from "antd";
+import { Switch } from "antd";
 import { ApiGet, ApiPut } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 
@@ -32,17 +32,27 @@ export function SubscriptionPolicy() {
     }
   }
   return (
-    <Tooltip title="仅账号专属订阅模式下，持有有效链接的用户可通过前台头像菜单 → 我的订阅查看。">
-      <label>
-        允许用户查看本人订阅{" "}
-        <Switch
-          aria-label="允许用户查看本人订阅"
-          checked={enabled ?? false}
-          disabled={enabled === undefined}
-          loading={saving}
-          onChange={save}
-        />
-      </label>
-    </Tooltip>
+    <label
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 8,
+        fontSize: 13,
+        color: "var(--ant-color-text-secondary)",
+        cursor: "pointer",
+        userSelect: "none",
+        whiteSpace: "nowrap",
+      }}
+    >
+      <span>允许用户查看本人订阅</span>
+      <Switch
+        size="small"
+        aria-label="允许用户查看本人订阅"
+        checked={enabled ?? false}
+        disabled={enabled === undefined}
+        loading={saving}
+        onChange={save}
+      />
+    </label>
   );
 }

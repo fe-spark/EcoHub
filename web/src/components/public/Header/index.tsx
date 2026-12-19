@@ -17,6 +17,7 @@ import {
   FireOutlined,
   DownOutlined,
   GithubOutlined,
+  UserOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import styles from "./index.module.less";
@@ -27,7 +28,7 @@ import { usePublicCategories } from "@/components/public/PublicCategoryContext";
 import SiteLogo from "@/components/public/SiteLogo";
 import { PROJECT_GITHUB_URL, DEFAULT_SITE_NAME } from "@/lib/project";
 import { useThemeMode } from "@/components/theme/GlobalThemeProvider";
-import { readCloudHistory, needsRecovery, useViewerAccount } from "@/lib/viewer-account";
+import { useViewerAccount } from "@/lib/viewer-account";
 import { AccountMenu } from "./account-menu";
 import HistoryPopover, { type HistoryItem } from "./history-popover";
 import MobileNavDrawer from "./mobile-nav-drawer";
@@ -106,20 +107,20 @@ export default function Header({ navList }: { navList: NavItem[] }) {
     setPendingCategoryId(null);
   }
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(() => {
     setHistoryLoading(true);
     setHistoryFailed(false);
     try {
-      const list = account ? await readCloudHistory(account) : Object.values(readHistoryMap());
+      const list = Object.values(readHistoryMap());
       setHistoryList(list
         .map((item) => ({ ...item, id: String(item.id), episode: item.episode ?? "" }))
         .sort((a, b) => b.timeStamp - a.timeStamp));
-    } catch (error) {
-      if (!needsRecovery(error)) setHistoryFailed(true);
+    } catch {
+      setHistoryFailed(true);
     } finally {
       setHistoryLoading(false);
     }
-  }, [account]);
+  }, []);
 
   const [showHistory, setShowHistory] = useState(false);
   const historyRef = useRef<HTMLDivElement>(null);
@@ -476,31 +477,33 @@ export default function Header({ navList }: { navList: NavItem[] }) {
               >
                 <GithubOutlined />
               </a>
-              <div className={`${styles.historyWrapper} ${account ? styles.signedInHistory : ""}`} ref={historyRef}>
-                <button
-                  type="button"
-                  className={`${styles.actionBtn} ${showHistory ? styles.active : ""}`}
-                  onClick={toggleHistory}
-                  title="历史记录"
-                  aria-label="打开历史记录"
-                  aria-expanded={showHistory}
-                  aria-controls="header-history"
-                  onKeyDown={(event) => { if (event.key === "Escape") setShowHistory(false); }}
-                >
-                  <HistoryOutlined />
-                </button>
-                <HistoryPopover
-                  show={showHistory}
-                  historyList={historyList.slice(0, 8)}
-                  loading={historyLoading}
-                  failed={historyFailed}
-                  onRetry={loadHistory}
-                  onSelect={(link) => {
-                    setShowHistory(false);
-                    beginHeaderNavigation(`history:${link}`, "页面加载中...", link);
-                  }}
-                />
-              </div>
+              {!account && (
+                <div className={styles.historyWrapper} ref={historyRef}>
+                  <button
+                    type="button"
+                    className={`${styles.actionBtn} ${showHistory ? styles.active : ""}`}
+                    onClick={toggleHistory}
+                    title="历史记录"
+                    aria-label="打开历史记录"
+                    aria-expanded={showHistory}
+                    aria-controls="header-history"
+                    onKeyDown={(event) => { if (event.key === "Escape") setShowHistory(false); }}
+                  >
+                    <HistoryOutlined />
+                  </button>
+                  <HistoryPopover
+                    show={showHistory}
+                    historyList={historyList.slice(0, 8)}
+                    loading={historyLoading}
+                    failed={historyFailed}
+                    onRetry={loadHistory}
+                    onSelect={(link) => {
+                      setShowHistory(false);
+                      beginHeaderNavigation(`history:${link}`, "页面加载中...", link);
+                    }}
+                  />
+                </div>
+              )}
               <button
                 type="button"
                 className={`${styles.actionBtn} ${isSearchActive ? styles.active : ""}`}
@@ -510,7 +513,25 @@ export default function Header({ navList }: { navList: NavItem[] }) {
               >
                 <SearchOutlined />
               </button>
-              {account ? <AccountMenu key={account.id} account={account} /> : <a className={`${styles.actionBtn} ${styles.loginBtn}`} href="/login">登录</a>}
+              {account ? (
+                <AccountMenu key={account.id} account={account} />
+              ) : (
+                <a
+                  className={`${styles.actionBtn} ${styles.loginBtn}`}
+                  href="/login"
+                  title="登录"
+                  aria-label="登录"
+                  onClick={(event) => {
+                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    const target = window.location.pathname + window.location.search + window.location.hash;
+                    window.location.assign(`/login?redirect=${encodeURIComponent(target)}`);
+                  }}
+                >
+                  <UserOutlined className={styles.loginIcon} />
+                  <span className={styles.loginText}>登录</span>
+                </a>
+              )}
             </div>
           </div>
         </div>

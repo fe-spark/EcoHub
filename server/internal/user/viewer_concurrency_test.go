@@ -1,7 +1,6 @@
 package user
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -39,35 +38,30 @@ func TestHistoryCleanupContinuesAfterUserError(t *testing.T) {
 	if err := conn.Exec("CREATE TRIGGER fail_one BEFORE DELETE ON watch_progresses WHEN OLD.user_id = 21 BEGIN SELECT RAISE(ABORT,'busy'); END").Error; err != nil {
 		t.Fatal(err)
 	}
-	var result cleanupResult
-	err := cleanHistory(conn, retentionPolicy{HistoryDays: 1}, time.Now(), &result)
-	if err == nil || result.History != 1 {
-		t.Fatalf("expected partial failure, got %+v %v", result, err)
+	err := cleanHistory(conn, time.Now().AddDate(0, 0, defaultHistoryDays-20))
+	if err == nil {
+		t.Fatal("expected partial failure")
+	}
+	var kept []int64
+	if err := conn.Model(&model.WatchProgress{}).Order("user_id").Pluck("user_id", &kept).Error; err != nil || len(kept) != 1 || kept[0] != 21 {
+		t.Fatalf("expected user 22 deleted and user 21 kept, got %v err=%v", kept, err)
 	}
 }
 
-func TestApprovalQuotaAndInvitePrivacy(t *testing.T) {
+func TestInvitePrivacyAndAccountLimit(t *testing.T) {
 	conn := retentionDB(t)
-	raw, _ := json.Marshal(retentionPolicy{AccountLimit: 1})
-	settings := model.ViewerSettings{ID: 1, RegistrationMode: registrationInvite, Retention: string(raw)}
+	settings := model.ViewerSettings{ID: 1, RegistrationMode: registrationInvite}
 	if err := conn.Create(&settings).Error; err != nil {
 		t.Fatal(err)
 	}
-	pending := model.User{UserName: "already", Status: model.UserStatusPendingApproval}
-	if err := conn.Create(&pending).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := checkAccountLimit(conn, settings); err != nil {
+	if err := conn.Create(&model.User{UserName: "already"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	req := registerRequest{UserName: "already", Email: "someone@example.test", Password: "long-password"}
 	if _, err := registerViewer(conn, req); !errors.Is(err, errInvalidInvite) {
 		t.Fatal("account existence leaked", err)
 	}
-	if err := conn.Create(&model.User{UserName: "active"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := checkAccountLimit(conn, settings); !errors.Is(err, errAccountLimit) {
+	if err := checkAccountLimit(conn); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -100,21 +94,10 @@ func TestLoginDatabaseFailurePreservesPreviousDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-time.Hour).Truncate(time.Second)
-	if err := conn.Model(&u).UpdateColumn("last_login_at", old).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := UserSvc.UserLoginOnDevice(u.UserName, "password-123", "second"); !errors.Is(err, errDeviceLimit) {
-		t.Fatalf("device limit: %v", err)
-	}
-	var after model.User
-	if err := conn.First(&after, u.ID).Error; err != nil || after.LastLoginAt == nil || !after.LastLoginAt.Equal(old) {
-		t.Fatalf("rejected device changed login timestamp: %v", err)
-	}
 	if err := conn.Exec("CREATE TRIGGER fail_login BEFORE UPDATE ON user BEGIN SELECT RAISE(ABORT,'busy'); END").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UserSvc.loginOnDevice(u.UserName, "password-123", "second", "", true, ""); err == nil {
+	if _, err := UserSvc.loginOnDevice(u.UserName, "password-123", "second", ""); err == nil {
 		t.Fatal("expected DB failure")
 	}
 	if status, err := CheckUserToken(u.ID, u.Role, token); err != nil || status != TokenValid {

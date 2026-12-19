@@ -125,3 +125,64 @@ func TestUserHandler_UserProfile(t *testing.T) {
 		t.Fatalf("expected success on correct old password, got code=%d msg=%s", respCorrect.Code, respCorrect.Msg)
 	}
 }
+
+func TestUserHandler_ViewerProfile_AvatarValidation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	gdb, err := gorm.Open(sqlite.Open(testutil.MemDSN(t)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.AutoMigrate(&model.User{}, &model.UserAvatar{}); err != nil {
+		t.Fatal(err)
+	}
+	prevDB := db.Mdb
+	db.Mdb = gdb
+	t.Cleanup(func() { db.Mdb = prevDB })
+
+	u := model.User{
+		Model:    gorm.Model{ID: 10006},
+		UserName: "avataruser",
+		Role:     model.UserRoleViewer,
+		Status:   0,
+		Salt:     "avatar-test",
+		Password: utils.PasswordEncrypt("password123", "avatar-test"),
+	}
+	db.Mdb.Create(&u)
+
+	validRev := strings.Repeat("a1", 16)
+	cases := []struct {
+		name   string
+		avatar string
+		wantOK bool
+	}{
+		{"empty clears avatar", "", true},
+		{"own valid revision", "/api/profile-avatar/10006/" + validRev, true},
+		{"external https url", "https://example.com/a.jpg", false},
+		{"other user avatar", "/api/profile-avatar/10007/" + validRev, false},
+		{"short revision", "/api/profile-avatar/10006/abc", false},
+		{"non-hex revision", "/api/profile-avatar/10006/" + strings.Repeat("zz", 16), false},
+		{"query suffix", "/api/profile-avatar/10006/" + validRev + "?v=1", false},
+		{"path traversal", "/api/profile-avatar/10006/../10007/" + validRev, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			avatar := tc.avatar
+			payload, _ := json.Marshal(model.UserUpdatePayload{Avatar: &avatar})
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Set(config.AuthUserClaims, &utils.UserClaims{UserID: u.ID, UserName: u.UserName, Role: u.Role})
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/account/profile", bytes.NewReader(payload))
+			c.Request.Header.Set("Content-Type", "application/json")
+			UserHd.ViewerProfile(c)
+			var resp dto.Response
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode response: %v body=%s", err, w.Body.String())
+			}
+			gotOK := resp.Code == dto.SUCCESS
+			if gotOK != tc.wantOK {
+				t.Fatalf("avatar=%q wantOK=%v got code=%d msg=%s", tc.avatar, tc.wantOK, resp.Code, resp.Msg)
+			}
+		})
+	}
+}

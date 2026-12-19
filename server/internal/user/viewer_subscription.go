@@ -2,6 +2,9 @@ package user
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"time"
@@ -21,6 +24,15 @@ import (
 
 const subscriptionCipherPurpose = "ecohub-viewer-subscription-storage:"
 
+func viewerSecretCipher(purpose string) (cipher.AEAD, error) {
+	key := sha256.Sum256([]byte(purpose + config.JwtSecret))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
 // ValidateViewerSubscription checks that a saved credential still belongs to an enabled account.
 func ValidateViewerSubscription(ctx context.Context, key string) (bool, error) {
 	if len(key) != 50 || !strings.HasPrefix(key, "s_") {
@@ -32,7 +44,7 @@ func ValidateViewerSubscription(ctx context.Context, key string) (bool, error) {
 	var row model.ViewerSubscription
 	tokens, users := model.TableViewerSubscription, model.TableUser
 	err := db.Mdb.WithContext(ctx).Table(tokens).
-		Select(tokens+".*").
+		Select(tokens+".user_id").
 		Joins("JOIN "+users+" ON "+users+".id = "+tokens+".user_id").
 		Where(tokens+".digest = ? AND ("+tokens+".expires_at IS NULL OR "+tokens+".expires_at > ?) AND "+users+".status = 0 AND "+users+".deleted_at IS NULL",
 			tokenDigest(key), time.Now()).Take(&row).Error
@@ -42,7 +54,7 @@ func ValidateViewerSubscription(ctx context.Context, key string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return subscriptionKey(row) == key, nil
+	return true, nil
 }
 
 func subscriptionKey(sub model.ViewerSubscription) string {
@@ -168,9 +180,6 @@ func (h *UserHandler) RenewSubscription(c *gin.Context) {
 		var sub model.ViewerSubscription
 		if err := tx.First(&sub, owner.ID).Error; err != nil || sub.ExpiresAt == nil || sub.ExpiresAt.Unix() != req.PreviousExpiry.Unix() {
 			return errors.New("订阅已变化，请刷新")
-		}
-		if subscriptionKey(sub) == "" {
-			return errors.New("订阅密钥已失效，请换新链接")
 		}
 		var expires *time.Time
 		if !req.Permanent {

@@ -70,7 +70,12 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
       const response = await ApiPost("/logout");
       if (response.code === 0) {
         notifyAuthChange();
-        window.location.assign("/login");
+        if (config?.privateAccess) {
+          const target = window.location.pathname + window.location.search + window.location.hash;
+          window.location.assign(`/login?redirect=${encodeURIComponent(target)}`);
+        } else {
+          window.location.reload();
+        }
       }
       else message.error(response.msg || "退出失败，请重试");
     } catch {
@@ -83,13 +88,14 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
   const items: MenuProps["items"] = [
     { key: "/history", icon: <HistoryOutlined aria-hidden />, label: "观看历史" },
     { key: "/favorites", icon: <StarOutlined aria-hidden />, label: "我的收藏" },
+    { type: "divider" },
     { key: "profile", icon: <EditOutlined aria-hidden />, label: "编辑资料" },
     { key: "password", icon: <LockOutlined aria-hidden />, label: "修改密码" },
     { key: "devices", icon: <DesktopOutlined aria-hidden />, label: "登录设备" },
     ...(available ? [{ key: "subscription", icon: <LinkOutlined aria-hidden />, label: "我的订阅" }] : []),
     ...(account.isAdmin ? [{ key: "/manage", icon: <DashboardOutlined aria-hidden />, label: "管理后台" }] : []),
     { type: "divider" },
-    { key: "logout", icon: <LogoutOutlined aria-hidden />, label: "退出登录", disabled: loggingOut },
+    { key: "logout", icon: <LogoutOutlined aria-hidden />, label: "退出登录", danger: true, disabled: loggingOut },
   ];
 
   const select: MenuProps["onClick"] = ({ key }) => {
@@ -114,7 +120,7 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
           {subscription === undefined ? (
             "正在加载…"
           ) : subscription?.requiresReissue ? (
-            "订阅密钥已失效，请联系管理员换新链接。"
+            "无法读取原链接"
           ) : available && subscription?.key ? (
             <SubscriptionLink subscription={subscription} />
           ) : (
@@ -124,6 +130,7 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
       )}
       <HeaderAccountDropdown
         name={account.nickName || account.userName}
+        subtitle={account.isAdmin ? "管理员" : `@${account.userName}`}
         avatar={account.avatar}
         menu={{ items, onClick: select }}
         popupZIndex={1210}

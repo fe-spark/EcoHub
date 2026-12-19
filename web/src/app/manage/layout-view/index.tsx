@@ -310,31 +310,17 @@ function ManageLayoutInner({
               <HeaderAccountDropdown name={userInfo.nickName || userInfo.userName} avatar={userInfo.avatar}
                 menu={{
                   items: [
-                    {
-                      key: "home",
-                      icon: <HomeOutlined />,
-                      label: "回到前台",
-                      onClick: () => router.push("/"),
-                    },
-                    {
-                      key: "devices",
-                      icon: <DesktopOutlined aria-hidden />,
-                      label: "登录设备",
-                      onClick: () => setShowDevices(true),
-                    },
-                    {
-                      key: "tour",
-                      icon: <QuestionCircleOutlined />,
-                      label: "新手引导",
-                      onClick: replayManageTour,
-                    },
-                    {
-                      key: "logout",
-                      icon: <LogoutOutlined />,
-                      label: "退出登录",
-                      onClick: handleLogout,
-                    },
+                    { key: "home", icon: <HomeOutlined />, label: "回到前台" },
+                    { key: "devices", icon: <DesktopOutlined aria-hidden />, label: "登录设备" },
+                    { key: "tour", icon: <QuestionCircleOutlined />, label: "新手引导" },
+                    { key: "logout", icon: <LogoutOutlined />, label: "退出登录" },
                   ],
+                  onClick: ({ key }) => {
+                    if (key === "home") router.push("/");
+                    else if (key === "devices") setShowDevices(true);
+                    else if (key === "tour") replayManageTour();
+                    else if (key === "logout") void handleLogout();
+                  },
                 }}
               />
             )}

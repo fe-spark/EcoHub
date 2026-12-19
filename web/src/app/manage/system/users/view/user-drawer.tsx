@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
-import { Drawer, Form, Input, InputNumber, Select, Space, Button, Tag } from "antd";
+import { Drawer, Form, Input, Select, Space, Button, Tag } from "antd";
 import { UserOutlined, LockOutlined, MailOutlined, UserAddOutlined } from "@ant-design/icons";
 
 import { Role, type AccountRow, type AccountForm } from "./account-types";
@@ -37,7 +37,6 @@ export function UserDrawer({ open, editingUser, currentUser, loading, onOk, onCa
           email: editingUser.email || "",
           role: editingUser.role ?? (editingUser.isAdmin ? Role.Admin : Role.Viewer),
           status: editingUser.status ?? 0,
-          deviceLimit: editingUser.deviceLimit ?? 4,
           password: "",
         });
       } else {
@@ -48,7 +47,6 @@ export function UserDrawer({ open, editingUser, currentUser, loading, onOk, onCa
           email: "",
           role: Role.Viewer,
           status: 0,
-          deviceLimit: 4,
         });
       }
     }
@@ -165,14 +163,6 @@ export function UserDrawer({ open, editingUser, currentUser, loading, onOk, onCa
             {(currentUser?.builtin || editingUser?.isAdmin) && <Option value={Role.Admin}>管理员</Option>}
             <Option value={Role.Viewer}>普通用户</Option>
           </Select>
-        </Form.Item>
-
-        <Form.Item
-          name="deviceLimit"
-          label="同时登录设备数"
-          rules={[{ required: true, type: "number", min: 1, max: 32, message: "请输入 1 至 32 的整数" }]}
-        >
-          <InputNumber min={1} max={32} precision={0} style={{ width: "100%" }} />
         </Form.Item>
 
         {editingUser?.builtin ? (

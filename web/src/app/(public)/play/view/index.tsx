@@ -364,11 +364,11 @@ export default function PlayPageView({
       <div className={`${styles.mainContent} ${theaterMode ? styles.theaterLayout : ""}`}>
         <div className={styles.leftColumn}>
           {syncIssue?.kind === "conflict" && <Alert type="info" showIcon
-            title={syncIssue.remote ? "另一台设备已更新观看进度" : "观看记录已在另一台设备移除"}
+            title={syncIssue.remote ? "其他设备已更新进度" : "记录已在其他设备移除"}
             action={<Button size="small" onClick={useCloudRecord}>{syncIssue.remote ? "继续观看" : "观看历史"}</Button>} />}
-          {syncIssue?.kind === "retrying" && <Alert type="info" title="观看进度暂未同步，连接恢复后会自动重试" />}
-          {syncIssue?.kind === "session" && <Alert type="warning" title="账号状态已变化，观看进度暂未同步" />}
-          {syncIssue?.kind === "forbidden" && <Alert type="warning" title="当前账号无法同步观看进度" />}
+          {syncIssue?.kind === "retrying" && <Alert type="info" title="观看进度未同步" />}
+          {syncIssue?.kind === "session" && <Alert type="warning" title="登录状态已变化" />}
+          {syncIssue?.kind === "forbidden" && <Alert type="warning" title="无法同步观看进度" />}
           <div
             className={`${styles.playerWrapper} ${playerError ? styles.isPlayerError : ""}`}
             style={videoAspect ? ({ "--video-aspect": videoAspect } as React.CSSProperties) : undefined}

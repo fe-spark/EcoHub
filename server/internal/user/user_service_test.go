@@ -293,10 +293,9 @@ func TestManageOtherAdminBoundaries(t *testing.T) {
 	if err := UserSvc.UpdateUser(root.ID, root.Role, reset); err != nil || !UserSvc.VerifyUserPassword(admin.ID, newPass) {
 		t.Fatalf("root password should authorize recovery: %v", err)
 	}
-	email, disabled, limit, adminRole := "owner@example.test", 1, 2, model.UserRoleAdmin
+	email, disabled, adminRole := "owner@example.test", 1, model.UserRoleAdmin
 	for _, change := range []model.UserUpdatePayload{
 		{ID: root.ID, Email: &email},
-		{ID: root.ID, DeviceLimit: &limit},
 		{ID: root.ID, Status: &disabled},
 		{ID: normal.ID, Role: &adminRole},
 	} {
@@ -310,7 +309,8 @@ func TestManageOtherAdminBoundaries(t *testing.T) {
 	if err := UserSvc.UpdateUser(root.ID, root.Role, model.UserUpdatePayload{ID: root.ID, Email: &email, OldPassword: &password}); err != nil {
 		t.Fatal(err)
 	}
-	if err := UserSvc.UpdateUser(admin.ID, admin.Role, model.UserUpdatePayload{ID: normal.ID, DeviceLimit: &limit}); err != nil {
+	newNick := "viewer-nick"
+	if err := UserSvc.UpdateUser(admin.ID, admin.Role, model.UserUpdatePayload{ID: normal.ID, NickName: &newNick}); err != nil {
 		t.Fatalf("administrator should still manage ordinary users: %v", err)
 	}
 }

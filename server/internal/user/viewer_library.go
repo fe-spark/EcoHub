@@ -211,36 +211,19 @@ func updateWatchProgress(conn *gorm.DB, progress *model.WatchProgress, base stri
 	return nil
 }
 
-func withLibraryPolicy(conn *gorm.DB, uid uint, fn func(*gorm.DB, retentionPolicy) error) error {
-	return conn.Transaction(func(tx *gorm.DB) error {
-		var user model.User
-		if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, uid).Error; err != nil {
-			return err
-		}
-		settings, err := getViewerSettings(tx)
-		if err != nil {
-			return err
-		}
-		p, err := policyFor(settings)
-		if err != nil {
-			return err
-		}
-		if settings.Retention == "" {
-			p.HistoryLimit = 0
-		}
-		return fn(tx, p)
-	})
-}
-
 func saveProgress(conn *gorm.DB, progress *model.WatchProgress, base string) error {
 	if base != "" {
 		return updateWatchProgress(conn, progress, base)
 	}
-	return withLibraryPolicy(conn, progress.UserID, func(tx *gorm.DB, p retentionPolicy) error {
+	return conn.Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, progress.UserID).Error; err != nil {
+			return err
+		}
 		if err := updateWatchProgress(tx, progress, ""); err != nil {
 			return err
 		}
-		_, err := trimHistory(tx, progress.UserID, p.HistoryLimit, time.Time{})
+		_, err := trimHistory(tx, progress.UserID, defaultHistoryLimit, time.Time{})
 		return err
 	})
 }
@@ -370,22 +353,24 @@ func (h *UserHandler) Favorites(c *gin.Context) {
 var errFavoriteLimit = errors.New("收藏已达上限，请先移除部分收藏")
 
 func addFavorite(conn *gorm.DB, uid uint, mid int64) error {
-	return withLibraryPolicy(conn, uid, func(tx *gorm.DB, p retentionPolicy) error {
-		if p.FavoriteLimit > 0 {
-			var count int64
-			q := tx.Model(&model.Favorite{}).Where("user_id = ?", uid)
-			if err := q.Count(&count).Error; err != nil {
+	return conn.Transaction(func(tx *gorm.DB) error {
+		var user model.User
+		if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, uid).Error; err != nil {
+			return err
+		}
+		var count int64
+		q := tx.Model(&model.Favorite{}).Where("user_id = ?", uid)
+		if err := q.Count(&count).Error; err != nil {
+			return err
+		}
+		if count >= defaultFavoriteLimit {
+			if err := q.Where("mid = ?", mid).Count(&count).Error; err != nil {
 				return err
 			}
-			if count >= int64(p.FavoriteLimit) {
-				if err := q.Where("mid = ?", mid).Count(&count).Error; err != nil {
-					return err
-				}
-				if count > 0 {
-					return nil
-				}
-				return errFavoriteLimit
+			if count > 0 {
+				return nil
 			}
+			return errFavoriteLimit
 		}
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.Favorite{UserID: uid, Mid: mid}).Error
 	})

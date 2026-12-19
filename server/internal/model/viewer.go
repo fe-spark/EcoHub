@@ -11,7 +11,6 @@ const (
 )
 
 type ViewerSettings struct {
-	Retention            string `gorm:"type:text" json:"-"`
 	AllowOwnSubscription bool   `json:"allowOwnSubscription"`
 	ID                   uint   `gorm:"primaryKey;autoIncrement:false" json:"-"`
 	RegistrationMode     string `gorm:"size:12;not null" json:"registrationMode"`
@@ -19,8 +18,8 @@ type ViewerSettings struct {
 
 type ViewerInvite struct {
 	ID            uint       `gorm:"primaryKey" json:"id"`
+	Code          string     `gorm:"size:32;not null;default:''" json:"code"`
 	Digest        string     `gorm:"size:64;uniqueIndex;not null" json:"-"`
-	EncryptedCode []byte     `json:"-"`
 	MaxUses       int        `json:"maxUses"`
 	Uses          int        `json:"uses"`
 	ExpiresAt     *time.Time `gorm:"index" json:"expiresAt"`

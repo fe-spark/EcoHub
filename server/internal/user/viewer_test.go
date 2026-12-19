@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"server/internal/config"
 	"server/internal/infra/db"
 	"server/internal/model"
 )
@@ -27,7 +26,7 @@ func TestViewerRegistrationInviteAndIndependentSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	sql.SetMaxOpenConns(1)
-	req := registerRequest{Email: "watcher@example.test", UserName: "watcher", Password: "good-test-password", InviteCode: "one-use"}
+	req := registerRequest{Email: "watcher@example.test", UserName: "watcher", Password: "good-test-password", InviteCode: "ONE-USE1"}
 	if _, err := registerViewer(conn, req); !errors.Is(err, errRegistrationClosed) {
 		t.Fatalf("default registration = %v", err)
 	}
@@ -112,7 +111,8 @@ func TestCleanupViewerInvites(t *testing.T) {
 	if err := conn.Create(&invites).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := cleanupViewerInvites(conn, now); err != nil {
+	var count int64
+	if err := cleanInvites(conn, now, defaultInviteDays, &count); err != nil {
 		t.Fatal(err)
 	}
 	var remaining []model.ViewerInvite
@@ -122,44 +122,6 @@ func TestCleanupViewerInvites(t *testing.T) {
 	if len(remaining) != 3 || remaining[0].Digest != "recent" || remaining[1].Digest != "active" ||
 		remaining[2].Digest != "legacy" || remaining[2].InvalidatedAt == nil || !remaining[2].InvalidatedAt.Equal(now) {
 		t.Fatalf("unexpected invites after cleanup: %+v", remaining)
-	}
-}
-
-func TestInviteRotationMarksUnusableCodesForCleanup(t *testing.T) {
-	conn := setupUserHandlerTestDB(t)
-	if err := conn.AutoMigrate(&model.ViewerInvite{}); err != nil {
-		t.Fatal(err)
-	}
-	oldSecret := config.JwtSecret
-	t.Cleanup(func() { config.JwtSecret = oldSecret })
-	config.JwtSecret = "old-invitation-signing-key"
-	now := time.Now().Truncate(time.Second)
-	invite, code, err := newViewerInvite(1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Create(&invite).Error; err != nil {
-		t.Fatal(err)
-	}
-	if status, got := viewerInviteAvailability(invite, now); status != "active" || got != code {
-		t.Fatal("fresh invitation must be copyable")
-	}
-	config.JwtSecret = "new-invitation-signing-key"
-	if status, got := viewerInviteAvailability(invite, now); status != "unavailable" || got != "" {
-		t.Fatal("key rotation must make the invalid invitation status visible")
-	}
-	if err := cleanupViewerInvites(conn, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.First(&invite, invite.ID).Error; err != nil || invite.InvalidatedAt == nil {
-		t.Fatalf("rotation must record when a code became unusable: %v", err)
-	}
-	if err := cleanupViewerInvites(conn, now.AddDate(0, 0, 31)); err != nil {
-		t.Fatal(err)
-	}
-	var count int64
-	if err := conn.Model(&model.ViewerInvite{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatalf("old unusable invitation must be removed: %v", err)
 	}
 }
 

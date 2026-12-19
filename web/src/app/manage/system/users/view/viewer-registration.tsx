@@ -4,75 +4,71 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Button,
-  DatePicker,
   Drawer,
-  Form,
-  Input,
+  Flex,
   InputNumber,
-  Modal,
-  Radio,
+  Popconfirm,
   Select,
   Space,
   Table,
   Tag,
+  Typography,
 } from "antd";
-import dayjs, { type Dayjs } from "dayjs";
-import { ApiDelete, ApiGet, ApiPost, ApiPut } from "@/lib/client-api";
+import {
+  CopyOutlined,
+  DeleteOutlined,
+  PlusOutlined,
+} from "@ant-design/icons";
+import dayjs from "dayjs";
+import { ApiDelete, ApiGet, ApiPost } from "@/lib/client-api";
 import { copyTextToClipboard } from "@/lib/provide-url";
 import { useAppMessage } from "@/lib/useAppMessage";
 
-type Mode = "closed" | "public" | "invite" | "approval";
+type Mode = "closed" | "public" | "invite";
+type Expiry = "day" | "week" | "month" | "never";
 type Invite = {
-  masked?: string;
   id: number;
+  code: string;
   maxUses: number;
   uses: number;
   status: keyof typeof INVITE_STATUS;
   expiresAt: string | null;
-  canCopy: boolean;
 };
-type InviteFields = { maxUses: number; expiry: "day" | "week" | "month" | "never" | "custom"; expiresAt?: Dayjs };
 
 const PAGE_SIZE = 10;
-const MODES: Record<Mode, string> = {
-  closed: "关闭注册",
-  invite: "邀请码注册",
-  public: "公开注册",
-  approval: "审核注册",
-};
-
+const EXPIRY_OPTIONS: { value: Expiry; label: string }[] = [
+  { value: "day", label: "24 小时" },
+  { value: "week", label: "7 天" },
+  { value: "month", label: "30 天" },
+  { value: "never", label: "长期" },
+];
 const INVITE_STATUS = {
   active: "可用",
   used: "已用完",
   expired: "已过期",
   revoked: "已失效",
-  unavailable: "需要重新生成",
 };
 
 export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { message } = useAppMessage();
   const [mode, setMode] = useState<Mode | null>(null);
-  const [modeDraft, setModeDraft] = useState<Mode | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [copying, setCopying] = useState<number | null>(null);
-  const [clipboardFallback, setClipboardFallback] = useState("");
+
+  const [expiry, setExpiry] = useState<Expiry>("week");
+  const [maxUses, setMaxUses] = useState<number>(1);
+  const [generating, setGenerating] = useState(false);
+
   const [page, setPage] = useState(1);
   const [invites, setInvites] = useState<{ list: Invite[]; total: number }>({ list: [], total: 0 });
   const [loadingList, setLoadingList] = useState(false);
-  const [modeError, setModeError] = useState(false);
   const [listError, setListError] = useState(false);
-  const [formError, setFormError] = useState("");
-  const [deleting, setDeleting] = useState<Invite | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const loadMode = useCallback(async () => {
-    setModeError(false);
     try {
       const response = await ApiGet<{ registrationMode: Mode }>("/manage/viewer/settings");
-      if (response.code !== 0) throw new Error(response.msg);
-      setMode(response.data.registrationMode);
+      if (response.code === 0) setMode(response.data.registrationMode);
     } catch {
-      setModeError(true);
+      // 仅用于状态标签提示，失败不阻断邀请码管理
     }
   }, []);
 
@@ -94,399 +90,181 @@ export function ViewerRegistration({ open, onClose }: { open: boolean; onClose: 
   }, []);
 
   useEffect(() => {
-    if (open) void loadMode();
-  }, [open, loadMode]);
-  useEffect(() => {
-    if (open) void loadInvites(page);
-  }, [open, page, loadInvites]);
+    if (!open) return;
+    void loadMode();
+    void loadInvites(page);
+  }, [open, page, loadMode, loadInvites]);
 
-  async function removeInvite() {
-    if (!deleting) return;
-    setBusy(true);
-    setFormError("");
-    try {
-      const response = await ApiDelete(`/manage/viewer/invites/${deleting.id}`);
-      if (response.code !== 0) throw new Error(response.msg);
-      setDeleting(null);
-      if (invites.list.length === 1 && page > 1) setPage(page - 1);
-      else void loadInvites(page);
-      message.success("邀请码已删除");
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : "删除邀请码失败");
-    } finally {
-      setBusy(false);
-    }
+  async function copyCode(code: string) {
+    if (await copyTextToClipboard(code)) message.success("邀请码已复制");
+    else message.warning("复制失败，请手动复制");
   }
 
-  async function copyInvite(invite: Invite) {
-    setCopying(invite.id);
+  async function generateInvite() {
+    if (generating) return;
+    setGenerating(true);
     try {
-      const result = await ApiGet<{ code: string }>(`/manage/viewer/invites/${invite.id}/code`);
-      if (result.code !== 0) throw new Error(result.msg);
-      if (await copyTextToClipboard(result.data.code)) message.success("邀请码已复制");
-      else setClipboardFallback(result.data.code);
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : "复制失败，请重试");
-    } finally {
-      setCopying(null);
-    }
-  }
-
-  return (
-    <Drawer title="注册与邀请码" open={open} onClose={onClose} size={640}>
-      <Space orientation="vertical" size="large" style={{ display: "flex" }}>
-        <Space wrap>
-          <span>当前注册方式</span>
-          <Tag color={mode === "invite" ? "blue" : mode === "public" ? "green" : "default"}>
-            {mode ? MODES[mode] : modeError ? "读取失败" : "读取中"}
-          </Tag>
-          {modeError ? (
-            <Button onClick={() => void loadMode()}>重试</Button>
-          ) : (
-            <Button
-              disabled={!mode}
-              onClick={() => {
-                setFormError("");
-                setModeDraft(mode);
-              }}
-            >
-              更改注册方式
-            </Button>
-          )}
-        </Space>
-        <Space wrap>
-          <Button
-            type="primary"
-            disabled={!mode}
-            onClick={() => {
-              setFormError("");
-              setInviteOpen(true);
-            }}
-          >
-            生成邀请码
-          </Button>
-          {mode && mode !== "closed" && (
-            <Button href="/register" target="_blank" rel="noopener noreferrer">
-              打开注册页
-            </Button>
-          )}
-        </Space>
-        {listError ? (
-          <Alert
-            type="error"
-            title="无法读取邀请码"
-            action={<Button onClick={() => void loadInvites(page)}>重试</Button>}
-          />
-        ) : (
-          <InviteTable
-            invites={invites}
-            page={page}
-            setPage={setPage}
-            loadingList={loadingList}
-            copying={copying}
-            copyInvite={copyInvite}
-            setDeleting={(invite) => {
-              setFormError("");
-              setDeleting(invite);
-            }}
-          />
-        )}
-      </Space>
-      {modeDraft && <RegistrationMode initial={modeDraft} close={() => setModeDraft(null)} setMode={setMode} />}
-      {inviteOpen && (
-        <GenerateInvite
-          mode={mode}
-          close={() => setInviteOpen(false)}
-          refresh={() => {
-            if (page === 1) void loadInvites(1);
-            else setPage(1);
-          }}
-        />
-      )}
-      <Modal
-        title="删除邀请码"
-        open={deleting !== null}
-        okText="删除"
-        cancelText="取消"
-        okButtonProps={{ danger: true }}
-        confirmLoading={busy}
-        onOk={removeInvite}
-        onCancel={() => !busy && setDeleting(null)}
-      >
-        <p>删除后，邀请码 #{deleting?.id} 将立即失效。已经注册的账号可以继续使用。</p>
-        {formError && deleting && <Alert type="error" title={formError} />}
-      </Modal>
-      <Modal
-        title="复制邀请码"
-        open={Boolean(clipboardFallback)}
-        width={360}
-        onCancel={() => setClipboardFallback("")}
-        footer={<Button onClick={() => setClipboardFallback("")}>关闭</Button>}
-      >
-        <Input aria-label="邀请码" value={clipboardFallback} readOnly onFocus={(event) => event.target.select()} />
-      </Modal>
-    </Drawer>
-  );
-}
-
-function GenerateInvite({ mode, close, refresh }: { mode: Mode | null; close: () => void; refresh: () => void }) {
-  const { message } = useAppMessage();
-  const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState("");
-  const [formError, setFormError] = useState("");
-  const closeInvite = () => {
-    if (!busy) close();
-  };
-  const [form] = Form.useForm<InviteFields>();
-  const expiry = Form.useWatch("expiry", form);
-
-  async function generate(values: InviteFields) {
-    setBusy(true);
-    setFormError("");
-    try {
-      const days = { day: 1, week: 7, month: 30 };
-      const expiresAt =
-        values.expiry === "never"
-          ? null
-          : values.expiry === "custom"
-            ? values.expiresAt?.toISOString()
-            : dayjs().add(days[values.expiry], "day").toISOString();
-      const result = await ApiPost<Invite & { code: string }>("/manage/viewer/invites", {
-        maxUses: values.maxUses,
+      const days: Record<Exclude<Expiry, "never">, number> = { day: 1, week: 7, month: 30 };
+      const expiresAt = expiry === "never" ? null : dayjs().add(days[expiry], "day").toISOString();
+      const result = await ApiPost<Invite>("/manage/viewer/invites", {
+        maxUses: maxUses || 1,
         expiresAt,
       });
       if (result.code !== 0) throw new Error(result.msg);
-      setCode(result.data.code);
-      refresh();
+      if (page === 1) void loadInvites(1);
+      else setPage(1);
+      message.success("已生成");
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : "生成邀请码失败");
+      message.error(error instanceof Error ? error.message : "生成失败");
     } finally {
-      setBusy(false);
+      setGenerating(false);
     }
   }
 
-  return (
-    <Modal
-      title={code ? "邀请码已生成" : "生成邀请码"}
-      open
-      destroyOnHidden
-      width={420}
-      confirmLoading={busy}
-      okText="生成邀请码"
-      cancelText="取消"
-      onOk={() => form.submit()}
-      onCancel={closeInvite}
-      footer={
-        code
-          ? [
-              <Button key="close" onClick={closeInvite}>
-                完成
-              </Button>,
-              <Button
-                key="copy"
-                type="primary"
-                onClick={async () => {
-                  if (await copyTextToClipboard(code)) message.success("邀请码已复制");
-                  else message.info("请选中邀请码后手动复制");
-                }}
-              >
-                复制邀请码
-              </Button>,
-            ]
-          : undefined
-      }
-    >
-      {code ? (
-        <Space orientation="vertical" style={{ display: "flex" }}>
-          {mode !== "invite" && <Alert type="info" title="切换到邀请码注册后，用户才能使用。" />}
-          <Input aria-label="本次生成的邀请码" value={code} readOnly onFocus={(event) => event.target.select()} />
-        </Space>
-      ) : (
-        <Form
-          form={form}
-          layout="vertical"
-          requiredMark={false}
-          clearOnDestroy
-          initialValues={{ maxUses: 1, expiry: "week" }}
-          onFinish={generate}
-        >
-          {mode !== "invite" && (
-            <Alert type="info" title="当前未开启邀请码注册，可以预先生成，有效期从生成时开始计算。" />
-          )}
-          {formError && <Alert type="error" title={formError} style={{ marginBottom: 16 }} />}
-          <Form.Item name="expiry" label="有效期">
-            <Select
-              size="large"
-              options={[
-                { value: "day", label: "24 小时" },
-                { value: "week", label: "7 天" },
-                { value: "month", label: "30 天" },
-                { value: "never", label: "长期有效" },
-                { value: "custom", label: "指定到期时间" },
-              ]}
-            />
-          </Form.Item>
-          {expiry === "custom" && (
-            <Form.Item
-              name="expiresAt"
-              label="到期时间"
-              preserve={false}
-              rules={[
-                {
-                  validator: (_, value: Dayjs | undefined) =>
-                    value?.isAfter(dayjs())
-                      ? Promise.resolve()
-                      : Promise.reject(new Error("请选择晚于当前时间的日期")),
-                },
-              ]}
-            >
-              <DatePicker showTime size="large" style={{ width: "100%" }} />
-            </Form.Item>
-          )}
-          <Form.Item
-            name="maxUses"
-            label="可用次数"
-            rules={[{ required: true, type: "number", min: 1, max: 1000, message: "请输入 1 至 1000 的整数" }]}
-          >
-            <InputNumber min={1} max={1000} precision={0} size="large" style={{ width: "100%" }} />
-          </Form.Item>
-        </Form>
-      )}
-    </Modal>
-  );
-}
-
-function RegistrationMode({
-  initial,
-  close,
-  setMode,
-}: {
-  initial: Mode;
-  close: () => void;
-  setMode: (mode: Mode) => void;
-}) {
-  const { message } = useAppMessage();
-  const [modeDraft, setModeDraft] = useState<Mode>(initial);
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState("");
-  async function saveMode() {
-    if (!modeDraft) return;
-    setBusy(true);
-    setFormError("");
+  async function removeInvite(id: number) {
+    setDeletingId(id);
     try {
-      const result = await ApiPut("/manage/viewer/settings", { registrationMode: modeDraft });
-      if (result.code !== 0) throw new Error(result.msg);
-      setMode(modeDraft);
-      close();
-      message.success("注册方式已更新");
+      const response = await ApiDelete(`/manage/viewer/invites/${id}`);
+      if (response.code !== 0) throw new Error(response.msg);
+      if (invites.list.length === 1 && page > 1) setPage(page - 1);
+      else void loadInvites(page);
+      message.success("已删除");
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : "保存注册方式失败");
+      message.error(error instanceof Error ? error.message : "删除失败");
     } finally {
-      setBusy(false);
+      setDeletingId(null);
     }
   }
 
   return (
-    <Modal
-      title="更改注册方式"
-      open
-      okText="保存"
-      cancelText="取消"
-      confirmLoading={busy}
-      okButtonProps={{ disabled: modeDraft === initial }}
-      onOk={saveMode}
-      onCancel={() => !busy && close()}
-    >
-      {formError && <Alert type="error" title={formError} style={{ marginBottom: 16 }} />}
-      <Radio.Group value={modeDraft} onChange={(event) => setModeDraft(event.target.value)}>
-        <Space orientation="vertical">
-          <Radio value="closed">关闭注册 · 仅管理员添加账号</Radio>
-          <Radio value="invite">邀请码注册 · 受邀用户可以自行注册</Radio>
-          <Radio value="approval">审核注册 · 管理员通过申请后才能登录</Radio>
-          <Radio value="public">公开注册 · 任何访问者都能注册</Radio>
-        </Space>
-      </Radio.Group>
-    </Modal>
-  );
-}
+    <Drawer title="邀请码" open={open} onClose={onClose} size={560}>
+      <Flex vertical gap={16}>
+        {mode && mode !== "invite" && (
+          <Flex align="center" justify="space-between">
+            <Tag color="warning">未开启邀请码注册</Tag>
+            <Button type="link" size="small" href="/manage/system/website">
+              前往配置
+            </Button>
+          </Flex>
+        )}
 
-function InviteTable({
-  invites,
-  page,
-  setPage,
-  loadingList,
-  copying,
-  copyInvite,
-  setDeleting,
-}: {
-  invites: { list: Invite[]; total: number };
-  page: number;
-  setPage: (page: number) => void;
-  loadingList: boolean;
-  copying: number | null;
-  copyInvite: (invite: Invite) => void;
-  setDeleting: (invite: Invite) => void;
-}) {
-  return (
-    <Table<Invite>
-      rowKey="id"
-      dataSource={invites.list}
-      loading={loadingList}
-      locale={{ emptyText: "还没有邀请码" }}
-      pagination={{
-        current: page,
-        pageSize: PAGE_SIZE,
-        total: invites.total,
-        onChange: setPage,
-        showSizeChanger: false,
-        hideOnSinglePage: true,
-      }}
-      size="small"
-      scroll={{ x: "max-content" }}
-      columns={[
-        { title: "邀请码", render: (_, invite) => invite.masked || "#" + invite.id },
-        { title: "已使用", render: (_, invite) => `${invite.uses} / ${invite.maxUses}` },
-        {
-          title: "到期时间",
-          render: (_, invite) => (invite.expiresAt ? new Date(invite.expiresAt).toLocaleString() : "长期有效"),
-        },
-        {
-          title: "状态",
-          render: (_, invite) => (
-            <Tag color={invite.status === "active" ? "green" : undefined}>{INVITE_STATUS[invite.status]}</Tag>
-          ),
-        },
-        {
-          title: "操作",
-          render: (_, invite) => (
-            <Space size={4}>
-              {invite.canCopy ? (
-                <Button
-                  size="small"
-                  type="link"
-                  loading={copying === invite.id}
-                  disabled={copying !== null}
-                  onClick={() => void copyInvite(invite)}
-                >
-                  复制
-                </Button>
-              ) : (
-                invite.status === "active" && <span>旧码</span>
-              )}
-              <Button
-                size="small"
-                type="link"
-                danger
-                onClick={() => {
-                  setDeleting(invite);
-                }}
-              >
-                删除
+        <Flex align="center" justify="space-between" gap={8} wrap>
+          <Typography.Text type="secondary">生成新邀请码</Typography.Text>
+          <Space size={8} wrap>
+            <Select<Expiry>
+              value={expiry}
+              options={EXPIRY_OPTIONS}
+              onChange={setExpiry}
+              style={{ width: 96 }}
+            />
+            <InputNumber
+              min={1}
+              max={1000}
+              precision={0}
+              value={maxUses}
+              onChange={(value) => setMaxUses(value ?? 1)}
+              suffix="次"
+              style={{ width: 96 }}
+            />
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              loading={generating}
+              onClick={() => void generateInvite()}
+            >
+              生成
+            </Button>
+          </Space>
+        </Flex>
+
+        {listError ? (
+          <Alert
+            type="error"
+            title="读取失败"
+            action={
+              <Button size="small" onClick={() => void loadInvites(page)}>
+                重试
               </Button>
-            </Space>
-          ),
-        },
-      ]}
-    />
+            }
+          />
+        ) : (
+          <Table<Invite>
+            rowKey="id"
+            dataSource={invites.list}
+            loading={loadingList}
+            locale={{ emptyText: "暂无邀请码" }}
+            pagination={{
+              current: page,
+              pageSize: PAGE_SIZE,
+              total: invites.total,
+              onChange: setPage,
+              showSizeChanger: false,
+              hideOnSinglePage: true,
+            }}
+            size="small"
+            columns={[
+              {
+                title: "邀请码",
+                render: (_, invite) =>
+                  invite.code ? (
+                    <Space size={4}>
+                      <Typography.Text style={{ fontFamily: "monospace" }}>
+                        {invite.code}
+                      </Typography.Text>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<CopyOutlined />}
+                        aria-label="复制邀请码"
+                        onClick={() => void copyCode(invite.code)}
+                      />
+                    </Space>
+                  ) : (
+                    <Typography.Text type="secondary">-</Typography.Text>
+                  ),
+              },
+              { title: "使用", width: 80, render: (_, invite) => `${invite.uses} / ${invite.maxUses}` },
+              {
+                title: "到期时间",
+                render: (_, invite) =>
+                  invite.expiresAt ? new Date(invite.expiresAt).toLocaleString() : "长期",
+              },
+              {
+                title: "状态",
+                width: 72,
+                render: (_, invite) => (
+                  <Tag color={invite.status === "active" ? "green" : undefined}>
+                    {INVITE_STATUS[invite.status]}
+                  </Tag>
+                ),
+              },
+              {
+                title: "操作",
+                width: 56,
+                align: "center",
+                render: (_, invite) => (
+                  <Popconfirm
+                    title={`删除 #${invite.id}？`}
+                    okText="删除"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => void removeInvite(invite.id)}
+                  >
+                    <Button
+                      size="small"
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      loading={deletingId === invite.id}
+                      aria-label="删除"
+                    />
+                  </Popconfirm>
+                ),
+              },
+            ]}
+          />
+        )}
+      </Flex>
+    </Drawer>
   );
 }

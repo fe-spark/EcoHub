@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert,
   Button,
   Card,
   ConfigProvider,
@@ -356,11 +355,14 @@ export default function SubscribePageView() {
                   <span>TVBox 订阅</span>
                 </Space>
               }
-              extra={readonlyTag}
+              extra={
+                <Space size={8}>
+                  {accountSubscriptions && <Tag color="warning">直连已停用</Tag>}
+                  {readonlyTag}
+                </Space>
+              }
             >
               <Flex vertical gap={8}>
-                {accountSubscriptions && <Alert showIcon type="info" title="专属订阅仅通过本站接口供片"
-                  description="现有直连设置暂时停用，切回站点共享订阅后会恢复。" />}
                 <div className={styles.sectionBlock}>
                   <div className={styles.sectionHeader}>
                     <div className={styles.sectionTitle}>
