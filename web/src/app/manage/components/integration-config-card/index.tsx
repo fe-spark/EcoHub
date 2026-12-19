@@ -16,8 +16,9 @@ import styles from "./style.module.css";
 
 interface IntegrationConfigCardProps<T extends { enabled: boolean }> {
   embedded?: boolean;
-  proxyModule: ProxyModuleType;
+  proxyModule?: ProxyModuleType;
   pageTitle: string;
+  pageDescription?: string;
   cardTitle: string;
   switchTitle: string;
   sectionTitle: string;
@@ -25,8 +26,14 @@ interface IntegrationConfigCardProps<T extends { enabled: boolean }> {
   activeTagColor?: string;
   endpoint: string;
   testEndpoint: string;
+  testDescription?: string;
+  testButtonLabel?: string;
   defaultValues: T;
+  refreshSiteConfig?: boolean;
   normalize: (raw?: Partial<T> | null) => T;
+  onData?: (raw?: (Partial<T> & Record<string, unknown>) | null) => void;
+  buildTestPayload?: (values: T) => Record<string, unknown> | null;
+  renderTestAddon?: (canOperate: boolean) => React.ReactNode;
   renderFields: (form: FormInstance<T>) => React.ReactNode;
 }
 
@@ -35,6 +42,7 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
   embedded = false,
   proxyModule,
   pageTitle,
+  pageDescription,
   cardTitle,
   switchTitle,
   sectionTitle,
@@ -42,8 +50,14 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
   activeTagColor = "processing",
   endpoint,
   testEndpoint,
+  testDescription = "发送测试事件",
+  testButtonLabel = "发送测试",
   defaultValues,
+  refreshSiteConfig: shouldRefreshSiteConfig = true,
   normalize,
+  onData,
+  buildTestPayload,
+  renderTestAddon,
   renderFields,
 }: IntegrationConfigCardProps<T>) {
   const { message } = useAppMessage();
@@ -67,18 +81,21 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
     setLoading(true);
     try {
       const resp = await ApiGet<T>(endpoint);
-      const next = resp.code === 0 && resp.data ? normalize(resp.data) : defaultValues;
+      const rawData = resp.code === 0 ? (resp.data as (Partial<T> & Record<string, unknown>) | null) : null;
+      const next = rawData ? normalize(rawData) : defaultValues;
+      onData?.(rawData);
       form.setFieldsValue(next as never);
       setBaselineState(next);
       setBaseline(next);
     } catch {
+      onData?.(null);
       form.setFieldsValue(defaultValues as never);
       setBaselineState(defaultValues);
       setBaseline(defaultValues);
     } finally {
       setLoading(false);
     }
-  }, [defaultValues, endpoint, form, normalize, setBaseline]);
+  }, [defaultValues, endpoint, form, normalize, onData, setBaseline]);
 
   useEffect(() => {
     void fetchConfig();
@@ -91,11 +108,13 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
       setSaving(true);
       const resp = await ApiPost<T>(endpoint, values);
       if (resp.code === 0) {
-        const saved = normalize(resp.data || values);
+        const rawData = (resp.data || values) as Partial<T> & Record<string, unknown>;
+        const saved = normalize(rawData);
+        onData?.(rawData);
         form.setFieldsValue(saved as never);
         setBaselineState(saved);
         setBaseline(saved);
-        void refreshSiteConfig();
+        if (shouldRefreshSiteConfig) void refreshSiteConfig();
         message.success(resp.msg || "配置已保存");
       } else {
         message.error(resp.msg || "保存失败");
@@ -110,10 +129,12 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
 
   const handleTest = async () => {
     if (!canOperate) return;
+    const values = normalize(form.getFieldsValue(true) as Partial<T>);
+    const payload = buildTestPayload ? buildTestPayload(values) : values;
+    if (payload === null) return;
     setTesting(true);
     try {
-      const values = normalize(form.getFieldsValue(true) as Partial<T>);
-      const resp = await ApiPost(testEndpoint, values);
+      const resp = await ApiPost(testEndpoint, payload);
       if (resp.code === 0) {
         message.success(resp.msg || "测试事件已发送");
       } else {
@@ -128,7 +149,7 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
 
   return (
     <div className={styles.page}>
-      {embedded ? null : <ManagePageHeader title={pageTitle} />}
+      {embedded ? null : <ManagePageHeader title={pageTitle} description={pageDescription} />}
 
       <Card
         className={styles.card}
@@ -159,7 +180,7 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
             onValuesChange={onValuesChange}
           >
             <Flex vertical gap={0} className={styles.contentStack}>
-              <ProxyOutletBanner module={proxyModule} />
+              {proxyModule ? <ProxyOutletBanner module={proxyModule} /> : null}
 
               <div className={styles.masterSwitchBlock}>
                 <Flex align="center" justify="space-between" gap={20}>
@@ -189,17 +210,20 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
                   <Space size={8} align="center">
                     <SendOutlined style={{ color: "var(--ant-color-primary)" }} />
                     <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                      发送测试事件
+                      {testDescription}
                     </Typography.Text>
                   </Space>
-                  <Button
-                    icon={<SendOutlined />}
-                    loading={testing}
-                    disabled={!canOperate}
-                    onClick={() => void handleTest()}
-                  >
-                    发送测试
-                  </Button>
+                  <Flex gap={8} align="center" wrap>
+                    {renderTestAddon?.(canOperate)}
+                    <Button
+                      icon={<SendOutlined />}
+                      loading={testing}
+                      disabled={!canOperate}
+                      onClick={() => void handleTest()}
+                    >
+                      {testButtonLabel}
+                    </Button>
+                  </Flex>
                 </div>
               </div>
             </Flex>

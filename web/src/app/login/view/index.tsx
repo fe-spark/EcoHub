@@ -4,12 +4,13 @@ import { notifyAuthChange } from "@/lib/auth-change";
 import { cleanMailbox } from "@/lib/mailbox";
 
 import { useEffect, useState } from "react";
-import { Alert, Button, Form, Input, Space, Spin } from "antd";
+import { Alert, Button, Flex, Form, Input, Space, Spin } from "antd";
 import {
   GithubOutlined,
   KeyOutlined,
   MailOutlined,
   LockOutlined,
+  SafetyOutlined,
   UserOutlined,
 } from "@ant-design/icons";
 import { useSearchParams } from "next/navigation";
@@ -23,6 +24,7 @@ import styles from "./index.module.less";
 type RegistrationMode = "closed" | "public" | "invite";
 type AuthFields = {
   email?: string;
+  emailCode?: string;
   userName: string;
   password: string;
   confirmPassword?: string;
@@ -36,6 +38,9 @@ export default function LoginPageView({ registration = false }: { registration?:
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState("");
   const [mode, setMode] = useState<RegistrationMode | null>(null);
+  const [emailReady, setEmailReady] = useState<boolean | null>(null);
+  const [sendingCode, setSendingCode] = useState(false);
+  const [countdown, setCountdown] = useState(0);
   const [modeFailed, setModeFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const { message } = useAppMessage();
@@ -49,12 +54,14 @@ export default function LoginPageView({ registration = false }: { registration?:
 
   useEffect(() => {
     const controller = new AbortController();
-    ApiGet<{ registrationMode: RegistrationMode }>("/register/config", undefined, 10000, {
+    ApiGet<{ registrationMode: RegistrationMode; emailReady?: boolean }>("/register/config", undefined, 10000, {
       signal: controller.signal,
     })
       .then((response) => {
-        if (response.code === 0) setMode(response.data.registrationMode);
-        else setModeFailed(true);
+        if (response.code === 0) {
+          setMode(response.data.registrationMode);
+          setEmailReady(response.data.emailReady ?? false);
+        } else setModeFailed(true);
       })
       .catch(() => {
         if (!controller.signal.aborted) setModeFailed(true);
@@ -62,7 +69,43 @@ export default function LoginPageView({ registration = false }: { registration?:
     return () => controller.abort();
   }, [retry]);
 
-  async function submit({ userName, password, inviteCode, email }: AuthFields) {
+  useEffect(() => {
+    if (countdown <= 0) return;
+    const timer = window.setTimeout(() => setCountdown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [countdown]);
+
+  async function sendEmailCode() {
+    if (sendingCode || countdown > 0) return;
+    setFailure("");
+    try {
+      const fieldsToValidate = mode === "invite" ? ["email", "inviteCode"] : ["email"];
+      await form.validateFields(fieldsToValidate as (keyof AuthFields)[]);
+    } catch {
+      return;
+    }
+    const email = String(form.getFieldValue("email") ?? "").trim();
+    const inviteCode = String(form.getFieldValue("inviteCode") ?? "").trim();
+    setSendingCode(true);
+    try {
+      const resp = await ApiPost<{ cooldownSeconds?: number }>("/register/email-code", {
+        email,
+        ...(mode === "invite" ? { inviteCode } : {}),
+      });
+      if (resp.code !== 0) {
+        setFailure(resp.msg || "验证码发送失败，请重试");
+        return;
+      }
+      setCountdown(resp.data?.cooldownSeconds ?? 60);
+      message.success("验证码已发送，请查收邮箱");
+    } catch {
+      setFailure("验证码发送失败，请重试");
+    } finally {
+      setSendingCode(false);
+    }
+  }
+
+  async function submit({ userName, password, inviteCode, email, emailCode }: AuthFields) {
     if (loading) return;
     setFailure("");
     setLoading(true);
@@ -73,7 +116,7 @@ export default function LoginPageView({ registration = false }: { registration?:
       }>(registration ? "/register" : "/login", {
         userName: !registration && /[@＠]/.test(userName) ? cleanMailbox(userName) : userName.trim(),
         password,
-        ...(registration ? { email: email?.trim() } : {}),
+        ...(registration ? { email: email?.trim(), emailCode: emailCode?.trim() } : {}),
         ...(registration && mode === "invite" ? { inviteCode: inviteCode?.trim() } : {}),
       });
       if (response.code !== 0) {
@@ -150,6 +193,9 @@ export default function LoginPageView({ registration = false }: { registration?:
             }}
             className={styles.form}
           >
+            {registration && emailReady === false && (
+              <Alert type="warning" title="站点邮件服务未配置，暂无法注册" showIcon className={styles.alert} />
+            )}
             {failure && <Alert type="error" title={failure} showIcon className={styles.alert} />}
             <Form.Item
               name="userName"
@@ -176,6 +222,24 @@ export default function LoginPageView({ registration = false }: { registration?:
                 classNames={fieldClassNames}
               />
             </Form.Item>
+            {registration && mode === "invite" && (
+              <Form.Item
+                name="inviteCode"
+                className={styles.fieldRow}
+                rules={[{ required: true, whitespace: true, message: "请输入邀请码" }]}
+              >
+                <Input
+                  size="large"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="邀请码"
+                  aria-label="邀请码"
+                  prefix={<KeyOutlined className={styles.fieldIcon} />}
+                  classNames={fieldClassNames}
+                />
+              </Form.Item>
+            )}
             {registration && (
               <Form.Item
                 name="email"
@@ -197,6 +261,38 @@ export default function LoginPageView({ registration = false }: { registration?:
                   classNames={fieldClassNames}
                 />
               </Form.Item>
+            )}
+            {registration && (
+              <Flex gap={8} align="flex-start" className={styles.fieldRow}>
+                <Form.Item
+                  name="emailCode"
+                  style={{ flex: 1, marginBottom: 0 }}
+                  rules={[
+                    { required: true, whitespace: true, message: "请输入邮箱验证码" },
+                    { pattern: /^\d{6}$/, message: "请输入 6 位数字验证码" },
+                  ]}
+                >
+                  <Input
+                    size="large"
+                    placeholder="6 位邮箱验证码"
+                    aria-label="邮箱验证码"
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    maxLength={6}
+                    prefix={<SafetyOutlined className={styles.fieldIcon} />}
+                    classNames={fieldClassNames}
+                  />
+                </Form.Item>
+                <Button
+                  size="large"
+                  loading={sendingCode}
+                  disabled={!interactive || loading || emailReady === false || countdown > 0}
+                  onClick={() => void sendEmailCode()}
+                  style={{ flexShrink: 0, minWidth: 112 }}
+                >
+                  {countdown > 0 ? `${countdown}s 后重试` : "发送验证码"}
+                </Button>
+              </Flex>
             )}
             <Form.Item
               name="password"
@@ -240,25 +336,15 @@ export default function LoginPageView({ registration = false }: { registration?:
                 />
               </Form.Item>
             )}
-            {registration && mode === "invite" && (
-              <Form.Item
-                name="inviteCode"
-                className={styles.fieldRow}
-                rules={[{ required: true, whitespace: true, message: "请输入邀请码" }]}
-              >
-                <Input
-                  size="large"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="邀请码"
-                  aria-label="邀请码"
-                  prefix={<KeyOutlined className={styles.fieldIcon} />}
-                  classNames={fieldClassNames}
-                />
-              </Form.Item>
-            )}
-            <Button type="primary" htmlType="submit" size="large" loading={loading} className={styles.btn} block>
+            <Button
+              type="primary"
+              htmlType="submit"
+              size="large"
+              loading={loading}
+              disabled={registration && emailReady === false}
+              className={styles.btn}
+              block
+            >
               {registration ? "注册并登录" : "登录"}
             </Button>
             {canRegister && (

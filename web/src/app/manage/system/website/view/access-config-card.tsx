@@ -2,6 +2,7 @@
 
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from "react";
 import {
+  Alert,
   Button,
   Card,
   Flex,
@@ -109,16 +110,18 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
     const [regMode, setRegMode] = useState<RegistrationMode | null>(null);
     const [regFetching, setRegFetching] = useState(false);
     const [regLoadError, setRegLoadError] = useState(false);
+    const [emailReady, setEmailReady] = useState<boolean | null>(null);
 
     const loadRegMode = useCallback(async () => {
       if (!isAdmin) return;
       setRegFetching(true);
       setRegLoadError(false);
       try {
-        const resp = await ApiGet<{ registrationMode: RegistrationMode }>("/manage/viewer/settings");
+        const resp = await ApiGet<{ registrationMode: RegistrationMode; emailReady?: boolean }>("/manage/viewer/settings");
         if (resp.code === 0 && resp.data?.registrationMode) {
           setInitialRegMode(resp.data.registrationMode);
           setRegMode(resp.data.registrationMode);
+          setEmailReady(Boolean(resp.data.emailReady));
           return;
         }
         setRegLoadError(true);
@@ -289,22 +292,36 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
             </Flex>
 
             {isAdmin && (
-              <Flex align="center" justify="space-between" gap={12} wrap>
-                <Typography.Text id="registration-mode-label" strong>注册方式</Typography.Text>
-                {regLoadError ? (
-                  <Space size={8}>
-                    <Typography.Text type="danger">加载失败</Typography.Text>
-                    <Button size="small" loading={regFetching} onClick={() => void loadRegMode()}>
-                      重试
-                    </Button>
-                  </Space>
-                ) : (
-                  <Segmented<RegistrationMode>
-                    aria-labelledby="registration-mode-label"
-                    value={regMode ?? "closed"}
-                    options={REGISTRATION_MODE_OPTIONS}
-                    disabled={!regEditable}
-                    onChange={setRegMode}
+              <Flex vertical gap={8}>
+                <Flex align="center" justify="space-between" gap={12} wrap>
+                  <Typography.Text id="registration-mode-label" strong>注册方式</Typography.Text>
+                  {regLoadError ? (
+                    <Space size={8}>
+                      <Typography.Text type="danger">加载失败</Typography.Text>
+                      <Button size="small" loading={regFetching} onClick={() => void loadRegMode()}>
+                        重试
+                      </Button>
+                    </Space>
+                  ) : (
+                    <Segmented<RegistrationMode>
+                      aria-labelledby="registration-mode-label"
+                      value={regMode ?? "closed"}
+                      options={REGISTRATION_MODE_OPTIONS}
+                      disabled={!regEditable}
+                      onChange={setRegMode}
+                    />
+                  )}
+                </Flex>
+                {emailReady === false && (regMode === "invite" || regMode === "public") && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title="尚未配置邮件服务，用户无法完成邮箱验证注册"
+                    action={
+                      <Button size="small" type="link" href="/manage/system/smtp">
+                        去配置
+                      </Button>
+                    }
                   />
                 )}
               </Flex>

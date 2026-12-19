@@ -6,6 +6,7 @@ import (
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/model/dto"
+	"server/internal/repobase"
 )
 
 func (h *UserHandler) RegistrationMode(c *gin.Context) {
@@ -19,7 +20,13 @@ func (h *UserHandler) ViewerSettings(c *gin.Context) {
 		dto.Failed("无法读取注册设置", c)
 		return
 	}
-	dto.Success(settings, "获取成功", c)
+	smtpCfg, smtpErr := repobase.GetSMTPConfig()
+	emailReady := smtpErr == nil && smtpCfg.IsReady()
+	dto.Success(gin.H{
+		"registrationMode":          settings.RegistrationMode,
+		"emailVerificationRequired": true,
+		"emailReady":                emailReady,
+	}, "获取成功", c)
 }
 
 func (h *UserHandler) SaveViewerSettings(c *gin.Context) {

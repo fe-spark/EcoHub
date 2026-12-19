@@ -1,6 +1,8 @@
 package router
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -314,15 +316,37 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 		}
 	}
 	requireSuccess(request(http.MethodPut, "/api/manage/viewer/settings", admin, "", `{"registrationMode":"public"}`))
-	const registration = `{"userName":"public-viewer","email":"public-viewer@example.test","password":"test-password-12"}`
+	if err := repobase.SaveSMTPConfig(model.SMTPConfig{
+		Enabled:   true,
+		Host:      "smtp.example.com",
+		Port:      465,
+		Security:  model.SMTPSecurityTLS,
+		FromEmail: "noreply@example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedEmailCode := func(email, code string) {
+		sum := sha256.Sum256([]byte(code))
+		if err := cache.Set("ecohub:email_code:"+strings.ToLower(strings.TrimSpace(email)), hex.EncodeToString(sum[:])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const registration = `{"userName":"public-viewer","email":"public-viewer@example.test","password":"test-password-12","emailCode":"123456"}`
 	for _, email := range []string{"", "invalid", "张三 <test@example.com>"} {
 		bad := strings.Replace(registration, "public-viewer@example.test", email, 1)
 		if got := request(http.MethodPost, "/api/register", "", "", bad); !strings.Contains(got.Body.String(), "邮箱") {
 			t.Fatalf("invalid email accepted: %s", got.Body)
 		}
 	}
+	if got := request(http.MethodPost, "/api/register", "", "", registration); !strings.Contains(got.Body.String(), "验证码") {
+		t.Fatalf("registration without seeded email code accepted: %s", got.Body)
+	}
+	seedEmailCode("public-viewer@example.test", "123456")
 	res = request(http.MethodPost, "/api/register", "", "", strings.Replace(registration, "@example.test", "＠example。test", 1))
 	requireSuccess(res)
+	if cache.Exists("ecohub:email_code:public-viewer@example.test") {
+		t.Fatal("email code must be cleared after successful registration")
+	}
 	if !strings.Contains(res.Body.String(), `"signedIn":true`) || len(res.Result().Cookies()) == 0 {
 		t.Fatal("public registration should create a session")
 	}
@@ -339,6 +363,7 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	if !strings.Contains(devices.Body.String(), "Example Model · Android · 客户端") || !strings.Contains(devices.Body.String(), `"deviceType":"phone"`) {
 		t.Fatalf("missing client device: %s", devices.Body)
 	}
+	seedEmailCode("public-viewer@example.test", "123456")
 	if got := request(http.MethodPost, "/api/register", "", "", strings.Replace(strings.Replace(registration, "public-viewer", "new-viewer", 1), "public-viewer@example.test", "PUBLIC-VIEWER@EXAMPLE.TEST", 1)); !strings.Contains(got.Body.String(), "邮箱已被") {
 		t.Fatalf("duplicate email: %s", got.Body)
 	}
@@ -347,6 +372,9 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	}
 
 	requireSuccess(request(http.MethodPut, "/api/manage/viewer/settings", admin, "", `{"registrationMode":"invite"}`))
+	if got := request(http.MethodPost, "/api/register/email-code", "", "", `{"email":"invite-check@example.test"}`); !strings.Contains(got.Body.String(), "邀请码") {
+		t.Fatalf("invite mode email-code without invite code accepted: %s", got.Body)
+	}
 	res = request(http.MethodPost, "/api/manage/viewer/invites", admin, "", `{"maxUses":2}`)
 	requireSuccess(res)
 	var invite struct {
@@ -364,7 +392,8 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	if !strings.Contains(res.Body.String(), invite.Data.Code) {
 		t.Fatal("invitation list must return invitation code")
 	}
-	invited := fmt.Sprintf(`{"userName":"invited-viewer","email":"invited-viewer@example.test","password":"test-password-12","inviteCode":%q}`, invite.Data.Code)
+	invited := fmt.Sprintf(`{"userName":"invited-viewer","email":"invited-viewer@example.test","password":"test-password-12","inviteCode":%q,"emailCode":"123456"}`, invite.Data.Code)
+	seedEmailCode("invited-viewer@example.test", "123456")
 	requireSuccess(request(http.MethodPost, "/api/register", "", "", invited))
 	requireSuccess(request(http.MethodDelete, invitePath, admin, "", ""))
 	var count int64
@@ -372,6 +401,7 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 		t.Fatalf("invitation should be physically deleted: count=%d error=%v", count, err)
 	}
 	requireSuccess(request(http.MethodPost, "/api/login", "", "", invited))
+	seedEmailCode("invited-viewer@example.test", "123456")
 	res = request(http.MethodPost, "/api/register", "", "", strings.Replace(invited, "invited-viewer", "other-invited", 1))
 	if strings.Contains(res.Body.String(), `"code":0`) {
 		t.Fatal("a deleted invitation was accepted")

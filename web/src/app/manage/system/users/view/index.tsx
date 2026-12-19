@@ -28,9 +28,11 @@ const registrationSourceLabels: Record<string, string> = {
 interface UsersPageViewProps {
   /** 嵌入系统设置 Tabs 时隐藏独立页头 */
   embedded?: boolean;
+  /** 默认激活的标签页 */
+  initialTab?: "accounts" | "requests";
 }
 
-export default function UsersPageView({ embedded = false }: UsersPageViewProps) {
+export default function UsersPageView({ embedded = false, initialTab = "accounts" }: UsersPageViewProps) {
   const {
     data,
     total,
@@ -68,7 +70,10 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
   } | null>(null);
   const [renewDays, setRenewDays] = useState<7 | 30 | 90 | 0>(30);
   const [renewing, setRenewing] = useState(false);
-  const [activeTab, setActiveTab] = useState<"accounts" | "requests">("accounts");
+  const [activeTab, setActiveTab] = useState<"accounts" | "requests">(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [pendingRequestCount, setPendingRequestCount] = useState(0);
 
   const [isModalOpen, setIsModalOpen] = useState(false);

@@ -72,6 +72,7 @@ func SetupRouter() *gin.Engine {
 	api.POST(`/logout`, middleware.AuthToken(), user.UserHd.Logout)
 
 	api.GET("/register/config", user.UserHd.RegistrationMode)
+	api.POST("/register/email-code", user.UserHd.SendRegisterEmailCode)
 	api.POST("/register", user.UserHd.Register)
 	account := api.Group("/account", middleware.AuthToken(), middleware.PersonalAccountAccess())
 	account.GET("/info", user.UserHd.UserInfo)
@@ -135,6 +136,10 @@ func SetupRouter() *gin.Engine {
 			sysConfig.GET(`/danmaku`, middleware.AdminAccess(), admin.ManageHd.SiteDanmakuConfig)
 			sysConfig.POST(`/danmaku`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteDanmaku)
 			sysConfig.POST(`/danmaku/test`, middleware.AdminAccess(), admin.ManageHd.TestSiteDanmaku)
+
+			sysConfig.GET(`/smtp`, middleware.AdminAccess(), admin.ManageHd.SiteSMTPConfig)
+			sysConfig.POST(`/smtp`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteSMTP)
+			sysConfig.POST(`/smtp/test`, middleware.AdminAccess(), admin.ManageHd.TestSiteSMTP)
 
 			sysConfig.GET(`/tip`, middleware.AdminAccess(), admin.ManageHd.SiteTipConfig)
 			sysConfig.POST(`/tip`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteTip)
