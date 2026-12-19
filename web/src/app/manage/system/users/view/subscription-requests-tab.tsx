@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -74,8 +74,12 @@ export function SubscriptionRequestsTab({
   const [rejectTarget, setRejectTarget] = useState<SubscriptionRequestRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const requestAbortRef = useRef<AbortController | null>(null);
 
   const loadList = useCallback(async () => {
+    requestAbortRef.current?.abort();
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
     setLoading(true);
     setError(false);
     try {
@@ -83,24 +87,36 @@ export function SubscriptionRequestsTab({
         list: SubscriptionRequestRow[];
         total: number;
         pendingCount: number;
-      }>("/manage/viewer/subscription-requests", {
-        status: statusFilter,
-        current: page,
-        pageSize: 20,
-      });
+      }>(
+        "/manage/viewer/subscription-requests",
+        {
+          status: statusFilter,
+          current: page,
+          pageSize: 20,
+        },
+        undefined,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       if (resp.code !== 0) throw new Error(resp.msg);
       setRows(resp.data.list ?? []);
       setTotal(resp.data.total ?? 0);
       onPendingChange?.(resp.data.pendingCount ?? 0);
     } catch {
-      setError(true);
+      if (!controller.signal.aborted) setError(true);
     } finally {
-      setLoading(false);
+      if (requestAbortRef.current === controller) {
+        requestAbortRef.current = null;
+        setLoading(false);
+      }
     }
   }, [statusFilter, page, onPendingChange]);
 
   useEffect(() => {
     void loadList();
+    return () => {
+      requestAbortRef.current?.abort();
+    };
   }, [loadList]);
 
   async function submitApprove() {

@@ -27,6 +27,35 @@ func alignedDayStart(base time.Time, days int) time.Time {
 	return start.AddDate(0, 0, days+1).Truncate(time.Second)
 }
 
+// computeRenewalExpiry 统一续期到期时间计算：未过期则在原到期时间上顺延（保留秒精度），否则按次日零点对齐。
+func computeRenewalExpiry(existingExpiry *time.Time, days int, now time.Time) time.Time {
+	if existingExpiry != nil && existingExpiry.After(now) {
+		return existingExpiry.AddDate(0, 0, days).Truncate(time.Second)
+	}
+	return alignedDayStart(now, days)
+}
+
+func currentReviewerID(c *gin.Context) *uint {
+	claims, _ := httpx.CurrentClaims(c)
+	if claims != nil && claims.UserID > 0 {
+		rid := claims.UserID
+		return &rid
+	}
+	return nil
+}
+
+func approvePendingRequest(tx *gorm.DB, userID uint, reviewerID *uint) error {
+	now := time.Now()
+	return tx.Model(&model.ViewerSubscriptionRequest{}).
+		Where("user_id = ? AND status = ?", userID, model.SubscriptionRequestPending).
+		Updates(map[string]any{
+			"status":        model.SubscriptionRequestApproved,
+			"reject_reason": "",
+			"reviewed_at":   &now,
+			"reviewed_by":   reviewerID,
+		}).Error
+}
+
 func validateReason(raw string, required bool, label string) (string, error) {
 	reason := strings.TrimSpace(raw)
 	if required && reason == "" {
@@ -76,11 +105,15 @@ func (h *UserHandler) SubmitSubscriptionRequest(c *gin.Context) {
 			return errors.New("账号未启用")
 		}
 		var sub model.ViewerSubscription
-		if err := tx.First(&sub, owner.ID).Error; err == nil && sub.ExpiresAt == nil {
+		if err := tx.First(&sub, owner.ID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("无法读取当前订阅")
+		} else if err == nil && sub.ExpiresAt == nil {
 			return errors.New("当前订阅已长期有效，无需申请")
 		}
 		var existing model.ViewerSubscriptionRequest
-		if err := tx.First(&existing, owner.ID).Error; err == nil && existing.Status == model.SubscriptionRequestPending {
+		if err := tx.First(&existing, owner.ID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("无法读取申请记录")
+		} else if err == nil && existing.Status == model.SubscriptionRequestPending {
 			return errors.New("已有待审核的申请，请耐心等待")
 		}
 		row = model.ViewerSubscriptionRequest{
@@ -141,8 +174,9 @@ func (h *UserHandler) SubscriptionRequests(c *gin.Context) {
 		return
 	}
 	var pendingCount int64
-	if err := conn.Model(&model.ViewerSubscriptionRequest{}).
-		Where("status = ?", model.SubscriptionRequestPending).
+	if err := conn.Table(model.TableViewerSubscriptionRequest+" AS r").
+		Joins("JOIN "+model.TableUser+" AS u ON u.id = r.user_id AND u.deleted_at IS NULL").
+		Where("r.status = ?", model.SubscriptionRequestPending).
 		Count(&pendingCount).Error; err != nil {
 		dto.Failed("无法统计待审核数量", c)
 		return
@@ -214,12 +248,7 @@ func (h *UserHandler) ReviewSubscriptionRequest(c *gin.Context) {
 			return
 		}
 	}
-	claims, _ := httpx.CurrentClaims(c)
-	var reviewerID *uint
-	if claims != nil && claims.UserID > 0 {
-		rid := claims.UserID
-		reviewerID = &rid
-	}
+	reviewerID := currentReviewerID(c)
 	now := time.Now()
 	err := db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		owner, err := managedViewer(c, tx, true)
@@ -245,19 +274,19 @@ func (h *UserHandler) ReviewSubscriptionRequest(c *gin.Context) {
 			return errors.New("账号已停用，无法通过申请")
 		}
 		var existing model.ViewerSubscription
-		hasActive := tx.First(&existing, owner.ID).Error == nil && (existing.ExpiresAt == nil || existing.ExpiresAt.After(now))
+		subErr := tx.First(&existing, owner.ID).Error
+		if subErr != nil && !errors.Is(subErr, gorm.ErrRecordNotFound) {
+			return errors.New("无法读取当前订阅")
+		}
+		hasSub := subErr == nil
+		hasActive := hasSub && (existing.ExpiresAt == nil || existing.ExpiresAt.After(now))
+		if hasActive && existing.ExpiresAt == nil {
+			return errors.New("当前订阅已长期有效，无需续期")
+		}
 		var targetExpiry *time.Time
 		if !req.Permanent {
-			base := now
-			if hasActive && existing.ExpiresAt != nil && existing.ExpiresAt.After(now) {
-				base = *existing.ExpiresAt
-				local := base.In(time.Local)
-				t := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), local.Minute(), 0, 0, time.Local).AddDate(0, 0, req.Days)
-				targetExpiry = &t
-			} else {
-				t := alignedDayStart(base, req.Days)
-				targetExpiry = &t
-			}
+			t := computeRenewalExpiry(existing.ExpiresAt, req.Days, now)
+			targetExpiry = &t
 		}
 		if hasActive && subscriptionKey(existing) != "" {
 			if err := tx.Model(&existing).Update("expires_at", targetExpiry).Error; err != nil {

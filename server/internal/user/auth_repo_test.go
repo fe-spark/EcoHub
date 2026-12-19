@@ -97,7 +97,7 @@ func TestAuthRepo_DeviceLimitAndBrowserReplacement(t *testing.T) {
 	db.Rdb = client
 
 	// 1. 设备 A 登录
-	if err := saveUserSession("token-device-a", 10000, "device-a", 2); err != nil {
+	if err := saveDeviceSession("token-device-a", 10000, "device-a", ""); err != nil {
 		t.Fatalf("SaveUserToken A failed: %v", err)
 	}
 	status, err := CheckUserToken(10000, model.UserRoleAdmin, "token-device-a")
@@ -105,13 +105,13 @@ func TestAuthRepo_DeviceLimitAndBrowserReplacement(t *testing.T) {
 		t.Fatalf("CheckUserToken A failed: status=%v err=%v", status, err)
 	}
 
-	if err := saveUserSession("token-device-b", 10000, "device-b", 2); err != nil {
+	if err := saveDeviceSession("token-device-b", 10000, "device-b", ""); err != nil {
 		t.Fatalf("SaveUserToken B failed: %v", err)
 	}
-	if err := saveUserSession("token-device-c", 10000, "device-c", 2); err != nil {
+	if err := saveDeviceSession("token-device-c", 10000, "device-c", ""); err != nil {
 		t.Fatalf("third device should be accepted: %v", err)
 	}
-	if err := saveUserSession("token-device-a-new", 10000, "device-a", 2); err != nil {
+	if err := saveDeviceSession("token-device-a-new", 10000, "device-a", ""); err != nil {
 		t.Fatalf("existing browser should reuse its slot: %v", err)
 	}
 	status, err = CheckUserToken(10000, model.UserRoleAdmin, "token-device-a")

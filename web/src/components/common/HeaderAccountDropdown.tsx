@@ -48,8 +48,11 @@ export function HeaderAccountDropdown({
   useLayoutEffect(() => {
     const host = layer.current;
     if (!host) return;
-    if (open) host.showPopover();
-    else if (host.matches(":popover-open")) host.hidePopover();
+    if (open) {
+      if (!host.matches(":popover-open")) host.showPopover();
+    } else if (host.matches(":popover-open")) {
+      host.hidePopover();
+    }
   }, [open]);
 
   const panel = (

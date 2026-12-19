@@ -188,7 +188,7 @@ function Library({ id, history }: { id: number; history: boolean }) {
         align="center"
         current={page}
         pageSize={pageSize}
-        total={result?.data?.total ?? 0}
+        total={data?.total ?? 0}
         disabled={busy || selection !== null}
         onChange={setPage}
         showSizeChanger={false}

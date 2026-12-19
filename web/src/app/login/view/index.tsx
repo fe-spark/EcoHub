@@ -150,7 +150,7 @@ export default function LoginPageView({ registration = false }: { registration?:
             }}
             className={styles.form}
           >
-            {failure && <Alert type="error" title={failure} showIcon />}
+            {failure && <Alert type="error" title={failure} showIcon className={styles.alert} />}
             <Form.Item
               name="userName"
               className={styles.fieldRow}

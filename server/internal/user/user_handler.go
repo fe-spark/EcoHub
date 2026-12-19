@@ -2,6 +2,7 @@ package user
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -152,7 +153,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 		return
 	}
 	if strings.ContainsAny(u.UserName, "@＠") {
-		u.UserName = cleanMailbox(u.UserName)
+		u.UserName = strings.ToLower(cleanMailbox(u.UserName))
 	}
 	ipKey, ipAcctKey := loginLimiterKeys(c, u.UserName)
 	if !reserveLoginAttempts(ipKey, ipAcctKey) {
@@ -206,6 +207,23 @@ func (h *UserHandler) UserInfo(c *gin.Context) {
 	dto.Success(info, "成功获取用户信息", c)
 }
 
+func validateProfileFields(uid uint, req model.UserUpdatePayload) error {
+	if req.NickName != nil && len([]rune(*req.NickName)) > 64 {
+		return errors.New("昵称最多 64 个字符")
+	}
+	if req.Avatar != nil && *req.Avatar != "" {
+		prefix := "/api/profile-avatar/" + strconv.FormatUint(uint64(uid), 10) + "/"
+		rev := strings.TrimPrefix(*req.Avatar, prefix)
+		if !strings.HasPrefix(*req.Avatar, prefix) || len(rev) != 32 || strings.TrimLeft(rev, "0123456789abcdef") != "" {
+			return errors.New("仅支持使用站内上传的头像或清空头像")
+		}
+	}
+	if req.Email != nil && strings.TrimSpace(*req.Email) == "" {
+		return errInvalidEmail
+	}
+	return nil
+}
+
 // UserProfile 当前登录用户修改个人资料（支持修改密码、昵称、头像、性别、邮箱）
 func (h *UserHandler) UserProfile(c *gin.Context) {
 	uc, ok := httpx.CurrentClaims(c)
@@ -216,6 +234,10 @@ func (h *UserHandler) UserProfile(c *gin.Context) {
 	var req model.UserUpdatePayload
 	if err := c.ShouldBindJSON(&req); err != nil {
 		dto.Failed("参数校验失败!!!", c)
+		return
+	}
+	if err := validateProfileFields(uc.UserID, req); err != nil {
+		dto.Failed(err.Error(), c)
 		return
 	}
 	if err := UserSvc.UpdateProfile(uc.UserID, req); err != nil {
@@ -242,20 +264,8 @@ func (h *UserHandler) ViewerProfile(c *gin.Context) {
 		dto.Failed("资料格式无效", c)
 		return
 	}
-	if req.NickName != nil && len([]rune(*req.NickName)) > 64 {
-		dto.Failed("昵称最多 64 个字符", c)
-		return
-	}
-	if req.Avatar != nil && *req.Avatar != "" {
-		prefix := "/api/profile-avatar/" + strconv.FormatUint(uint64(claims.UserID), 10) + "/"
-		rev := strings.TrimPrefix(*req.Avatar, prefix)
-		if !strings.HasPrefix(*req.Avatar, prefix) || len(rev) != 32 || strings.TrimLeft(rev, "0123456789abcdef") != "" {
-			dto.Failed("仅支持使用站内上传的头像或清空头像", c)
-			return
-		}
-	}
-	if req.Email != nil && strings.TrimSpace(*req.Email) == "" {
-		dto.Failed(errInvalidEmail.Error(), c)
+	if err := validateProfileFields(claims.UserID, req); err != nil {
+		dto.Failed(err.Error(), c)
 		return
 	}
 	profile := model.UserUpdatePayload{Email: req.Email,
@@ -301,7 +311,11 @@ func (h *UserHandler) UserSave(c *gin.Context) {
 	}
 
 	var req model.UserUpdatePayload
-	if err := json.Unmarshal(bodyBytes, &req); err == nil && req.ID > 0 {
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
+		dto.Failed("参数校验失败!!!", c)
+		return
+	}
+	if req.ID > 0 {
 		if err := UserSvc.UpdateUser(uc.UserID, uc.Role, req); err != nil {
 			dto.Failed(err.Error(), c)
 			return

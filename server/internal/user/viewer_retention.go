@@ -59,9 +59,9 @@ func deleteBatches(q *gorm.DB, key string, target any, count *int64) error {
 	}
 }
 
-func trimHistory(tx *gorm.DB, uid uint, limit int, cutoff time.Time) (int64, error) {
+func trimHistory(tx *gorm.DB, uid uint, limit int, cutoff time.Time) (int, int64, error) {
 	if limit == 0 && cutoff.IsZero() {
-		return 0, nil
+		return 0, 0, nil
 	}
 	q := tx.Model(&model.WatchProgress{}).Where("user_id = ?", uid)
 	if !cutoff.IsZero() {
@@ -69,9 +69,10 @@ func trimHistory(tx *gorm.DB, uid uint, limit int, cutoff time.Time) (int64, err
 	}
 	var rows []model.WatchProgress
 	if err := q.Select("mid, revision").Order("updated_at DESC, mid DESC").Offset(limit).Limit(cleanupBatch).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return 0, err
+		return len(rows), 0, err
 	}
-	return deleteUnchangedHistory(tx, uid, rows)
+	deleted, err := deleteUnchangedHistory(tx, uid, rows)
+	return len(rows), deleted, err
 }
 
 func deleteUnchangedHistory(tx *gorm.DB, uid uint, rows []model.WatchProgress) (int64, error) {
@@ -133,18 +134,28 @@ func cleanHistory(conn *gorm.DB, now time.Time) error {
 }
 
 func trimBatches(conn *gorm.DB, uid uint, limit int, cutoff time.Time) error {
+	emptyDeletes := 0
 	for {
-		var n int64
+		var scanned int
+		var deleted int64
 		err := conn.Transaction(func(tx *gorm.DB) error {
 			var err error
-			n, err = trimHistory(tx, uid, limit, cutoff)
+			scanned, deleted, err = trimHistory(tx, uid, limit, cutoff)
 			return err
 		})
 		if err != nil {
 			return err
 		}
-		if n < cleanupBatch {
+		if scanned < cleanupBatch {
 			return nil
+		}
+		if deleted == 0 {
+			emptyDeletes++
+			if emptyDeletes >= 3 {
+				return nil
+			}
+		} else {
+			emptyDeletes = 0
 		}
 	}
 }

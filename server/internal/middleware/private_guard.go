@@ -224,6 +224,21 @@ func HasValidPrivateRequestAuth(c *gin.Context) bool {
 	return uc != nil
 }
 
+func requireAuthenticatedUser(c *gin.Context) {
+	uc, statusCode, msg := resolveAuthenticatedUser(c, true)
+	if uc == nil {
+		data := any(gin.H{"private_access": true})
+		if statusCode == http.StatusServiceUnavailable {
+			data = nil
+		}
+		dto.CustomResult(statusCode, dto.FAILED, data, msg, c)
+		c.Abort()
+		return
+	}
+	setAuthenticatedUser(c, uc)
+	c.Next()
+}
+
 // PrivateAccessGuard 前台登录访问守卫
 // 当后台开启「前台需登录访问」时，前台业务接口必须携带有效登录态。
 func PrivateAccessGuard() gin.HandlerFunc {
@@ -238,18 +253,7 @@ func PrivateAccessGuard() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		uc, statusCode, msg := resolveAuthenticatedUser(c, true)
-		if uc == nil {
-			data := any(gin.H{"private_access": true})
-			if statusCode == http.StatusServiceUnavailable {
-				data = nil
-			}
-			dto.CustomResult(statusCode, dto.FAILED, data, msg, c)
-			c.Abort()
-			return
-		}
-		setAuthenticatedUser(c, uc)
-		c.Next()
+		requireAuthenticatedUser(c)
 	}
 }
 
@@ -284,18 +288,7 @@ func HlsCleanGuard() gin.HandlerFunc {
 				return
 			}
 		}
-		uc, statusCode, msg := resolveAuthenticatedUser(c, true)
-		if uc == nil {
-			data := any(gin.H{"private_access": true})
-			if statusCode == http.StatusServiceUnavailable {
-				data = nil
-			}
-			dto.CustomResult(statusCode, dto.FAILED, data, msg, c)
-			c.Abort()
-			return
-		}
-		setAuthenticatedUser(c, uc)
-		c.Next()
+		requireAuthenticatedUser(c)
 	}
 }
 

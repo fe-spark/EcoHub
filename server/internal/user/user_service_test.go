@@ -1,6 +1,7 @@
 package user
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -435,5 +436,38 @@ func TestUpdateProfile_WhitespacePasswordDoesNotBypassOldPassword(t *testing.T) 
 	}
 	if !UserSvc.VerifyUserPassword(u.ID, newPwd) {
 		t.Fatalf("expected updated password to verify")
+	}
+}
+
+func TestUpdateUser_TransactionFailurePreservesSessions(t *testing.T) {
+	origDB, origRedis := db.Mdb, db.Rdb
+	conn, rClient := setupUserServiceTestDB(t)
+	t.Cleanup(func() { rClient.Close(); db.Mdb, db.Rdb = origDB, origRedis })
+
+	oldPwd := "original-password"
+	u := model.User{
+		UserName: "rollback-owner", Role: model.UserRoleViewer, Salt: "test-salt",
+		Password: utils.PasswordEncrypt(oldPwd, "test-salt"),
+	}
+	if err := conn.Create(&u).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveUserToken("keep-session", u.ID, u.Role); err != nil {
+		t.Fatal(err)
+	}
+	newPwd := "next-password"
+	err := updateUser(conn, u.ID, u.Role, model.UserUpdatePayload{
+		ID:          u.ID,
+		Password:    &newPwd,
+		OldPassword: &oldPwd,
+	}, func(_ *gorm.DB) error {
+		return errors.New("simulated avatar write failure")
+	})
+	if err == nil {
+		t.Fatal("expected error from failing transaction hook")
+	}
+	status, checkErr := CheckUserToken(u.ID, u.Role, "keep-session")
+	if checkErr != nil || status != TokenValid {
+		t.Fatalf("expected existing Redis session preserved on rollback, got status=%v err=%v", status, checkErr)
 	}
 }

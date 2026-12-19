@@ -1,5 +1,5 @@
 // Read dimensions before decoding. Reject malformed or unusually long headers.
-function dimensions(v: DataView): [number, number] {
+export function dimensions(v: DataView): [number, number] {
   const u16 = (i: number) => v.getUint16(i);
   const tag = (i: number) => v.getUint32(i);
   if (tag(0) === 0x89504e47 && tag(12) === 0x49484452) return [tag(16), tag(20)]; // PNG IHDR

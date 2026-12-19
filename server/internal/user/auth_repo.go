@@ -74,10 +74,6 @@ var issueSession = redis.NewScript(pruneDevices + `
 	return 1
 `)
 
-func saveUserSession(token string, userID uint, deviceID string, _ int) error {
-	return saveDeviceSession(token, userID, deviceID, "")
-}
-
 func saveDeviceSession(token string, userID uint, deviceID, label string) error {
 	if db.Rdb == nil || token == "" || userID == 0 {
 		return errors.New("登录状态不可用")

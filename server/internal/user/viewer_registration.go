@@ -190,7 +190,13 @@ func registerViewer(conn *gorm.DB, req registerRequest) (model.User, error) {
 		}
 		u.RegistrationSource = current.RegistrationMode
 		var count int64
-		if err := tx.Model(&model.User{}).Where("user_name = ? OR email = ?", name, name).Count(&count).Error; err != nil {
+		query := tx.Model(&model.User{})
+		if tx.Dialector.Name() == "mysql" {
+			query = query.Where("user_name = ? OR email = ?", name, name)
+		} else {
+			query = query.Where("LOWER(user_name) = LOWER(?) OR LOWER(email) = LOWER(?)", name, name)
+		}
+		if err := query.Count(&count).Error; err != nil {
 			return err
 		}
 		if count != 0 {

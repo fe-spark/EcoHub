@@ -20,13 +20,15 @@ const SHARED_FORMATS: { value: SubscriptionFormat; label: string }[] = [
 
 export function useExpired(expiresAt?: string | null) {
   const [now, setNow] = useState(Date.now);
+  const target = expiresAt ? Date.parse(expiresAt) : NaN;
+  const hasValidTarget = Number.isFinite(target);
   useEffect(() => {
-    if (!expiresAt || now >= Date.parse(expiresAt)) return;
-    const remaining = Date.parse(expiresAt) - Date.now();
+    if (!hasValidTarget || now >= target) return;
+    const remaining = target - Date.now();
     const timer = setTimeout(() => setNow(Date.now()), Math.min(2147483647, Math.max(1, remaining)));
     return () => clearTimeout(timer);
-  }, [expiresAt, now]);
-  return !!expiresAt && Date.parse(expiresAt) <= now;
+  }, [hasValidTarget, target, now]);
+  return hasValidTarget && target <= now;
 }
 
 export function SubscriptionLink({

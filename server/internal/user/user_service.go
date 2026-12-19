@@ -2,6 +2,7 @@ package user
 
 import (
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -343,11 +344,10 @@ func updateUser(conn *gorm.DB, operatorID uint, operatorRole int, req model.User
 				return err
 			}
 		}
-		// Fail closed if session revocation is unavailable, before acquiring any row locks.
-		if passwordChanged || builtinEmailChanged || u.Status == 1 || roleChanged {
-			if err := ClearUserToken(u.ID); err != nil {
-				return err
-			}
+		// Fail closed if Redis is unavailable, before starting the transaction.
+		needRevoke := passwordChanged || builtinEmailChanged || u.Status == 1 || roleChanged
+		if needRevoke && db.Rdb == nil {
+			return errors.New("登录状态不可用")
 		}
 		err := c.Transaction(func(tx *gorm.DB) error {
 			if emailChanged && u.Email != "" {
@@ -381,7 +381,16 @@ func updateUser(conn *gorm.DB, operatorID uint, operatorRole int, req model.User
 			}
 			return nil
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if needRevoke {
+			if revokeErr := ClearUserToken(u.ID); revokeErr != nil {
+				log.Printf("[User] 事务提交后清理用户 %d 会话失败: %v", u.ID, revokeErr)
+				return revokeErr
+			}
+		}
+		return nil
 	})
 }
 

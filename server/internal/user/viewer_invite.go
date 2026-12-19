@@ -36,20 +36,9 @@ func viewerInviteStatus(invite model.ViewerInvite, now time.Time) string {
 }
 
 func cleanInvites(conn *gorm.DB, now time.Time, days int, count *int64) error {
-	var rows []model.ViewerInvite
-	err := conn.Where("invalidated_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", now).FindInBatches(&rows, cleanupBatch, func(tx *gorm.DB, _ int) error {
-		var ids []uint
-		for _, invite := range rows {
-			if viewerInviteStatus(invite, now) != "active" {
-				ids = append(ids, invite.ID)
-			}
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		return tx.Model(&model.ViewerInvite{}).Where("id IN ? AND invalidated_at IS NULL", ids).UpdateColumn("invalidated_at", now).Error
-	}).Error
-	if err != nil {
+	if err := conn.Model(&model.ViewerInvite{}).
+		Where("invalidated_at IS NULL AND (revoked = ? OR uses >= max_uses)", true).
+		UpdateColumn("invalidated_at", now).Error; err != nil {
 		return err
 	}
 	cutoff := now.AddDate(0, 0, -days)

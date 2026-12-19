@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Alert, Button, Flex, Modal, Popconfirm, Segmented, Space, Spin, Tag, Typography } from "antd";
+import dayjs from "dayjs";
 import { ApiDelete, ApiGet, ApiPut } from "@/lib/client-api";
 import { SubscriptionLink, useExpired, type Subscription } from "@/components/common/SubscriptionLink";
 import { useAppMessage } from "@/lib/useAppMessage";
@@ -10,18 +11,23 @@ import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 
 const { Text } = Typography;
 const DAYS = { week: 7, month: 30, quarter: 90 };
-const EXPIRY_OPTIONS: { value: keyof typeof DAYS | "never"; label: string }[] = [
+type ExpiryChoice = keyof typeof DAYS | "never" | "keep";
+const CREATE_EXPIRY_OPTIONS: { value: ExpiryChoice; label: string }[] = [
   { value: "week", label: "7 天" },
   { value: "month", label: "30 天" },
   { value: "quarter", label: "90 天" },
   { value: "never", label: "长期" },
+];
+const ROTATE_EXPIRY_OPTIONS: { value: ExpiryChoice; label: string }[] = [
+  { value: "keep", label: "保留原期限" },
+  ...CREATE_EXPIRY_OPTIONS,
 ];
 
 export function ViewerSubscription({
   user,
   onClose,
 }: {
-  user: { id: number; userName: string; status: number };
+  user: { id: number; userName: string; status: number; isAdmin?: boolean };
   onClose: () => void;
 }) {
   const { config } = useSiteConfig();
@@ -32,18 +38,12 @@ export function ViewerSubscription({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const defaultExpiry: ExpiryChoice = user.isAdmin ? "never" : "month";
   const [error, setError] = useState("");
-  const [expiry, setExpiry] = useState<keyof typeof DAYS | "never">("month");
+  const [expiry, setExpiry] = useState<ExpiryChoice>(defaultExpiry);
+  const [rotateOpen, setRotateOpen] = useState(false);
+  const [rotateExpiry, setRotateExpiry] = useState<ExpiryChoice>("keep");
   const api = `/manage/viewer/subscriptions/${user.id}`;
-
-  function inferExpiry(sub: Subscription | null): keyof typeof DAYS | "never" {
-    if (!sub) return "month";
-    if (!sub.expiresAt) return "never";
-    const diffDays = (Date.parse(sub.expiresAt) - Date.parse(sub.createdAt)) / 86400000;
-    if (diffDays <= 14) return "week";
-    if (diffDays >= 60) return "quarter";
-    return "month";
-  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -54,7 +54,7 @@ export function ViewerSubscription({
         if (controller.signal.aborted) return;
         if (response.code === 0) {
           setSubscription(response.data);
-          setExpiry(inferExpiry(response.data));
+          setExpiry(defaultExpiry);
         } else {
           setError(response.msg);
         }
@@ -66,17 +66,24 @@ export function ViewerSubscription({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [api, reload]);
+  }, [api, reload, defaultExpiry]);
 
-  async function update(action: "issue" | "revoke") {
+  function resolveExpiresAt(choice: ExpiryChoice): string | null {
+    if (choice === "keep") return subscription?.expiresAt ?? null;
+    if (choice === "never") return null;
+    return dayjs().add(DAYS[choice] + 1, "day").startOf("day").toISOString();
+  }
+
+  async function update(action: "issue" | "revoke", choice: ExpiryChoice = expiry) {
     const remove = action === "revoke";
     setBusy(true);
     setError("");
     try {
-      const expiresAt = expiry === "never" ? null : new Date(Date.now() + DAYS[expiry] * 86400000).toISOString();
+      const expiresAt = resolveExpiresAt(choice);
       const result = remove ? await ApiDelete(api) : await ApiPut<Subscription>(api, { expiresAt });
       if (result.code !== 0) throw new Error(result.msg);
       setSubscription(remove ? null : result.data);
+      setRotateOpen(false);
       message.success(remove ? "订阅链接已撤销" : "已生成订阅链接");
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作失败，请重试");
@@ -109,9 +116,15 @@ export function ViewerSubscription({
         </Button>
       </Popconfirm>
       {canEdit && (
-        <Popconfirm title="换新后旧链接立即失效" okText="换新" cancelText="取消" onConfirm={() => update("issue")}>
-          <Button loading={busy}>换新链接</Button>
-        </Popconfirm>
+        <Button
+          loading={busy}
+          onClick={() => {
+            setRotateExpiry(!expired ? "keep" : defaultExpiry);
+            setRotateOpen(true);
+          }}
+        >
+          换新链接
+        </Button>
       )}
     </Flex>
   );
@@ -179,11 +192,33 @@ export function ViewerSubscription({
               <Text type="secondary" style={{ fontSize: 12 }}>
                 有效期
               </Text>
-              <Segmented block value={expiry} onChange={setExpiry} disabled={busy} options={EXPIRY_OPTIONS} />
+              <Segmented<ExpiryChoice> block value={expiry} onChange={setExpiry} disabled={busy} options={CREATE_EXPIRY_OPTIONS} />
             </Flex>
           )
         )}
       </Flex>
+      <Modal
+        open={rotateOpen}
+        centered
+        width={420}
+        title="换新订阅链接"
+        okText="确认换新"
+        cancelText="取消"
+        confirmLoading={busy}
+        onCancel={() => !busy && setRotateOpen(false)}
+        onOk={() => void update("issue", rotateExpiry)}
+      >
+        <Flex vertical gap={12} style={{ paddingTop: 8 }}>
+          <Text type="secondary">换新后旧链接立即失效，请选择新链接有效期：</Text>
+          <Segmented<ExpiryChoice>
+            block
+            value={rotateExpiry}
+            onChange={setRotateExpiry}
+            disabled={busy}
+            options={!expired ? ROTATE_EXPIRY_OPTIONS : CREATE_EXPIRY_OPTIONS}
+          />
+        </Flex>
+      </Modal>
     </Modal>
   );
 }

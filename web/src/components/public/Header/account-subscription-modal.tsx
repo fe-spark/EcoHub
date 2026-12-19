@@ -38,6 +38,7 @@ export function AccountSubscriptionModal({
   const [submitting, setSubmitting] = useState(false);
   const [showRenewForm, setShowRenewForm] = useState(false);
 
+  const isAdmin = Boolean(account.isAdmin);
   const subscription = data?.subscription ?? null;
   const request = data?.request ?? null;
   const subExpired = useExpired(subscription?.expiresAt);
@@ -163,25 +164,25 @@ export function AccountSubscriptionModal({
                 ? `到期于 ${dayjs(subscription.expiresAt).format("YYYY-MM-DD HH:mm")}`
                 : "长期有效"}
             </Typography.Text>
-            {subscription.expiresAt && request?.status !== "pending" && !showRenewForm && (
+            {!isAdmin && subscription.expiresAt && request?.status !== "pending" && !showRenewForm && (
               <Button size="small" onClick={() => setShowRenewForm(true)}>
                 申请续期
               </Button>
             )}
           </Flex>
-          {subscription.expiresAt && request?.status === "pending" && (
+          {!isAdmin && subscription.expiresAt && request?.status === "pending" && (
             <>
               <Divider style={{ margin: "4px 0" }} />
               {renderPendingCard("续期申请待审核")}
             </>
           )}
-          {subscription.expiresAt && request?.status !== "pending" && showRenewForm && (
+          {!isAdmin && subscription.expiresAt && request?.status !== "pending" && showRenewForm && (
             <>
               <Divider style={{ margin: "4px 0" }} />
               {renderRequestForm("提交续期申请")}
             </>
           )}
-          {subscription.expiresAt && request?.status === "rejected" && !showRenewForm && (
+          {!isAdmin && subscription.expiresAt && request?.status === "rejected" && !showRenewForm && (
             <Alert
               type="warning"
               showIcon
@@ -189,6 +190,19 @@ export function AccountSubscriptionModal({
               description={request.rejectReason || undefined}
             />
           )}
+        </Flex>
+      ) : isAdmin ? (
+        <Flex vertical align="center" gap={12} style={{ padding: "12px 0" }}>
+          <Typography.Text type="secondary">
+            {subscription?.requiresReissue
+              ? "无法读取原链接，请前往管理后台重新签发"
+              : subExpired
+                ? "当前订阅链接已过期，请前往管理后台重新签发或续期"
+                : "暂无个人订阅链接，请前往管理后台生成"}
+          </Typography.Text>
+          <Button type="primary" href="/manage/system/users">
+            前往用户账号
+          </Button>
         </Flex>
       ) : request?.status === "pending" ? (
         renderPendingCard("待管理员审核")

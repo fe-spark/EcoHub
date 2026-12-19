@@ -95,6 +95,7 @@ export function AvatarEditor({
       setError("请选择不超过 8 MB 的 JPG、PNG 或 WebP 图片");
       return;
     }
+    loadingFile.current?.abort();
     const task = new AbortController();
     loadingFile.current = task;
     setError("");
@@ -102,7 +103,7 @@ export function AvatarEditor({
     onProcessingChange(true);
     try {
       const image = await avatarBitmap(file, task.signal);
-      if (task.signal.aborted) {
+      if (task.signal.aborted || loadingFile.current !== task) {
         image.close();
         return;
       }
@@ -111,14 +112,14 @@ export function AvatarEditor({
       setZoom(1);
       setRemove(false);
     } catch (err) {
-      if (!task.signal.aborted)
+      if (!task.signal.aborted && loadingFile.current === task)
         setError(
           err instanceof RangeError && err.message === "图片过大"
             ? "图片超过 2500 万像素或单边超过 10000 像素，请缩小后重试"
             : "无法读取图片，请重新选择",
         );
     } finally {
-      if (!task.signal.aborted) {
+      if (loadingFile.current === task) {
         loadingFile.current = null;
         setProcessing(false);
         onProcessingChange(false);
@@ -192,6 +193,10 @@ export function AvatarEditor({
             danger={!bitmap && !remove}
             disabled={processing || disabled}
             onClick={() => {
+              loadingFile.current?.abort();
+              loadingFile.current = null;
+              setProcessing(false);
+              onProcessingChange(false);
               setError("");
               setBitmap(null);
               setRemove(!bitmap && !remove);

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"server/internal/httpx"
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/utils"
@@ -38,10 +39,14 @@ func (h *UserHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 	defer c.Request.MultipartForm.RemoveAll()
-	name := strings.TrimSpace(c.Request.FormValue("nickName"))
-	if utf8.RuneCountInString(name) > 64 {
-		dto.Failed("昵称最多 64 个字符", c)
-		return
+	var namePtr *string
+	if rawName, present := c.GetPostForm("nickName"); present {
+		trimmed := strings.TrimSpace(rawName)
+		if utf8.RuneCountInString(trimmed) > 64 {
+			dto.Failed("昵称最多 64 个字符", c)
+			return
+		}
+		namePtr = &trimmed
 	}
 	uploaded, _, err := c.Request.FormFile("avatar")
 	if err != nil {
@@ -75,7 +80,7 @@ func (h *UserHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 	link := fmt.Sprintf("/api/profile-avatar/%d/%s", uid, revision)
-	profile := model.UserUpdatePayload{ID: uid, NickName: &name, Avatar: &link}
+	profile := model.UserUpdatePayload{ID: uid, NickName: namePtr, Avatar: &link}
 	if email, ok := c.GetPostForm("email"); ok {
 		if strings.TrimSpace(email) == "" {
 			dto.Failed(errInvalidEmail.Error(), c)
@@ -85,7 +90,12 @@ func (h *UserHandler) UploadAvatar(c *gin.Context) {
 		password := c.PostForm("oldPassword")
 		profile.OldPassword = &password
 	}
-	err = updateUser(conn, uid, model.UserRoleViewer, profile, func(tx *gorm.DB) error {
+	claims, _ := httpx.CurrentClaims(c)
+	actorRole := model.UserRoleViewer
+	if claims != nil {
+		actorRole = claims.Role
+	}
+	err = updateUser(conn, uid, actorRole, profile, func(tx *gorm.DB) error {
 		item := model.UserAvatar{UserID: uid, Revision: revision, JPEG: clean.Bytes()}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}},

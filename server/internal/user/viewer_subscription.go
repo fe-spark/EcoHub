@@ -198,16 +198,21 @@ func (h *UserHandler) RenewSubscription(c *gin.Context) {
 		if err := tx.First(&sub, owner.ID).Error; err != nil || sub.ExpiresAt == nil || sub.ExpiresAt.Unix() != req.PreviousExpiry.Unix() {
 			return errors.New("订阅已变化，请刷新")
 		}
+		if subscriptionKey(sub) == "" {
+			return errors.New("无法读取原密钥，请重新签发订阅链接")
+		}
 		var expires *time.Time
 		if !req.Permanent {
-			start := time.Now().Truncate(time.Second)
-			if sub.ExpiresAt.After(start) {
-				start = *sub.ExpiresAt
-			}
-			end := start.AddDate(0, 0, req.Days).Truncate(time.Second)
-			expires = &end
+			t := computeRenewalExpiry(sub.ExpiresAt, req.Days, time.Now())
+			expires = &t
 		}
-		return tx.Model(&sub).Update("expires_at", expires).Error
+		if err := tx.Model(&sub).Update("expires_at", expires).Error; err != nil {
+			return err
+		}
+		if req.Permanent {
+			return approvePendingRequest(tx, owner.ID, currentReviewerID(c))
+		}
+		return nil
 	})
 	if err != nil {
 		dto.Failed(err.Error(), c)
@@ -292,21 +297,7 @@ func (h *UserHandler) IssueViewerSubscription(c *gin.Context) {
 		if createErr != nil {
 			return createErr
 		}
-		claims, _ := httpx.CurrentClaims(c)
-		now := time.Now()
-		var reviewerID *uint
-		if claims != nil && claims.UserID > 0 {
-			rid := claims.UserID
-			reviewerID = &rid
-		}
-		return tx.Model(&model.ViewerSubscriptionRequest{}).
-			Where("user_id = ? AND status = ?", owner.ID, model.SubscriptionRequestPending).
-			Updates(map[string]any{
-				"status":        model.SubscriptionRequestApproved,
-				"reject_reason": "",
-				"reviewed_at":   &now,
-				"reviewed_by":   reviewerID,
-			}).Error
+		return approvePendingRequest(tx, owner.ID, currentReviewerID(c))
 	})
 	if err != nil {
 		dto.Failed(err.Error(), c)

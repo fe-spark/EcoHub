@@ -1,36 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import {
-  Table,
-  Button,
-  Space,
-  Modal,
-  Dropdown,
-  Pagination,
-  Input,
-  Select,
-  Tag,
-  Avatar,
-  Alert,
-  Typography,
-  Segmented,
-  Tabs,
-  Badge,
-} from "antd";
-import {
-  UserOutlined,
-  PlusOutlined,
-  EditOutlined,
-  CrownOutlined,
-  CheckCircleOutlined,
-  StopOutlined,
-  SearchOutlined,
-  ReloadOutlined,
-  LinkOutlined,
-  MoreOutlined,
-  FieldTimeOutlined,
-} from "@ant-design/icons";
+import { Modal, Table, Button, Space, Pagination, Input, Select, Tag, Avatar, Alert, Typography, Segmented, Tabs, Badge } from "antd";
+import { UserOutlined, PlusOutlined, CrownOutlined, CheckCircleOutlined, StopOutlined, SearchOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
@@ -39,6 +11,7 @@ import { useSiteConfig } from "@/components/common/SiteGuard";
 import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 import { useUserList } from "./use-user-list";
 import { SubscriptionRequestsTab } from "./subscription-requests-tab";
+import { AccountActions, RenewSubscriptionModal } from "./account-actions";
 import { Status, Role, type AccountRow, type AccountForm } from "./account-types";
 import { ViewerDevices } from "@/components/common/ViewerDevices";
 import { ViewerSubscription } from "./viewer-subscription";
@@ -86,6 +59,7 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
     id: number;
     userName: string;
     status: number;
+    isAdmin?: boolean;
   } | null>(null);
   const [renewUser, setRenewUser] = useState<{
     id: number;
@@ -190,7 +164,9 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
       warnings.push("禁用会退出全部设备，并永久撤销该账号的订阅链接。");
     const relogin =
       editingUser?.id === currentUser?.id &&
-      (values.password || (editingUser?.builtin && (values.email ?? "") !== (editingUser.email ?? "")));
+      (values.password ||
+        (editingUser?.builtin &&
+          (values.email ?? "").trim().toLowerCase() !== (editingUser.email ?? "").trim().toLowerCase()));
     if (relogin) warnings.push("保存后所有设备都需要重新登录。");
     if (
       warnings.length &&
@@ -513,36 +489,14 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
           }}
         />
       )}
-      <Modal
-        open={renewUser !== null}
-        title={renewUser ? `${renewUser.userName} 订阅续期` : "订阅续期"}
-        width={400}
-        okText="确认续期"
-        cancelText="取消"
-        confirmLoading={renewing}
+      <RenewSubscriptionModal
+        renewUser={renewUser}
+        renewDays={renewDays}
+        renewing={renewing}
+        onChangeDays={setRenewDays}
         onOk={() => void handleRenew()}
-        onCancel={() => !renewing && setRenewUser(null)}
-      >
-        <Space orientation="vertical" size={12} style={{ display: "flex", paddingTop: 6 }}>
-          {renewUser && (
-            <Text type="secondary" style={{ fontSize: 13 }}>
-              当前到期：{new Date(renewUser.expiresAt).toLocaleString()}
-            </Text>
-          )}
-          <Segmented<7 | 30 | 90 | 0>
-            block
-            value={renewDays}
-            disabled={renewing}
-            onChange={setRenewDays}
-            options={[
-              { value: 7, label: "7 天" },
-              { value: 30, label: "30 天" },
-              { value: 90, label: "90 天" },
-              { value: 0, label: "长期" },
-            ]}
-          />
-        </Space>
-      </Modal>
+        onCancel={() => setRenewUser(null)}
+      />
       <UserDrawer
         open={isModalOpen}
         editingUser={editingUser}
@@ -552,61 +506,5 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
         onCancel={() => setIsModalOpen(false)}
       />
     </div>
-  );
-}
-
-function AccountActions({
-  record,
-  current,
-  showSubscription,
-  edit,
-  devices,
-  disable,
-  remove,
-  subscription,
-  renew,
-}: {
-  record: AccountRow;
-  current: AccountRow | null;
-  showSubscription: boolean;
-  edit: () => void;
-  devices: () => void;
-  disable: () => void;
-  remove: () => void;
-  subscription: () => void;
-  renew?: () => void;
-}) {
-  if (!current?.isAdmin || (record.isAdmin && !current.builtin && current.id !== record.id)) return null;
-  const other = !record.builtin && current.id !== record.id;
-  return (
-    <Space size={2}>
-      <Button type="text" size="small" icon={<EditOutlined />} onClick={edit}>
-        编辑
-      </Button>
-      {showSubscription && record.status === Status.Active && (
-        <Button type="text" size="small" icon={<LinkOutlined />} onClick={subscription}>
-          {record.hasSubscription ? "订阅链接" : "生成订阅"}
-        </Button>
-      )}
-      {showSubscription && record.status === Status.Active && record.hasSubscription && renew && (
-        <Button type="text" size="small" icon={<FieldTimeOutlined />} onClick={renew}>
-          续期
-        </Button>
-      )}
-      <Dropdown
-        trigger={["click"]}
-        menu={{
-          items: [
-            { key: "devices", label: "登录设备", onClick: devices },
-            ...(other && record.status === Status.Active
-              ? [{ key: "disable", label: "禁用", onClick: disable }]
-              : []),
-            ...(other ? [{ key: "delete", label: "删除", danger: true, onClick: remove }] : []),
-          ],
-        }}
-      >
-        <Button type="text" size="small" icon={<MoreOutlined />} aria-label="更多操作" />
-      </Dropdown>
-    </Space>
   );
 }

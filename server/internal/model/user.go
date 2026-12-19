@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -185,15 +186,30 @@ func (p *UserUpdatePayload) UnmarshalJSON(data []byte) error {
 	}
 	switch v := rawVal.(type) {
 	case float64:
+		if v < 0 || v != float64(uint64(v)) {
+			return errors.New("无效的用户 ID")
+		}
 		p.ID = uint(v)
 	case int:
+		if v < 0 {
+			return errors.New("无效的用户 ID")
+		}
 		p.ID = uint(v)
 	case int64:
+		if v < 0 {
+			return errors.New("无效的用户 ID")
+		}
 		p.ID = uint(v)
 	case string:
-		if n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64); err == nil {
-			p.ID = uint(n)
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return nil
 		}
+		n, err := strconv.ParseUint(trimmed, 10, 64)
+		if err != nil {
+			return errors.New("无效的用户 ID")
+		}
+		p.ID = uint(n)
 	}
 	return nil
 }
@@ -201,8 +217,8 @@ func (p *UserUpdatePayload) UnmarshalJSON(data []byte) error {
 // UserInfoVo 用户信息返回对象
 type UserInfoVo struct {
 	Id                 uint       `json:"id"`
-	UserName           string     `gorm:"index:,length:191" json:"userName"` // 用户名
-	Email              string     `gorm:"index:,length:191" json:"email"`    // 邮箱
+	UserName           string     `json:"userName"` // 用户名
+	Email              string     `json:"email"`    // 邮箱
 	NickName           string     `json:"nickName"`                          // 昵称
 	Avatar             string     `json:"avatar"`                            // 头像
 	Status             int        `json:"status"`                            // 状态

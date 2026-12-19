@@ -1,6 +1,4 @@
 import type { ViewerAccount } from "./viewer-account";
-import { buildPlayPath } from "./playNavigation";
-import type { HistoryRecord } from "./historyStorage";
 
 export type CloudHistoryItem = {
   id: string;
@@ -53,18 +51,6 @@ export async function accountRequest<T>(
     throw new AccountRequestError(result?.msg || "账号请求失败", response.status, recovery);
   }
   return result.data;
-}
-
-export async function readCloudHistory(account: ViewerAccount): Promise<HistoryRecord[]> {
-  const { list: rows } = await accountRequest<{ list: CloudHistoryItem[] }>(
-    account,
-    "/history?current=1&pageSize=20",
-  );
-  return rows.map((item) => ({
-    ...item,
-    timeStamp: Date.parse(item.updatedAt),
-    link: buildPlayPath(item.id),
-  }));
 }
 
 export function needsRecovery(error: unknown) {

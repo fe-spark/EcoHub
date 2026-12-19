@@ -223,7 +223,7 @@ func saveProgress(conn *gorm.DB, progress *model.WatchProgress, base string) err
 		if err := updateWatchProgress(tx, progress, ""); err != nil {
 			return err
 		}
-		_, err := trimHistory(tx, progress.UserID, defaultHistoryLimit, time.Time{})
+		_, _, err := trimHistory(tx, progress.UserID, defaultHistoryLimit, time.Time{})
 		return err
 	})
 }

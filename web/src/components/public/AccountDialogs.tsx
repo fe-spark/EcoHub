@@ -83,7 +83,7 @@ function ProfileDialog({ account, onClose }: Props) {
         });
       }
       if (needsPassword && changes) {
-        window.location.assign("/login?redirect=" + encodeURIComponent(location.pathname + location.search));
+        window.location.assign("/login?redirect=" + encodeURIComponent(location.pathname + location.search + location.hash));
         return;
       }
       onClose();
@@ -227,6 +227,7 @@ function PasswordDialog({ account, onClose }: Props) {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
   async function changePassword(values: { oldPassword: string; password: string }) {
+    setFailure("");
     setSaving(true);
     try {
       await accountRequest(account, "/profile", { method: "POST", body: JSON.stringify(values) });

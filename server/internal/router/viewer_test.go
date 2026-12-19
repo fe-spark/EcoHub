@@ -448,4 +448,19 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	if renewedParsed.Data.Subscription.ExpiresAt == nil || !renewedParsed.Data.Subscription.ExpiresAt.After(firstExpiry.Add(6*24*time.Hour)) {
 		t.Fatalf("expected expiry extended by 7 days from %v, got %v", firstExpiry, renewedParsed.Data.Subscription.ExpiresAt)
 	}
+	// 管理员先设为永久后，旧 pending 申请应自动结案且保持长期有效
+	requireSuccess(request(http.MethodPost, "/api/account/subscription/request", selfViewer, "", `{"reason":"再续期"}`))
+	requireSuccess(request(http.MethodPost, "/api/manage/viewer/subscriptions/205/renew", admin, "", fmt.Sprintf(`{"permanent":true,"previousExpiry":%q}`, renewedParsed.Data.Subscription.ExpiresAt.Format(time.RFC3339))))
+	if got := request(http.MethodPost, "/api/manage/viewer/subscription-requests/205/review", admin, "", `{"action":"approve","days":30}`); strings.Contains(got.Body.String(), `"code":0`) {
+		t.Fatalf("stale pending request should already be closed after permanent renewal: %s", got.Body)
+	}
+	// 后台资料修改接口同样校验昵称长度与头像 URL
+	if got := request(http.MethodPost, "/api/manage/user/profile", admin, "", `{"avatar":"javascript:alert(1)"}`); strings.Contains(got.Body.String(), `"code":0`) {
+		t.Fatalf("admin profile must reject external/javascript avatar: %s", got.Body)
+	}
+	if got := request(http.MethodPost, "/api/manage/user/profile", admin, "", fmt.Sprintf(`{"nickName":%q}`, strings.Repeat("a", 65))); strings.Contains(got.Body.String(), `"code":0`) {
+		t.Fatalf("admin profile must reject overlong nickName: %s", got.Body)
+	}
+	// 登录支持大写邮箱（与注册转小写对齐）
+	requireSuccess(request(http.MethodPost, "/api/login", "", "", `{"userName":"INVITED-VIEWER@EXAMPLE.TEST","password":"test-password-12"}`))
 }

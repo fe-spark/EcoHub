@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"server/internal/config"
 	"testing"
 )
@@ -94,5 +95,18 @@ func TestUserCanWrite(t *testing.T) {
 	}
 	if UserCanWrite(UserRoleVisitor) {
 		t.Fatalf("UserCanWrite(UserRoleVisitor) should be false")
+	}
+}
+
+func TestUserUpdatePayload_RejectsInvalidID(t *testing.T) {
+	for _, raw := range []string{`{"id":"abc"}`, `{"id":-1}`, `{"id":1.5}`} {
+		var p UserUpdatePayload
+		if err := json.Unmarshal([]byte(raw), &p); err == nil {
+			t.Fatalf("expected error for %s, got nil (id=%d)", raw, p.ID)
+		}
+	}
+	var valid UserUpdatePayload
+	if err := json.Unmarshal([]byte(`{"id":"10002"}`), &valid); err != nil || valid.ID != 10002 {
+		t.Fatalf("expected valid string id 10002, got %d err=%v", valid.ID, err)
 	}
 }

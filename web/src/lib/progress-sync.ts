@@ -46,7 +46,10 @@ export function createProgressSync(
       if (force && state.latest) state.queued = true;
       return;
     }
-    if (!force && Date.now() < state.retryAt) return;
+    if (!force && Date.now() < state.retryAt) {
+      if (state.latest && state.revision !== undefined) preserveDraft(state.latest, state.revision);
+      return;
+    }
     if (!state.accountID || !state.latest || (state.phase !== "ready" && state.phase !== "review-pending")) return;
     const account = { id: state.accountID };
     const film = encodeURIComponent(state.mid);
@@ -164,6 +167,7 @@ export function createProgressSync(
     if (prev && !changed && prev.currentTime === currentTime && prev.duration === duration) return;
     state.last = state.latest = { sourceId, episodeIndex, episode, currentTime, duration };
     if (changed) {
+      if (state.revision !== undefined) preserveDraft(state.latest, state.revision);
       void flush(true);
       return;
     }
