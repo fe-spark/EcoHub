@@ -69,7 +69,7 @@ func (s *UserService) loginOnDevice(account, password, deviceID, label string) (
 			return err
 		}
 		if err := saveDeviceSession(token, current.ID, deviceID, label); err != nil {
-			// The account lock still serializes logins. A failed session must not count as a login.
+			// A failed session must not count as a login. Salt/password re-hash is equivalent to the same password and stays safe.
 			if restoreErr := tx.Model(&model.User{}).Where("id = ?", current.ID).UpdateColumn("last_login_at", previousLogin).Error; restoreErr != nil {
 				return errors.Join(err, restoreErr)
 			}
@@ -423,6 +423,5 @@ func buildUserInfoVo(u model.User) model.UserInfoVo {
 		CreatedAt:          u.CreatedAt,
 		LastLoginAt:        u.LastLoginAt,
 		RegistrationSource: u.RegistrationSource,
-		DeviceLimit:        u.DeviceLimit,
 	}
 }

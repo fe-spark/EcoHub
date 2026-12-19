@@ -145,7 +145,7 @@ type User struct {
 	Role               int        `json:"role"`                                // 角色
 	InviteID           *uint      `json:"-"`
 	RegistrationSource string     `gorm:"size:12;not null;default:legacy" json:"-"`
-	DeviceLimit        int        `gorm:"not null;default:4" json:"deviceLimit"`
+	DeviceLimit        int        `gorm:"not null;default:4" json:"deviceLimit"` // 仅保留旧表列；运行时统一使用 MaxDeviceLimit
 	LastLoginAt        *time.Time `json:"-"`
 	Reserve1           string     `json:"reserve1"` // 预留字段 3
 	Reserve2           string     `json:"reserve2"` // 预留字段 2
@@ -165,7 +165,6 @@ type UserUpdatePayload struct {
 	Avatar      *string `json:"avatar"`
 	Status      *int    `json:"status"`
 	Role        *int    `json:"role"`
-	DeviceLimit *int    `json:"deviceLimit"`
 }
 
 func (p *UserUpdatePayload) UnmarshalJSON(data []byte) error {
@@ -214,7 +213,6 @@ type UserInfoVo struct {
 	Role               int        `json:"role"`                              // 角色值
 	InviteID           *uint      `json:"inviteId,omitempty"`
 	RegistrationSource string     `json:"registrationSource"`
-	DeviceLimit        int        `json:"deviceLimit"`
 	CreatedAt             time.Time  `json:"createdAt"`
 	LastLoginAt           *time.Time `json:"lastLoginAt,omitempty"`
 	HasSubscription       bool       `json:"hasSubscription"`

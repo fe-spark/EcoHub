@@ -96,7 +96,11 @@ func validAccountPassword(password string) bool {
 }
 
 func lockViewerSettings(tx *gorm.DB) (model.ViewerSettings, error) {
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.ViewerSettings{
+	// Use DO UPDATE id=id instead of INSERT IGNORE + FOR UPDATE to avoid InnoDB S->X / gap-lock deadlocks.
+	if err := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(map[string]any{"id": gorm.Expr("id")}),
+	}).Create(&model.ViewerSettings{
 		ID: 1, RegistrationMode: registrationClosed,
 	}).Error; err != nil {
 		return model.ViewerSettings{}, err

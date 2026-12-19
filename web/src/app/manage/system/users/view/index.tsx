@@ -320,12 +320,16 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
               okText: "禁用",
               cancelText: "取消",
               onOk: async () => {
-                const response = await ApiPost("/manage/user/save", { id: record.id, status: 1 });
-                if (response.code) {
-                  message.error(response.msg);
-                  return;
+                try {
+                  const response = await ApiPost("/manage/user/save", { id: record.id, status: 1 });
+                  if (response.code) {
+                    message.error(response.msg);
+                    return;
+                  }
+                  void fetchData();
+                } catch {
+                  message.error("账号禁用失败，请重试");
                 }
-                void fetchData();
               },
             })
           }

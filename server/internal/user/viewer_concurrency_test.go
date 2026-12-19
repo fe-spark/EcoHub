@@ -86,7 +86,7 @@ func TestValidCredentialsOnlyRefundOwnIPAttempt(t *testing.T) {
 
 func TestLoginDatabaseFailurePreservesPreviousDevice(t *testing.T) {
 	conn := retentionDB(t)
-	u := model.User{UserName: "device-test", Salt: "legacy", Password: utils.PasswordEncrypt("password-123", "legacy"), Role: model.UserRoleViewer, DeviceLimit: 1}
+	u := model.User{UserName: "device-test", Salt: "legacy", Password: utils.PasswordEncrypt("password-123", "legacy"), Role: model.UserRoleViewer}
 	if err := conn.Create(&u).Error; err != nil {
 		t.Fatal(err)
 	}
