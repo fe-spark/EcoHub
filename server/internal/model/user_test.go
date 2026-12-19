@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"server/internal/config"
 	"testing"
 )
@@ -47,8 +48,8 @@ func TestCheckUserUpdateStatus(t *testing.T) {
 	if msg := CheckUserUpdate(10002, normalRole, 10003, "other", normalRole, enabled, nil, nil); msg != "权限不足，仅可修改本人账号信息" {
 		t.Fatalf("normal user editing others = %q", msg)
 	}
-	visitor := UserRoleVisitor
-	if msg := CheckUserUpdate(10001, adminRole, config.UserIdInitialVal, "admin", adminRole, enabled, &visitor, nil); msg != "内置账号不可修改角色" {
+	viewer := UserRoleViewer
+	if msg := CheckUserUpdate(10001, adminRole, config.UserIdInitialVal, "admin", adminRole, enabled, &viewer, nil); msg != "内置账号不可修改角色" {
 		t.Fatalf("builtin role change = %q", msg)
 	}
 }
@@ -76,7 +77,7 @@ func TestCheckUserDelete(t *testing.T) {
 
 func TestClampNewUser(t *testing.T) {
 	role, status := ClampNewUser(false, UserRoleAdmin, 1)
-	if role != UserRoleNormal || status != 0 {
+	if role != UserRoleViewer || status != 0 {
 		t.Fatalf("non-admin create = %d/%d", role, status)
 	}
 	role, status = ClampNewUser(true, UserRoleVisitor, 1)
@@ -89,22 +90,23 @@ func TestUserCanWrite(t *testing.T) {
 	if !UserCanWrite(UserRoleAdmin) {
 		t.Fatalf("UserCanWrite(UserRoleAdmin) should be true")
 	}
-	if !UserCanWrite(UserRoleNormal) {
-		t.Fatalf("UserCanWrite(UserRoleNormal) should be true")
+	if UserCanWrite(UserRoleNormal) {
+		t.Fatalf("legacy roles no longer have write access")
 	}
 	if UserCanWrite(UserRoleVisitor) {
 		t.Fatalf("UserCanWrite(UserRoleVisitor) should be false")
 	}
 }
 
-func TestUserAllowsMultiLogin(t *testing.T) {
-	if UserAllowsMultiLogin(UserRoleAdmin) {
-		t.Fatalf("UserAllowsMultiLogin(UserRoleAdmin) should be false")
+func TestUserUpdatePayload_RejectsInvalidID(t *testing.T) {
+	for _, raw := range []string{`{"id":"abc"}`, `{"id":-1}`, `{"id":1.5}`} {
+		var p UserUpdatePayload
+		if err := json.Unmarshal([]byte(raw), &p); err == nil {
+			t.Fatalf("expected error for %s, got nil (id=%d)", raw, p.ID)
+		}
 	}
-	if UserAllowsMultiLogin(UserRoleNormal) {
-		t.Fatalf("UserAllowsMultiLogin(UserRoleNormal) should be false")
-	}
-	if !UserAllowsMultiLogin(UserRoleVisitor) {
-		t.Fatalf("UserAllowsMultiLogin(UserRoleVisitor) should be true")
+	var valid UserUpdatePayload
+	if err := json.Unmarshal([]byte(`{"id":"10002"}`), &valid); err != nil || valid.ID != 10002 {
+		t.Fatalf("expected valid string id 10002, got %d err=%v", valid.ID, err)
 	}
 }

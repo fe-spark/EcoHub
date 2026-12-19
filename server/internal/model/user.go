@@ -2,8 +2,10 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"server/internal/config"
 
@@ -14,12 +16,24 @@ const (
 	UserRoleNormal = iota
 	UserRoleAdmin
 	UserRoleVisitor
+	UserRoleViewer
+)
+
+const (
+	DefaultDeviceLimit       = 4
+	MaxDeviceLimit           = 32
+	RegistrationSourceLegacy = "legacy"
+	RegistrationSourceAdmin  = "admin"
+	RegistrationSourcePublic = "public"
+	RegistrationSourceInvite = "invite"
 )
 
 func GetUserRoleName(role int) string {
 	switch role {
 	case UserRoleAdmin:
-		return "超级用户"
+		return "管理员"
+	case UserRoleViewer:
+		return "普通用户"
 	case UserRoleVisitor:
 		return "访客"
 	default:
@@ -36,12 +50,7 @@ func IsVisitorRole(role int) bool {
 }
 
 func UserCanWrite(role int) bool {
-	return !IsVisitorRole(role)
-}
-
-// UserAllowsMultiLogin 访客账号允许多个设备同时登录且互不顶替。
-func UserAllowsMultiLogin(role int) bool {
-	return IsVisitorRole(role)
+	return role == UserRoleAdmin
 }
 
 func IsAdmin(userID uint, role int) bool {
@@ -56,10 +65,10 @@ func IsBuiltinAccount(id uint, _ string) bool {
 // ClampNewUser 非超级管理员只能创建启用中的普通用户。
 func ClampNewUser(operatorIsAdmin bool, role, status int) (int, int) {
 	if !operatorIsAdmin {
-		return UserRoleNormal, 0
+		return UserRoleViewer, 0
 	}
-	if role != UserRoleAdmin && role != UserRoleVisitor && role != UserRoleNormal {
-		role = UserRoleNormal
+	if role != UserRoleAdmin && role != UserRoleVisitor {
+		role = UserRoleViewer
 	}
 	if status != 0 && status != 1 {
 		status = 0
@@ -87,7 +96,7 @@ func CheckUserUpdate(operatorID uint, operatorRole int, targetID uint, targetNam
 		}
 	}
 	if roleChanged {
-		if *nextRole != UserRoleAdmin && *nextRole != UserRoleVisitor && *nextRole != UserRoleNormal {
+		if *nextRole != UserRoleAdmin && *nextRole != UserRoleVisitor && *nextRole != UserRoleViewer {
 			return "无效的用户角色"
 		}
 		if IsBuiltinAccount(targetID, targetName) {
@@ -127,18 +136,21 @@ func CheckUserDelete(operatorID uint, operatorRole int, targetID uint, _ string)
 
 type User struct {
 	gorm.Model
-	UserName string `json:"userName"` // 用户名
-	Password string `json:"password"` // 密码
-	Salt     string `json:"salt"`     // 盐值
-	Email    string `json:"email"`    // 邮箱
-	Gender   int    `json:"gender"`   // 性别
-	NickName string `json:"nickName"` // 昵称
-	Avatar   string `json:"avatar"`   // 头像
-	Status   int    `json:"status"`   // 状态
-	Role     int    `json:"role"`     // 角色
-	Reserve1 string `json:"reserve1"` // 预留字段 3
-	Reserve2 string `json:"reserve2"` // 预留字段 2
-	Reserve3 string `json:"reserve3"` // 预留字段 1
+	UserName           string     `gorm:"index:,length:191" json:"userName"`   // 用户名
+	Password           string     `json:"password"`                            // 密码
+	Salt               string     `json:"salt"`                                // 盐值
+	Email              string     `gorm:"index:,length:191" json:"email"`      // 邮箱
+	NickName           string     `json:"nickName"`                            // 昵称
+	Avatar             string     `json:"avatar"`                              // 头像
+	Status             int        `gorm:"index:idx_user_status" json:"status"` // 状态
+	Role               int        `json:"role"`                                // 角色
+	InviteID           *uint      `json:"-"`
+	RegistrationSource string     `gorm:"size:12;not null;default:legacy" json:"-"`
+	DeviceLimit        int        `gorm:"not null;default:4" json:"deviceLimit"` // 仅保留旧表列；运行时统一使用 MaxDeviceLimit
+	LastLoginAt        *time.Time `json:"-"`
+	Reserve1           string     `json:"reserve1"` // 预留字段 3
+	Reserve2           string     `json:"reserve2"` // 预留字段 2
+	Reserve3           string     `json:"reserve3"` // 预留字段 1
 }
 
 func (User) TableName() string {
@@ -150,7 +162,6 @@ type UserUpdatePayload struct {
 	Password    *string `json:"password"`
 	OldPassword *string `json:"oldPassword,omitempty"`
 	Email       *string `json:"email"`
-	Gender      *int    `json:"gender"`
 	NickName    *string `json:"nickName"`
 	Avatar      *string `json:"avatar"`
 	Status      *int    `json:"status"`
@@ -175,32 +186,52 @@ func (p *UserUpdatePayload) UnmarshalJSON(data []byte) error {
 	}
 	switch v := rawVal.(type) {
 	case float64:
+		if v < 0 || v != float64(uint64(v)) {
+			return errors.New("无效的用户 ID")
+		}
 		p.ID = uint(v)
 	case int:
+		if v < 0 {
+			return errors.New("无效的用户 ID")
+		}
 		p.ID = uint(v)
 	case int64:
+		if v < 0 {
+			return errors.New("无效的用户 ID")
+		}
 		p.ID = uint(v)
 	case string:
-		if n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64); err == nil {
-			p.ID = uint(n)
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return nil
 		}
+		n, err := strconv.ParseUint(trimmed, 10, 64)
+		if err != nil {
+			return errors.New("无效的用户 ID")
+		}
+		p.ID = uint(n)
 	}
 	return nil
 }
 
 // UserInfoVo 用户信息返回对象
 type UserInfoVo struct {
-	Id        uint   `json:"id"`
-	UserName  string `json:"userName"`  // 用户名
-	Email     string `json:"email"`     // 邮箱
-	Gender    int    `json:"gender"`    // 性别
-	NickName  string `json:"nickName"`  // 昵称
-	Avatar    string `json:"avatar"`    // 头像
-	Status    int    `json:"status"`    // 状态
-	IsAdmin   bool   `json:"isAdmin"`   // 是否为超级管理员
-	IsVisitor bool   `json:"isVisitor"` // 是否为访客只读用户
-	CanWrite  bool   `json:"canWrite"`  // 是否允许写操作
-	Builtin   bool   `json:"builtin"`   // 内置账号，不可改角色、状态，也不可删除
-	Role      int    `json:"role"`      // 角色值
-	RoleName  string `json:"roleName"`  // 角色名称
+	Id                 uint       `json:"id"`
+	UserName           string     `json:"userName"` // 用户名
+	Email              string     `json:"email"`    // 邮箱
+	NickName           string     `json:"nickName"`                          // 昵称
+	Avatar             string     `json:"avatar"`                            // 头像
+	Status             int        `json:"status"`                            // 状态
+	IsAdmin            bool       `json:"isAdmin"`                           // 是否为超级管理员
+	IsVisitor          bool       `json:"isVisitor"`                         // 是否为访客只读用户
+	CanWrite           bool       `json:"canWrite"`                          // 是否允许写操作
+	Builtin            bool       `json:"builtin"`                           // 内置账号，不可改角色、状态，也不可删除
+	Role               int        `json:"role"`                              // 角色值
+	InviteID           *uint      `json:"inviteId,omitempty"`
+	RegistrationSource string     `json:"registrationSource"`
+	CreatedAt             time.Time  `json:"createdAt"`
+	LastLoginAt           *time.Time `json:"lastLoginAt,omitempty"`
+	HasSubscription       bool       `json:"hasSubscription"`
+	SubscriptionExpiresAt *time.Time `json:"subscriptionExpiresAt,omitempty"`
+	RoleName              string     `json:"roleName"` // 角色名称
 }

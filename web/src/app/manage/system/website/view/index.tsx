@@ -1,7 +1,6 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert } from "antd";
 import {
   BellOutlined,
   HeartOutlined,
@@ -234,6 +233,10 @@ function SiteConfigBody({ embedded = false }: SiteConfigPageViewProps) {
     }
   };
 
+  if (!isAdmin) {
+    return null;
+  }
+
   return (
     <div className={styles.page}>
       {embedded ? null : (
@@ -244,14 +247,6 @@ function SiteConfigBody({ embedded = false }: SiteConfigPageViewProps) {
         />
       )}
 
-      {!isAdmin && (
-        <Alert
-          type="info"
-          showIcon
-          message="当前为只读查看模式，修改网站配置与运维选项需超级管理员权限"
-          style={{ marginBottom: 16 }}
-        />
-      )}
       <div className={styles.tabBar} role="tablist" aria-label="网站配置分类">
         {WEBSITE_TABS.map((tab) => {
           const active = currentTab === tab.key;

@@ -96,7 +96,8 @@
     color: var(--public-text-1);
   }
 
-  &.active {
+  &.active,
+  &[aria-pressed="true"] {
     color: #fa8c16;
     border-color: rgba(250, 140, 22, 0.35);
     background: rgba(250, 140, 22, 0.1);
@@ -111,6 +112,7 @@
 
 @media (max-width: 768px) {
   .actionBar {
+    flex-wrap: wrap;
     min-height: 48px;
     padding: 8px var(--public-safe-gutter, 16px);
     margin-inline: calc(var(--public-safe-gutter, 16px) * -1);
@@ -136,5 +138,10 @@
     height: 34px;
     padding: 0 12px;
     font-size: 12px;
+  }
+
+  .controls {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
   }
 }

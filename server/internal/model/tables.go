@@ -55,7 +55,14 @@ const (
 
 // AllModels 系统所有持久化数据模型（单一事实来源，供 AutoMigrate 按当前模型建表）
 var AllModels = []any{
+	&UserAvatar{},
 	&User{},
+	&ViewerSettings{},
+	&ViewerInvite{},
+	&ViewerSubscription{},
+	&ViewerSubscriptionRequest{},
+	&WatchProgress{},
+	&Favorite{},
 	&FilmIndex{},
 	&FilmNameFTS{},
 	&FilmNameFTSState{},

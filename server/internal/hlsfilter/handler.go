@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"server/internal/infra/syslog"
+	"server/internal/middleware"
 	"server/internal/repobase"
 	"server/internal/utils"
 
@@ -257,8 +258,8 @@ func (h *Handler) Clean(c *gin.Context) {
 	}
 
 	body := entry.content
+	provideKey := middleware.AuthorizedProvideAccess(c).Key
 	if entry.isMaster {
-		provideKey := strings.TrimSpace(c.Query("key"))
 		body = RewriteMasterPlaylist(entry.content, entry.finalURL, func(subURL string) string {
 			q := url.Values{}
 			q.Set("u", subURL)
@@ -272,7 +273,9 @@ func (h *Handler) Clean(c *gin.Context) {
 	if entry.removedCount > 0 {
 		c.Header("X-AdFilter-Removed", fmt.Sprintf("%d,%.1f", entry.removedCount, entry.removedDuration))
 	}
-	if entry.cacheable {
+	if provideKey != "" || strings.Contains(strings.ToLower(c.Writer.Header().Get("Cache-Control")), "no-store") {
+		c.Header("Cache-Control", "private, no-store")
+	} else if entry.cacheable {
 		c.Header("Cache-Control", "private, max-age=60")
 	} else {
 		c.Header("Cache-Control", "no-store")

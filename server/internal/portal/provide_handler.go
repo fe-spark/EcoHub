@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"server/internal/middleware"
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/utils"
@@ -204,14 +205,6 @@ func prefixDetailPics(list []model.FilmDetail, baseURL string) []model.FilmDetai
 	return cloned
 }
 
-func extractProvideKey(c *gin.Context) string {
-	key := strings.TrimSpace(c.Query("key"))
-	if key == "" {
-		key = strings.TrimSpace(c.GetHeader("X-Provide-Key"))
-	}
-	return key
-}
-
 // HandleProvideConfig 提供给 TVBox/影视仓 的一键网络配置 (config.json)。
 // 对应端点：GET /api/provide/tvbox
 // 注意：EcoHub 官方原生客户端（OHOS / Android）请走专属软件源端点 HandleProvideApp (/api/provide/app)。
@@ -221,7 +214,8 @@ func (h *ProvideHandler) HandleProvideConfig(c *gin.Context) {
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
 		return
 	}
-	cfg, err := ProvideSvc.GetTVBoxConfig(baseURL, extractProvideKey(c))
+	access := middleware.AuthorizedProvideAccess(c)
+	cfg, err := ProvideSvc.buildTVBoxConfig(baseURL, access.Key, access.Mode)
 	if err != nil {
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
 		return
@@ -236,7 +230,7 @@ func (h *ProvideHandler) HandleProvideApp(c *gin.Context) {
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
 		return
 	}
-	res, err := ProvideSvc.GetAppSourceConfig(baseURL, extractProvideKey(c))
+	res, err := ProvideSvc.buildAppSourceConfig(baseURL, middleware.AuthorizedProvideAccess(c).Key)
 	if err != nil {
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
 		return

@@ -1,0 +1,219 @@
+.modalMask {
+  background-color: rgba(0, 0, 0, 0.65) !important;
+  backdrop-filter: blur(6px) !important;
+  -webkit-backdrop-filter: blur(6px) !important;
+}
+
+.modalWrapper {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 16px;
+  box-sizing: border-box;
+
+  &::before {
+    display: none !important;
+  }
+}
+
+.modal {
+  margin: auto !important;
+  max-width: calc(100vw - 32px) !important;
+}
+
+.modalContainer {
+  padding: 0 !important;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--ant-color-bg-elevated) !important;
+  border: 1px solid var(--public-border-2, var(--ant-color-border-secondary));
+  box-shadow: var(--public-shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.55));
+}
+
+.modalBody {
+  padding: 0 !important;
+}
+
+.shell {
+  padding: 20px 22px 20px;
+
+  @media (max-width: 576px) {
+    padding: 16px;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--public-border-1, var(--ant-color-split));
+}
+
+.headLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.headRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.iconBadge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--primary-color, #fa8c16) 14%, transparent);
+  color: var(--primary-color, #fa8c16);
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--public-text-1, var(--ant-color-text));
+  line-height: 1.3;
+}
+
+.countPill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--public-text-3, var(--ant-color-text-secondary));
+  background: var(--public-surface-3, var(--ant-color-fill-tertiary));
+  white-space: nowrap;
+}
+
+.closeBtn {
+  color: var(--public-text-3, var(--ant-color-text-secondary));
+  flex-shrink: 0;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--public-border-2, var(--ant-color-border-secondary));
+  background: var(--public-surface-2, var(--ant-color-fill-quaternary));
+}
+
+.itemCurrent {
+  border-color: color-mix(in srgb, var(--primary-color, #fa8c16) 38%, transparent);
+  background: color-mix(in srgb, var(--primary-color, #fa8c16) 6%, transparent);
+}
+
+.deviceIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+  color: var(--public-text-3, var(--ant-color-text-secondary));
+  background: var(--public-surface-3, var(--ant-color-fill-tertiary));
+}
+
+.deviceIconCurrent {
+  color: var(--primary-color, #fa8c16);
+  background: color-mix(in srgb, var(--primary-color, #fa8c16) 14%, transparent);
+}
+
+.deviceInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.deviceTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deviceName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--public-text-1, var(--ant-color-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.currentTag {
+  margin: 0;
+  border: none;
+  border-radius: 999px;
+  padding: 0 8px;
+  line-height: 20px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--primary-color, #fa8c16);
+  background: color-mix(in srgb, var(--primary-color, #fa8c16) 16%, transparent);
+  flex-shrink: 0;
+}
+
+.deviceMeta {
+  font-size: 12px;
+  color: var(--public-text-3, var(--ant-color-text-secondary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty {
+  margin: 18px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--public-text-3, var(--ant-color-text-secondary));
+}
+
+.loadingWrap {
+  display: flex;
+  justify-content: center;
+  padding: 28px 0;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--public-border-1, var(--ant-color-split));
+}
+
+.footerEnd {
+  justify-content: flex-end;
+}

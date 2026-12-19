@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"server/internal/infra/db"
+	"server/internal/middleware"
 	"server/internal/model"
 	"server/internal/repobase"
 	"server/internal/testutil"
@@ -296,7 +297,13 @@ func TestHandlerClean_MasterMediaCacheAndErrors(t *testing.T) {
 	svc := NewService(upstream.Client())
 	hd := NewHandler(svc)
 	r := gin.New()
-	r.GET("/api/hls/clean", hd.Clean)
+	r.GET("/api/hls/clean", func(c *gin.Context) {
+		if k := strings.TrimSpace(c.Query("key")); k != "" {
+			c.Header("Cache-Control", "private, no-store")
+			c.Set("provide_access", middleware.ProvideAccess{Mode: model.SubscriptionAccount, Key: k})
+		}
+		c.Next()
+	}, hd.Clean)
 
 	// 1. 无效地址返回 400
 	rec := httptest.NewRecorder()
@@ -316,6 +323,9 @@ func TestHandlerClean_MasterMediaCacheAndErrors(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "/api/hls/clean?") || !strings.Contains(body, "key=sec123") || !strings.Contains(body, "sub%2Findex.m3u8") {
 		t.Fatalf("unexpected rewritten master playlist:\n%s", body)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("expected Cache-Control private, no-store when provideKey is present, got %q", got)
 	}
 
 	// 3. Media playlist 清洗 + 绝对化 + 缓存命中
@@ -374,7 +384,13 @@ func TestHandlerClean_LiveNoCacheOversizeAndSingleflightDetach(t *testing.T) {
 	svc := NewService(upstream.Client())
 	hd := NewHandler(svc)
 	r := gin.New()
-	r.GET("/api/hls/clean", hd.Clean)
+	r.GET("/api/hls/clean", func(c *gin.Context) {
+		if k := strings.TrimSpace(c.Query("key")); k != "" {
+			c.Header("Cache-Control", "private, no-store")
+			c.Set("provide_access", middleware.ProvideAccess{Mode: model.SubscriptionAccount, Key: k})
+		}
+		c.Next()
+	}, hd.Clean)
 
 	// 1. 直播滑动窗口清单不进服务端缓存且返回 no-store
 	for i := 1; i <= 2; i++ {
@@ -469,7 +485,13 @@ func TestHandlerClean_BrowserHeadersAndGzipPlaylist(t *testing.T) {
 	svc := NewService(upstream.Client())
 	hd := NewHandler(svc)
 	r := gin.New()
-	r.GET("/api/hls/clean", hd.Clean)
+	r.GET("/api/hls/clean", func(c *gin.Context) {
+		if k := strings.TrimSpace(c.Query("key")); k != "" {
+			c.Header("Cache-Control", "private, no-store")
+			c.Set("provide_access", middleware.ProvideAccess{Mode: model.SubscriptionAccount, Key: k})
+		}
+		c.Next()
+	}, hd.Clean)
 
 	// 标准浏览器 UA 优先透传，播放器非浏览器 UA 回退默认浏览器 UA
 	customBrowserUA := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Safari/537.36"

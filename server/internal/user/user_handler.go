@@ -2,11 +2,14 @@ package user
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"server/internal/config"
 	"server/internal/httpx"
 	"server/internal/model"
 	"server/internal/model/dto"
@@ -20,13 +23,13 @@ type UserHandler struct{}
 var UserHd = new(UserHandler)
 
 const (
-	loginWindow           = 10 * time.Minute
-	loginMaxEntries       = 4096
-	loginEvictBatch       = loginMaxEntries / 8
-	loginMaxAccountFails  = 5
-	loginMaxIPFails       = 20
-	loginAccountLockDur   = 30 * time.Second
-	loginIPLockDur        = 60 * time.Second
+	loginWindow          = 10 * time.Minute
+	loginMaxEntries      = 4096
+	loginEvictBatch      = loginMaxEntries / 8
+	loginMaxAccountFails = 5
+	loginMaxIPFails      = 20
+	loginAccountLockDur  = 30 * time.Second
+	loginIPLockDur       = 60 * time.Second
 )
 
 type loginAttemptState struct {
@@ -117,17 +120,30 @@ func reserveLoginAttempts(ipKey, ipAcctKey string) bool {
 	return true
 }
 
-func clearLoginAttempts(keys ...string) {
+// Refund only this attempt. Other accounts on the same IP retain their failures.
+func releaseLoginAttempt(ipKey, accountKey string) {
 	loginFailMu.Lock()
 	defer loginFailMu.Unlock()
-	for _, key := range keys {
-		delete(loginFailState, key)
+	delete(loginFailState, accountKey)
+	st := loginFailState[ipKey]
+	if st.fails <= 1 {
+		delete(loginFailState, ipKey)
+		return
 	}
+	st.fails--
+	if st.fails < loginMaxIPFails {
+		st.lockUntil = time.Time{}
+	}
+	loginFailState[ipKey] = st
 }
 
 // Login 管理员登录接口
 func (h *UserHandler) Login(c *gin.Context) {
-	var u model.User
+	var u struct {
+		UserName     string        `json:"userName"`
+		Password     string        `json:"password"`
+		ClientDevice *clientDevice `json:"clientDevice"`
+	}
 	if err := c.ShouldBindJSON(&u); err != nil {
 		dto.Failed("登录信息异常!!!", c)
 		return
@@ -136,19 +152,29 @@ func (h *UserHandler) Login(c *gin.Context) {
 		dto.Failed("用户名和密码信息不能为空", c)
 		return
 	}
+	if strings.ContainsAny(u.UserName, "@＠") {
+		u.UserName = strings.ToLower(cleanMailbox(u.UserName))
+	}
 	ipKey, ipAcctKey := loginLimiterKeys(c, u.UserName)
 	if !reserveLoginAttempts(ipKey, ipAcctKey) {
 		dto.Failed("登录尝试过于频繁，请稍后再试", c)
 		return
 	}
-	token, err := UserSvc.UserLogin(u.UserName, u.Password)
+	device, err := httpx.BrowserDeviceID(c)
+	if err != nil {
+		dto.Failed("无法建立登录会话，请重试", c)
+		return
+	}
+	token, err := UserSvc.loginOnDevice(u.UserName, u.Password, device, sessionLabel(c.Request.UserAgent(), u.ClientDevice))
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}
-	clearLoginAttempts(ipKey, ipAcctKey)
+	releaseLoginAttempt(ipKey, ipAcctKey)
 	httpx.SetAuthCookie(c, token)
-	dto.SuccessOnlyMsg("登录成功!!!", c)
+	httpx.SetBrowserDeviceCookie(c, device)
+	claims, _ := utils.ParseToken(token)
+	dto.Success(gin.H{"isViewer": claims != nil && claims.Role == model.UserRoleViewer}, "登录成功!!!", c)
 }
 
 // Logout 退出登录
@@ -181,6 +207,23 @@ func (h *UserHandler) UserInfo(c *gin.Context) {
 	dto.Success(info, "成功获取用户信息", c)
 }
 
+func validateProfileFields(uid uint, req model.UserUpdatePayload) error {
+	if req.NickName != nil && len([]rune(*req.NickName)) > 64 {
+		return errors.New("昵称最多 64 个字符")
+	}
+	if req.Avatar != nil && *req.Avatar != "" {
+		prefix := "/api/profile-avatar/" + strconv.FormatUint(uint64(uid), 10) + "/"
+		rev := strings.TrimPrefix(*req.Avatar, prefix)
+		if !strings.HasPrefix(*req.Avatar, prefix) || len(rev) != 32 || strings.TrimLeft(rev, "0123456789abcdef") != "" {
+			return errors.New("仅支持使用站内上传的头像或清空头像")
+		}
+	}
+	if req.Email != nil && strings.TrimSpace(*req.Email) == "" {
+		return errInvalidEmail
+	}
+	return nil
+}
+
 // UserProfile 当前登录用户修改个人资料（支持修改密码、昵称、头像、性别、邮箱）
 func (h *UserHandler) UserProfile(c *gin.Context) {
 	uc, ok := httpx.CurrentClaims(c)
@@ -193,11 +236,46 @@ func (h *UserHandler) UserProfile(c *gin.Context) {
 		dto.Failed("参数校验失败!!!", c)
 		return
 	}
+	if err := validateProfileFields(uc.UserID, req); err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
 	if err := UserSvc.UpdateProfile(uc.UserID, req); err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}
 	dto.SuccessOnlyMsg("个人信息更新成功", c)
+}
+
+// ViewerProfile limits the public account endpoint to fields editable in the
+// personal profile. Backend account attributes go through the admin API.
+func (h *UserHandler) ViewerProfile(c *gin.Context) {
+	if c.ContentType() != "application/json" {
+		dto.CustomResult(http.StatusUnsupportedMediaType, dto.FAILED, nil, "请输入 JSON 个人资料", c)
+		return
+	}
+	claims, ok := httpx.CurrentClaims(c)
+	if !ok {
+		dto.Failed("请先登录", c)
+		return
+	}
+	var req model.UserUpdatePayload
+	if c.ShouldBindJSON(&req) != nil {
+		dto.Failed("资料格式无效", c)
+		return
+	}
+	if err := validateProfileFields(claims.UserID, req); err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	profile := model.UserUpdatePayload{Email: req.Email,
+		NickName: req.NickName, Avatar: req.Avatar, Password: req.Password, OldPassword: req.OldPassword,
+	}
+	if err := UserSvc.UpdateProfile(claims.UserID, profile); err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.SuccessOnlyMsg("个人资料已保存", c)
 }
 
 // UserListPage 用户列表分页
@@ -233,7 +311,11 @@ func (h *UserHandler) UserSave(c *gin.Context) {
 	}
 
 	var req model.UserUpdatePayload
-	if err := json.Unmarshal(bodyBytes, &req); err == nil && req.ID > 0 {
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
+		dto.Failed("参数校验失败!!!", c)
+		return
+	}
+	if req.ID > 0 {
 		if err := UserSvc.UpdateUser(uc.UserID, uc.Role, req); err != nil {
 			dto.Failed(err.Error(), c)
 			return
@@ -249,6 +331,14 @@ func (h *UserHandler) UserSave(c *gin.Context) {
 	}
 	if u.UserName == "" || u.Password == "" {
 		dto.Failed("用户名和密码必填!!!", c)
+		return
+	}
+	if !validAccountPassword(u.Password) {
+		dto.Failed(errInvalidPassword.Error(), c)
+		return
+	}
+	if u.Role == model.UserRoleAdmin && uc.UserID != config.UserIdInitialVal {
+		dto.Failed("仅超级管理员可创建管理员账号", c)
 		return
 	}
 	operatorIsAdmin := model.IsAdmin(uc.UserID, uc.Role)

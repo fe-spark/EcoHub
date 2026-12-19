@@ -1,5 +1,6 @@
 "use client";
 
+import { AUTH_CHANGE_KEY, notifyAuthChange } from "@/lib/auth-change";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
@@ -10,7 +11,6 @@ import {
   Button,
   Space,
   Dropdown,
-  Tag,
   Drawer,
   Grid,
   Alert,
@@ -20,7 +20,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   LogoutOutlined,
-  UserOutlined,
+  HomeOutlined,
   BgColorsOutlined,
   SunOutlined,
   MoonOutlined,
@@ -41,6 +41,8 @@ import { ManagePrimaryProvider } from "@/lib/manage-primary";
 import PrimarySelector from "./primary-selector";
 import ManageTour, { replayManageTour } from "@/app/manage/components/manage-tour";
 import SiderVersion from "@/app/manage/components/sider-version";
+import { HeaderAccountDropdown } from "@/components/common/HeaderAccountDropdown";
+import { ViewerDevices } from "@/components/common/ViewerDevices";
 import {
   menuItems,
   resolveMenuKey,
@@ -70,6 +72,8 @@ function ManageLayoutInner({
   const { config: siteInfo } = useSiteConfig();
   const { mode, setMode } = useThemeMode();
   const [userInfo, setUserInfo] = useState<any>(null);
+  const [registrationMode, setRegistrationMode] = useState<string | null>(null);
+  const [showDevices, setShowDevices] = useState(false);
   const [notices, setNotices] = useState<AdminNotice[]>([]);
   const screens = useBreakpoint();
   const [mounted, setMounted] = useState(false);
@@ -106,11 +110,37 @@ function ManageLayoutInner({
   }, []);
 
   useEffect(() => {
-    if (
-      pathname !== "/manage/system" &&
-      pathname.startsWith("/manage/system") &&
-      !pathname.startsWith("/manage/system/website")
-    ) {
+    if (!userInfo?.isAdmin) {
+      setRegistrationMode(null);
+      return;
+    }
+    let active = true;
+    const loadMode = () => {
+      ApiGet<{ registrationMode?: string }>("/manage/viewer/settings")
+        .then((resp) => {
+          if (active && resp.code === 0) {
+            setRegistrationMode(resp.data?.registrationMode ?? null);
+          }
+        })
+        .catch(() => {
+          if (active) setRegistrationMode(null);
+        });
+    };
+    loadMode();
+    const handleModeChange = (event: Event) => {
+      const next = (event as CustomEvent<string>).detail;
+      if (next) setRegistrationMode(next);
+      else loadMode();
+    };
+    window.addEventListener("ecohub:registration-mode-change", handleModeChange);
+    return () => {
+      active = false;
+      window.removeEventListener("ecohub:registration-mode-change", handleModeChange);
+    };
+  }, [userInfo?.isAdmin]);
+
+  useEffect(() => {
+    if (pathname.startsWith("/manage/system")) {
       if (userInfo && !userInfo.isAdmin) {
         router.replace("/manage");
       }
@@ -135,6 +165,7 @@ function ManageLayoutInner({
   const handleLogout = async () => {
     try {
       await ApiPost("/logout");
+      notifyAuthChange();
     } catch {
     } finally {
       router.replace("/login");
@@ -154,10 +185,15 @@ function ManageLayoutInner({
   const visibleMenuItems = useMemo(() => {
     const isAdmin = Boolean(userInfo?.isAdmin);
     return menuItems.filter((item) => {
-      if (item?.key === "sub-integrations" || item?.key === "sub-system") return isAdmin;
+      if (item?.key === "/manage/system/invites") return isAdmin && registrationMode === "invite";
+      if (
+        item?.key === "/manage/system/website" ||
+        item?.key === "sub-integrations" ||
+        item?.key === "sub-system"
+      ) return isAdmin;
       return true;
     });
-  }, [userInfo?.isAdmin]);
+  }, [userInfo?.isAdmin, registrationMode]);
   // 选中项加粗：给当前选中的菜单项挂本地类
   const menuItemsWithSelected = useMemo(() => {
     const mark = (items: typeof visibleMenuItems): typeof visibleMenuItems =>
@@ -303,47 +339,24 @@ function ManageLayoutInner({
               </Button>
             </Dropdown>
             {userInfo && (
-              <Dropdown
+              <HeaderAccountDropdown name={userInfo.nickName || userInfo.userName} avatar={userInfo.avatar}
                 menu={{
                   items: [
-                    {
-                      key: "tour",
-                      icon: <QuestionCircleOutlined />,
-                      label: "新手引导",
-                      onClick: replayManageTour,
-                    },
-                    {
-                      key: "logout",
-                      icon: <LogoutOutlined />,
-                      label: "退出登录",
-                      onClick: handleLogout,
-                    },
+                    { key: "home", icon: <HomeOutlined />, label: "回到前台" },
+                    { key: "devices", icon: <DesktopOutlined aria-hidden />, label: "登录设备" },
+                    { key: "tour", icon: <QuestionCircleOutlined />, label: "新手引导" },
+                    { key: "logout", icon: <LogoutOutlined />, label: "退出登录" },
                   ],
+                  onClick: ({ key }) => {
+                    if (key === "home") router.push("/");
+                    else if (key === "devices") setShowDevices(true);
+                    else if (key === "tour") replayManageTour();
+                    else if (key === "logout") void handleLogout();
+                  },
                 }}
-                placement="bottomRight"
-                arrow
-              >
-                <div className={styles.userTrigger}>
-                  <Space size="small">
-                    <Avatar
-                      src={
-                        userInfo.avatar?.trim() && userInfo.avatar !== "empty"
-                          ? userInfo.avatar.trim()
-                          : null
-                      }
-                      icon={<UserOutlined />}
-                      style={{ backgroundColor: "#1890ff" }}
-                    />
-                    <span className={styles.userName}>
-                      {userInfo.nickName || userInfo.userName}
-                    </span>
-                    {!isMobile && userInfo.canWrite === false && (
-                      <Tag color="blue">访客只读</Tag>
-                    )}
-                  </Space>
-                </div>
-              </Dropdown>
+              />
             )}
+            {showDevices && userInfo && <ViewerDevices account={userInfo} onClose={() => setShowDevices(false)} />}
           </Space>
         </Header>
         <Content
@@ -412,9 +425,48 @@ function ManageLayoutInner({
 
 export default function ManageLayoutView({
   children,
+  adminId,
 }: {
   children: React.ReactNode;
+  adminId?: number;
 }) {
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    const verify = async () => {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const response = await fetch("/api/account/info", { cache: "no-store", signal: controller.signal });
+        const account = response.ok ? (await response.json()).data : null;
+        if (controller.signal.aborted) return;
+        const target = response.status === 401 ? "/login"
+          : response.status === 403 || (account && !account.isAdmin && !account.isVisitor) ? "/"
+          : account && adminId && account.id !== adminId ? "/manage" : null;
+        if (target) {
+          setLeaving(true);
+          window.location.replace(target);
+        }
+      } catch {
+        // Network interruptions do not imply logout.
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === AUTH_CHANGE_KEY) void verify();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", verify);
+    window.addEventListener("pageshow", verify);
+    return () => {
+      pending?.abort();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", verify);
+      window.removeEventListener("pageshow", verify);
+    };
+  }, [adminId]);
+
+  if (leaving) return null;
   return (
     <ManagePrimaryProvider>
       <ManageLayoutInner>{children}</ManageLayoutInner>

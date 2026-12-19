@@ -57,3 +57,32 @@ func TestSpiderService_ClearFilms_RequiresResetHooks(t *testing.T) {
 		t.Fatalf("ClearFilms must not wipe database when hooks are nil, count=%d", count)
 	}
 }
+
+func TestResetConfigRemovesInvitesAndSubscriptionKeys(t *testing.T) {
+	gdb := setupResetServiceTestDB(t)
+	if err := gdb.AutoMigrate(&model.User{}, &model.ViewerInvite{}, &model.ViewerSubscription{}); err != nil {
+		t.Fatal(err)
+	}
+	account := model.User{UserName: "viewer", Role: model.UserRoleViewer}
+	if err := gdb.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.ViewerInvite{Digest: "invite", MaxUses: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.ViewerSubscription{UserID: account.ID, Digest: "subscription"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := truncateTableGroup(resetConfigTables); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []any{&model.ViewerInvite{}, &model.ViewerSubscription{}} {
+		var count int64
+		if err := gdb.Model(record).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("reset did not clear %T, count %d, error %v", record, count, err)
+		}
+	}
+	if err := gdb.First(&account, account.ID).Error; err != nil {
+		t.Fatalf("reset should keep the user account: %v", err)
+	}
+}

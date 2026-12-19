@@ -13,12 +13,11 @@ test("resolveProvideOrigin 优先使用配置的 siteUrl 并清理末尾斜杠",
   );
 });
 
-test("buildProvideSubscribeUrl 私有化开启时附带 key，公开模式不附带", () => {
+test("buildProvideSubscribeUrl 配置密钥且开启 withKey 时附带 key，否则不附带", () => {
   assert.equal(
     buildProvideSubscribeUrl("/api/provide/live", {
       siteUrl: "https://tv.example.com/",
       fallbackOrigin: "http://127.0.0.1:3000",
-      privateAccess: true,
       provideKey: "abc+123",
       withKey: true,
     }),
@@ -29,10 +28,18 @@ test("buildProvideSubscribeUrl 私有化开启时附带 key，公开模式不附
     buildProvideSubscribeUrl("/api/provide/live", {
       siteUrl: "",
       fallbackOrigin: "http://192.168.1.20:3000",
-      privateAccess: false,
-      provideKey: "abc+123",
+      provideKey: "",
       withKey: true,
     }),
     "http://192.168.1.20:3000/api/provide/live",
+  );
+
+  assert.equal(
+    buildProvideSubscribeUrl("/api/provide/live", {
+      siteUrl: "https://tv.example.com/",
+      provideKey: "abc+123",
+      withKey: false,
+    }),
+    "https://tv.example.com/api/provide/live",
   );
 });

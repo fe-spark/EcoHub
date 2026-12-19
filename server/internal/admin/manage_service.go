@@ -5,7 +5,6 @@ import (
 	"server/internal/mediaproxy"
 	"server/internal/model"
 	"server/internal/repobase"
-	"server/internal/utils"
 	"strings"
 	"sync"
 )
@@ -89,15 +88,21 @@ func (s *ManageService) GetSiteAccessConfig() (model.AccessConfig, error) {
 		return model.AccessConfig{}, err
 	}
 	return model.AccessConfig{
-		State:         b.State,
-		Hint:          b.Hint,
-		PrivateAccess: b.PrivateAccess,
-		ProvideKey:    b.ProvideKey,
+		State:                       b.State,
+		Hint:                        b.Hint,
+		SubscriptionsDisabled:       b.SubscriptionsDisabled,
+		SubscriptionsRequireAccount: b.SubscriptionsRequireAccount,
+		SubscriptionMode:            b.SubscriptionMode(),
+		PrivateAccess:               b.PrivateAccess,
 	}, nil
 }
 
 // UpdateSiteAccessConfig 更新网站访问控制配置
 func (s *ManageService) UpdateSiteAccessConfig(ac model.AccessConfig) error {
+	mode, err := ac.ResolveSubscriptionMode()
+	if err != nil {
+		return err
+	}
 	siteBasicMu.Lock()
 	defer siteBasicMu.Unlock()
 	curr, err := repobase.GetSiteBasic()
@@ -107,27 +112,8 @@ func (s *ManageService) UpdateSiteAccessConfig(ac model.AccessConfig) error {
 	curr.State = ac.State
 	curr.Hint = ac.Hint
 	curr.PrivateAccess = ac.PrivateAccess
-	if curr.PrivateAccess {
-		if strings.TrimSpace(ac.ProvideKey) == "" {
-			key, err := utils.RandomString(16)
-			if err != nil {
-				return err
-			}
-			curr.ProvideKey = key
-		} else {
-			cleanKey, err := model.ValidateProvideKey(true, ac.ProvideKey)
-			if err != nil {
-				return err
-			}
-			curr.ProvideKey = cleanKey
-		}
-	} else {
-		cleanKey, err := model.ValidateProvideKey(false, ac.ProvideKey)
-		if err != nil {
-			return err
-		}
-		curr.ProvideKey = cleanKey
-	}
+	curr.SubscriptionsDisabled = mode == model.SubscriptionDisabled
+	curr.SubscriptionsRequireAccount = mode == model.SubscriptionAccount
 	return repobase.SaveSiteBasic(curr)
 }
 
