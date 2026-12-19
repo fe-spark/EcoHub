@@ -149,9 +149,14 @@ func LiveBannerSnapshotsByMIDs(ctx context.Context, sourceID string, mids []int6
 		}
 		out[r.Mid] = snap
 	}
+	// 本片已有自定义图（TMDB 刮削或手动设置）时以本片为准，不再被海报源影片的图覆盖，
+	// 否则轮播自动刮削写入的 TMDB 海报与横图会在展示时被海报源未刮削的原图替换掉。
 	posters := make([]model.FilmListSnapshot, 0, len(rows))
 	for _, r := range rows {
 		current := out[r.Mid]
+		if current.IsCustomPicture && (current.CustomPicture != "" || current.CustomPictureSlide != "") {
+			continue
+		}
 		posters = append(posters, model.FilmListSnapshot{
 			Mid:             r.Mid,
 			SourceId:        r.FirstSourceId,
