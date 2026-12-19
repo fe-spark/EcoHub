@@ -132,7 +132,7 @@ func AdminAccess() gin.HandlerFunc {
 func ManageAccess() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, ok := httpx.CurrentClaims(c)
-		if !ok || !model.IsAdmin(claims.UserID, claims.Role) {
+		if !ok || (!model.IsAdmin(claims.UserID, claims.Role) && !model.IsVisitorRole(claims.Role)) {
 			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "观影账号仅可访问前台", c)
 			c.Abort()
 			return

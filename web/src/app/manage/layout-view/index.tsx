@@ -109,11 +109,7 @@ function ManageLayoutInner({
   }, []);
 
   useEffect(() => {
-    if (
-      pathname !== "/manage/system" &&
-      pathname.startsWith("/manage/system") &&
-      !pathname.startsWith("/manage/system/website")
-    ) {
+    if (pathname.startsWith("/manage/system")) {
       if (userInfo && !userInfo.isAdmin) {
         router.replace("/manage");
       }
@@ -158,7 +154,7 @@ function ManageLayoutInner({
   const visibleMenuItems = useMemo(() => {
     const isAdmin = Boolean(userInfo?.isAdmin);
     return menuItems.filter((item) => {
-      if (item?.key === "sub-integrations" || item?.key === "sub-system") return isAdmin;
+      if (item?.key === "/manage/system/website" || item?.key === "sub-integrations" || item?.key === "sub-system") return isAdmin;
       return true;
     });
   }, [userInfo?.isAdmin]);
@@ -410,7 +406,7 @@ export default function ManageLayoutView({
         const account = response.ok ? (await response.json()).data : null;
         if (controller.signal.aborted) return;
         const target = response.status === 401 ? "/login"
-          : response.status === 403 || (account && !account.isAdmin) ? "/"
+          : response.status === 403 || (account && !account.isAdmin && !account.isVisitor) ? "/"
           : account && adminId && account.id !== adminId ? "/manage" : null;
         if (target) {
           setLeaving(true);

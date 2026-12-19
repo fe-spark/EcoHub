@@ -7,7 +7,6 @@ import {
   Flex,
   Input,
   Segmented,
-  Select,
   Space,
   Spin,
   Switch,
@@ -19,8 +18,8 @@ import {
 } from "@ant-design/icons";
 import { ApiGet, ApiPut } from "@/lib/client-api";
 import type { ConfigCardHandle } from "./types";
+import { useManagePermission } from "@/lib/manage-permission";
 import { ConfigLoadErrorAlert, useSiteConfigCard } from "./use-config-card";
-import { resolveSubscriptionMode, type SubscriptionMode, type SubscriptionModeConfig } from "@/lib/subscription-mode";
 import styles from "./access-config-card.module.less";
 
 type RegistrationMode = "closed" | "invite" | "public";
@@ -51,16 +50,16 @@ export interface AccessConfigPayload {
   state: boolean;
   hint: string;
   privateAccess: boolean;
+  subscriptionsDisabled: boolean;
   provideKey: string;
-  subscriptionMode: SubscriptionMode;
 }
 
 const DEFAULT_ACCESS_CONFIG: AccessConfigPayload = {
   state: true,
   hint: "网站升级中, 暂时无法访问 !!!",
   privateAccess: false,
+  subscriptionsDisabled: false,
   provideKey: "",
-  subscriptionMode: "legacy",
 };
 
 const MAX_HINT_LEN = 256;
@@ -68,14 +67,14 @@ const MIN_PROVIDE_KEY_LEN = 8;
 const MAX_PROVIDE_KEY_LEN = 64;
 
 function normalizeAccessConfig(
-  raw?: (Partial<AccessConfigPayload> & SubscriptionModeConfig) | null,
+  raw?: Partial<AccessConfigPayload> | null,
 ): AccessConfigPayload {
   return {
     state: raw?.state === undefined ? true : Boolean(raw.state),
     hint: String(raw?.hint ?? "").trim() || DEFAULT_ACCESS_CONFIG.hint,
     privateAccess: Boolean(raw?.privateAccess),
+    subscriptionsDisabled: Boolean(raw?.subscriptionsDisabled),
     provideKey: String(raw?.provideKey ?? "").trim(),
-    subscriptionMode: resolveSubscriptionMode(raw),
   };
 }
 
@@ -108,12 +107,14 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
       canWrite,
     });
 
+    const { isAdmin } = useManagePermission();
     const [initialRegMode, setInitialRegMode] = useState<RegistrationMode | null>(null);
     const [regMode, setRegMode] = useState<RegistrationMode | null>(null);
-    const [regFetching, setRegFetching] = useState(true);
+    const [regFetching, setRegFetching] = useState(false);
     const [regLoadError, setRegLoadError] = useState(false);
 
     const loadRegMode = useCallback(async () => {
+      if (!isAdmin) return;
       setRegFetching(true);
       setRegLoadError(false);
       try {
@@ -129,13 +130,13 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
       } finally {
         setRegFetching(false);
       }
-    }, []);
+    }, [isAdmin]);
 
     useEffect(() => {
-      void loadRegMode();
-    }, [loadRegMode]);
+      if (isAdmin) void loadRegMode();
+    }, [isAdmin, loadRegMode]);
 
-    const regDirty = !regLoadError && initialRegMode !== null && regMode !== null && regMode !== initialRegMode;
+    const regDirty = isAdmin && !regLoadError && initialRegMode !== null && regMode !== null && regMode !== initialRegMode;
     const combinedDirty = hasDirty || regDirty;
 
     useEffect(() => {
@@ -177,12 +178,16 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
         validate: () => {
           if (!hasDirty) return true;
           const trimmedKey = draft.provideKey.trim();
-          if (draft.privateAccess && draft.subscriptionMode === "legacy" && !trimmedKey) {
+          if (draft.privateAccess && !draft.subscriptionsDisabled && !trimmedKey) {
             message.error("开启私有化访问时，订阅密钥不能为空");
             return false;
           }
-          if (draft.privateAccess && draft.subscriptionMode === "legacy" && trimmedKey.length < MIN_PROVIDE_KEY_LEN) {
+          if (draft.privateAccess && !draft.subscriptionsDisabled && trimmedKey.length < MIN_PROVIDE_KEY_LEN) {
             message.error(`开启私有化访问时，订阅密钥长度不能少于 ${MIN_PROVIDE_KEY_LEN} 位`);
+            return false;
+          }
+          if (trimmedKey.startsWith("s_")) {
+            message.error("订阅密钥不能以 s_ 开头");
             return false;
           }
           return true;
@@ -190,7 +195,7 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
         save: handleSave,
         discard: handleDiscard,
       }),
-      [combinedDirty, hasDirty, draft.privateAccess, draft.subscriptionMode, draft.provideKey, handleSave, handleDiscard, message],
+      [combinedDirty, hasDirty, draft.privateAccess, draft.subscriptionsDisabled, draft.provideKey, handleSave, handleDiscard, message],
     );
 
     const currentValues = draft;
@@ -260,9 +265,9 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
             {/* 私有化访问控制 */}
             <Flex align="center" justify="space-between">
               <Flex vertical gap={4}>
-                <Typography.Text strong>私有化访问</Typography.Text>
+                <Typography.Text strong>前台需登录访问</Typography.Text>
                 <Typography.Text type="secondary">
-                  开启后，未登录访客将强制重定向至登录页
+                  开启后，未登录访客访问前台页面将跳转至登录页
                 </Typography.Text>
               </Flex>
               <Switch
@@ -274,7 +279,7 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
                   setIsTouched(true);
                   setDraft((prev) => {
                     let provideKey = prev.provideKey;
-                    if (privateAccess && prev.subscriptionMode === "legacy" && !provideKey.trim()) {
+                    if (privateAccess && !prev.subscriptionsDisabled && !provideKey.trim()) {
                       provideKey = generateRandomKey(16);
                     }
                     return { ...prev, privateAccess, provideKey };
@@ -283,57 +288,57 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
               />
             </Flex>
 
-            <div className={styles.field}>
-              <Typography.Text id="subscription-mode-label" strong>第三方订阅</Typography.Text>
-              <Select<SubscriptionMode>
-                aria-labelledby="subscription-mode-label"
+            <Flex align="center" justify="space-between">
+              <Flex vertical gap={4}>
+                <Typography.Text strong>第三方订阅</Typography.Text>
+                <Typography.Text type="secondary">
+                  {currentValues.subscriptionsDisabled
+                    ? "已关闭 TVBox、MacCMS、直播与客户端订阅接口"
+                    : currentValues.privateAccess
+                      ? "同时支持站点共享密钥与账号专属链接"
+                      : "公开免密钥订阅"}
+                </Typography.Text>
+              </Flex>
+              <Switch
                 disabled={!editable}
-                value={currentValues.subscriptionMode}
-                options={[
-                  { value: "legacy", label: "站点共享订阅" },
-                  { value: "account", label: "仅账号专属订阅" },
-                  { value: "disabled", label: "关闭订阅" },
-                ]}
-                onChange={(subscriptionMode) => {
+                checked={!currentValues.subscriptionsDisabled}
+                checkedChildren="开启"
+                unCheckedChildren="关闭"
+                onChange={(enabled) => {
                   setIsTouched(true);
                   setDraft((prev) => ({
                     ...prev,
-                    subscriptionMode,
-                    provideKey: subscriptionMode === "legacy" && prev.privateAccess && !prev.provideKey.trim()
-                      ? generateRandomKey() : prev.provideKey,
+                    subscriptionsDisabled: !enabled,
+                    provideKey: enabled && prev.privateAccess && !prev.provideKey.trim()
+                      ? generateRandomKey(16) : prev.provideKey,
                   }));
                 }}
               />
-              <Typography.Text type="secondary">
-                {currentValues.subscriptionMode === "account"
-                  ? "在「用户账号」生成 TVBox、CMS 和直播专属链接。只通过本站接口供片，旧站点密钥和旧版 App 订阅停用。"
-                  : currentValues.subscriptionMode === "disabled"
-                    ? "保存后，第三方订阅接口与订阅密钥停用。"
-                    : "公开站点可直接订阅。开启私有化时，使用下方的站点订阅密钥。"}
-              </Typography.Text>
-            </div>
-
-            <Flex align="center" justify="space-between" gap={12} wrap>
-              <Typography.Text id="registration-mode-label" strong>注册方式</Typography.Text>
-              {regLoadError ? (
-                <Space size={8}>
-                  <Typography.Text type="danger">加载失败</Typography.Text>
-                  <Button size="small" loading={regFetching} onClick={() => void loadRegMode()}>
-                    重试
-                  </Button>
-                </Space>
-              ) : (
-                <Segmented<RegistrationMode>
-                  aria-labelledby="registration-mode-label"
-                  value={regMode ?? "closed"}
-                  options={REGISTRATION_MODE_OPTIONS}
-                  disabled={!regEditable}
-                  onChange={setRegMode}
-                />
-              )}
             </Flex>
 
-            {currentValues.privateAccess && currentValues.subscriptionMode === "legacy" && (
+            {isAdmin && (
+              <Flex align="center" justify="space-between" gap={12} wrap>
+                <Typography.Text id="registration-mode-label" strong>注册方式</Typography.Text>
+                {regLoadError ? (
+                  <Space size={8}>
+                    <Typography.Text type="danger">加载失败</Typography.Text>
+                    <Button size="small" loading={regFetching} onClick={() => void loadRegMode()}>
+                      重试
+                    </Button>
+                  </Space>
+                ) : (
+                  <Segmented<RegistrationMode>
+                    aria-labelledby="registration-mode-label"
+                    value={regMode ?? "closed"}
+                    options={REGISTRATION_MODE_OPTIONS}
+                    disabled={!regEditable}
+                    onChange={setRegMode}
+                  />
+                )}
+              </Flex>
+            )}
+
+            {currentValues.privateAccess && !currentValues.subscriptionsDisabled && (
               <div className={styles.field}>
                 <Flex justify="space-between" align="baseline">
                   <Typography.Text strong>

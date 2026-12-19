@@ -35,7 +35,7 @@ import { useAppMessage } from "@/lib/useAppMessage";
 import ManagePageHeader from "@/app/manage/components/page-header";
 import { useUserList } from "./use-user-list";
 import { SubscriptionPolicy } from "./subscription-policy";
-import { Status, type AccountRow, type AccountForm } from "./account-types";
+import { Status, Role, type AccountRow, type AccountForm } from "./account-types";
 import { ViewerDevices } from "@/components/common/ViewerDevices";
 import { ViewerRegistration } from "./viewer-registration";
 import { ViewerSubscription } from "./viewer-subscription";
@@ -250,6 +250,9 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
             </Tag>
           );
         }
+        if (record.isVisitor || record.role === Role.Visitor) {
+          return <Tag color="blue">访客</Tag>;
+        }
         return <Tag color="green">普通用户</Tag>;
       },
     },
@@ -366,8 +369,9 @@ export default function UsersPageView({ embedded = false }: UsersPageViewProps) 
               }}
               options={[
                 { value: -1, label: "全部角色" },
-                { value: 1, label: "管理员" },
-                { value: 3, label: "普通用户" },
+                { value: Role.Admin, label: "管理员" },
+                { value: Role.Visitor, label: "访客" },
+                { value: Role.Viewer, label: "普通用户" },
               ]}
               style={{ width: 130 }}
             />

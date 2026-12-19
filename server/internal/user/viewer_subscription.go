@@ -111,7 +111,7 @@ func (h *UserHandler) OwnSubscription(c *gin.Context) {
 		dto.Failed("无法读取订阅设置", c)
 		return
 	}
-	if !settings.AllowOwnSubscription || site.SubscriptionMode() != model.SubscriptionAccount {
+	if !settings.AllowOwnSubscription || site.SubscriptionsDisabled {
 		dto.Success(nil, "未开放", c)
 		return
 	}

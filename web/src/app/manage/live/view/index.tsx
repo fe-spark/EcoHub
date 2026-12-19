@@ -31,7 +31,7 @@ const KIND_LABELS: Record<string, string> = {
 export default function ManageLivePageView() {
   const { message } = useAppMessage();
   const { config: publicConfig } = useSiteConfig();
-  const { canWrite } = useManagePermission();
+  const { canWrite, isAdmin } = useManagePermission();
   const [loading, setLoading] = useState(true);
   const [sources, setSources] = useState<LiveSourceRecord[]>([]);
   const [globalProxyReady, setGlobalProxyReady] = useState(false);
@@ -63,6 +63,10 @@ export default function ManageLivePageView() {
   }, [message]);
 
   const loadProxyStatus = useCallback(async () => {
+    if (!isAdmin) {
+      setGlobalProxyReady(false);
+      return;
+    }
     try {
       const resp = await ApiGet<{ enabled?: boolean; proxyUrl?: string }>("/manage/proxy/config");
       if (resp.code === 0 && resp.data) {
@@ -73,7 +77,7 @@ export default function ManageLivePageView() {
     } catch {
       setGlobalProxyReady(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   const loadBasicConfig = useCallback(async () => {
     try {

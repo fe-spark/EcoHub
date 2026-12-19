@@ -33,9 +33,9 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
   const [subscription, setSubscription] = useState<Subscription | null>();
   const [showLink, setShowLink] = useState(false);
   const expired = useExpired(summary?.expiresAt);
-  const mode = config?.subscriptionMode;
+  const enabled = !config?.subscriptionsDisabled;
   useEffect(() => {
-    if (mode !== "account") return;
+    if (!enabled) return;
     const controller = new AbortController();
     accountRequest<Subscription | null>({ id: account.id }, "/subscription?summary=1", {
       signal: controller.signal,
@@ -47,8 +47,8 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
         if (!controller.signal.aborted) setSummary(null);
       });
     return () => controller.abort();
-  }, [account.id, mode]);
-  const available = mode === "account" && summary && !expired;
+  }, [account.id, enabled]);
+  const available = enabled && summary && !expired;
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function openLink() {
@@ -93,7 +93,7 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
     { key: "password", icon: <LockOutlined aria-hidden />, label: "修改密码" },
     { key: "devices", icon: <DesktopOutlined aria-hidden />, label: "登录设备" },
     ...(available ? [{ key: "subscription", icon: <LinkOutlined aria-hidden />, label: "我的订阅" }] : []),
-    ...(account.isAdmin ? [{ key: "/manage", icon: <DashboardOutlined aria-hidden />, label: "管理后台" }] : []),
+    ...(account.isAdmin || account.isVisitor ? [{ key: "/manage", icon: <DashboardOutlined aria-hidden />, label: "管理后台" }] : []),
     { type: "divider" },
     { key: "logout", icon: <LogoutOutlined aria-hidden />, label: "退出登录", danger: true, disabled: loggingOut },
   ];
@@ -130,7 +130,7 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
       )}
       <HeaderAccountDropdown
         name={account.nickName || account.userName}
-        subtitle={account.isAdmin ? "管理员" : `@${account.userName}`}
+        subtitle={account.isAdmin ? "管理员" : account.isVisitor ? "访客" : `@${account.userName}`}
         avatar={account.avatar}
         menu={{ items, onClick: select }}
         popupZIndex={1210}

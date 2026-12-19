@@ -141,6 +141,9 @@ func ValidateProvideKey(privateAccess bool, rawKey string) (string, error) {
 	if len(key) > MaxProvideKeyLen {
 		return "", errors.New("订阅密钥长度不能超过 64 位")
 	}
+	if strings.HasPrefix(key, "s_") {
+		return "", errors.New("订阅密钥不能以 s_ 开头")
+	}
 	if privateAccess {
 		if len(key) == 0 {
 			return "", errors.New("开启私有化访问时，必须配置订阅密钥")

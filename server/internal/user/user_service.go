@@ -228,7 +228,7 @@ func (s *UserService) UpdateUser(operatorID uint, operatorRole int, req model.Us
 	if db.Mdb == nil {
 		return errors.New("数据库未连接")
 	}
-	if req.Role != nil && (*req.Role == model.UserRoleNormal || *req.Role == model.UserRoleVisitor) {
+	if req.Role != nil && *req.Role == model.UserRoleNormal {
 		role := model.UserRoleViewer
 		req.Role = &role
 	}

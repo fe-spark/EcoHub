@@ -172,7 +172,7 @@ func HasValidPrivateRequestAuth(c *gin.Context, expectedKey string, subscription
 		return false
 	}
 	expectedKey = strings.TrimSpace(expectedKey)
-	if key := extractProvideKey(c); key != "" && (len(subscriptionsDisabled) == 0 || !subscriptionsDisabled[0]) {
+	if key := extractProvideKey(c); key != "" && !strings.HasPrefix(key, "s_") && (len(subscriptionsDisabled) == 0 || !subscriptionsDisabled[0]) {
 		matched, _, _ := checkProvideKeyWithLimit(c, key, expectedKey)
 		return matched
 	}
@@ -207,10 +207,10 @@ func PrivateAccessGuard() gin.HandlerFunc {
 			return
 		}
 		key := extractProvideKey(c)
-		mode := cfg.SubscriptionMode()
+		disabled := cfg.SubscriptionsDisabled
 
-		// 1. 携带订阅密钥时：先校验限流与配置完整性，再使用恒定时间比对
-		if key != "" && mode == model.SubscriptionLegacy {
+		// 1. 携带站点共享订阅密钥时（s_ 个人订阅仅用于 /api/provide/*）：先校验限流与配置完整性，再使用恒定时间比对
+		if key != "" && !disabled && !strings.HasPrefix(key, "s_") {
 			matched, rateLimited, missingExpected := checkProvideKeyWithLimit(c, key, strings.TrimSpace(cfg.ProvideKey))
 			if matched {
 				c.Next()
@@ -276,16 +276,18 @@ func PrivateAccessGuard() gin.HandlerFunc {
 			clearAuthCookieIfPresent(c)
 		}
 
-		if mode != model.SubscriptionLegacy {
-			if key != "" {
-				message := "该站点已关闭第三方订阅，请登录账号后访问"
-				if mode == model.SubscriptionAccount {
-					message = "请登录账号访问网站，账号订阅链接仅可用于第三方订阅"
-				}
-				dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, message, c)
-			} else {
-				dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "该站点已开启私有化访问，请登录账号", c)
-			}
+		if disabled && key != "" {
+			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "该站点已关闭第三方订阅，请登录账号后访问", c)
+			c.Abort()
+			return
+		}
+		if strings.HasPrefix(key, "s_") {
+			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "请登录账号访问网站，账号订阅链接仅可用于第三方订阅", c)
+			c.Abort()
+			return
+		}
+		if disabled {
+			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "该站点已开启私有化访问，请登录账号", c)
 			c.Abort()
 			return
 		}
@@ -308,21 +310,28 @@ func ProvideKeyGuard() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		switch cfg.SubscriptionMode() {
-		case model.SubscriptionDisabled:
+		if cfg.SubscriptionsDisabled {
 			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "站点已关闭第三方订阅", c)
 			c.Abort()
 			return
-		case model.SubscriptionAccount:
+		}
+		if !cfg.PrivateAccess {
+			c.Next()
+			return
+		}
+
+		key := extractProvideKey(c)
+		if key == "" {
+			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "该软件源已开启私有化访问，请输入订阅密钥", c)
+			c.Abort()
+			return
+		}
+
+		// 私有化站点同时支持个人专属订阅（s_ 前缀）与站点共享密钥
+		if strings.HasPrefix(key, "s_") {
 			c.Header("Cache-Control", "private, no-store")
 			if c.FullPath() == "/api/provide/app" {
-				dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "本站当前提供按账号签发的 TVBox、CMS 和直播订阅", c)
-				c.Abort()
-				return
-			}
-			key := extractProvideKey(c)
-			if key == "" {
-				dto.CustomResult(http.StatusUnauthorized, dto.FAILED, nil, "请使用账号专属订阅链接", c)
+				dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "账号专属订阅不支持 App 源", c)
 				c.Abort()
 				return
 			}
@@ -349,20 +358,10 @@ func ProvideKeyGuard() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if !cfg.PrivateAccess {
-			c.Next()
-			return
-		}
+
 		expectedKey := strings.TrimSpace(cfg.ProvideKey)
 		if expectedKey == "" {
 			dto.CustomResult(http.StatusForbidden, dto.FAILED, gin.H{"private_access": true}, "该软件源已开启私有化访问，但管理员未设置订阅密钥，请联系管理员", c)
-			c.Abort()
-			return
-		}
-
-		key := extractProvideKey(c)
-		if key == "" {
-			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, gin.H{"private_access": true}, "该软件源已开启私有化访问，请输入订阅密钥", c)
 			c.Abort()
 			return
 		}

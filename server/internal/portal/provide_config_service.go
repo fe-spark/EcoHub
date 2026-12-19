@@ -81,7 +81,7 @@ func (p *ProvideService) buildTVBoxConfig(baseURL, key string, mode model.Subscr
 	if err != nil {
 		return nil, err
 	}
-	if mode == model.SubscriptionAccount || basic.SubscriptionMode() == model.SubscriptionAccount {
+	if mode == model.SubscriptionAccount {
 		tvboxCfg.DirectSourceIDs = nil
 		tvboxCfg.CustomDirectSites = nil
 	}

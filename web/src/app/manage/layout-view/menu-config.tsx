@@ -51,8 +51,8 @@ export const menuItems: MenuItem[] = [
     icon: <CloudServerOutlined />,
     label: "服务集成",
     children: [
-      { key: "/manage/system/tmdb", label: "TMDB 刮削" },
       { key: "/manage/system/notify", label: "通知推送" },
+      { key: "/manage/system/tmdb", label: "TMDB 刮削" },
       { key: "/manage/system/sentry", label: "Sentry 监控" },
       { key: "/manage/system/umami", label: "Umami 统计" },
     ],

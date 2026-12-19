@@ -25,8 +25,6 @@ import { useManagePermission } from "@/lib/manage-permission";
 import { usePrimarySource } from "@/lib/manage-primary";
 import { useFormDirtyTracker } from "@/lib/use-form-dirty";
 import ManagePageHeader from "@/app/manage/components/page-header";
-import { useSiteConfig } from "@/components/common/SiteGuard";
-import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 import UnsavedChangesBar from "@/app/manage/components/unsaved-changes-bar";
 import DirectSitesSection from "./direct-sites-section";
 import SourceCheckboxGrid, {
@@ -105,9 +103,6 @@ export default function SubscribePageView() {
   const activePrimaryId = primary?.id || "";
   const loadedPrimaryRef = useRef<string | undefined>(undefined);
   const canOperate = canWrite && Boolean(primarySourceId);
-  const { config } = useSiteConfig();
-  const accountSubscriptions = resolveSubscriptionMode(config) === "account";
-  const canEditDirectSites = canOperate && !accountSubscriptions;
 
   const filterSources = Form.useWatch("filterSources", form) ?? false;
   const directSourceIds = Form.useWatch("directSourceIds", form) ?? [];
@@ -355,12 +350,7 @@ export default function SubscribePageView() {
                   <span>TVBox 订阅</span>
                 </Space>
               }
-              extra={
-                <Space size={8}>
-                  {accountSubscriptions && <Tag color="warning">直连已停用</Tag>}
-                  {readonlyTag}
-                </Space>
-              }
+              extra={readonlyTag}
             >
               <Flex vertical gap={8}>
                 <div className={styles.sectionBlock}>
@@ -379,14 +369,14 @@ export default function SubscribePageView() {
                     <Space size={8}>
                       <Button
                         size="small"
-                        disabled={!canEditDirectSites || sources.length === 0}
+                        disabled={!canOperate || sources.length === 0}
                         onClick={selectAllDirect}
                       >
                         全选启用源
                       </Button>
                       <Button
                         size="small"
-                        disabled={!canEditDirectSites}
+                        disabled={!canOperate}
                         onClick={() => clearField("directSourceIds")}
                       >
                         清空
@@ -403,7 +393,7 @@ export default function SubscribePageView() {
                     <Form.Item name="directSourceIds" noStyle>
                       <SourceCheckboxGrid
                         options={sources}
-                        disabled={!canEditDirectSites}
+                        disabled={!canOperate}
                         showFormat
                         showPrimaryTag
                       />
@@ -413,7 +403,7 @@ export default function SubscribePageView() {
 
                 <Divider style={{ margin: "16px 0" }} />
 
-                <ConfigProvider componentDisabled={!canEditDirectSites}>
+                <ConfigProvider componentDisabled={!canOperate}>
                   <DirectSitesSection count={customDirectSites.length} />
                 </ConfigProvider>
               </Flex>

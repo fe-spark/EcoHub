@@ -8,7 +8,6 @@ import { buildProvideSubscribeUrl, copyTextToClipboard } from "@/lib/provide-url
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useExpired, type Subscription } from "@/components/common/SubscriptionLink";
-import { resolveSubscriptionMode, type SubscriptionModeConfig } from "@/lib/subscription-mode";
 
 interface SubscribeItem {
   key: string;
@@ -35,15 +34,17 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
   const { message } = useAppMessage();
   const { token } = theme.useToken();
   const [adminConfig, setAdminConfig] = useState<
-    (SubscriptionModeConfig & { siteUrl?: string; provideKey?: string; privateAccess?: boolean }) | null
+    { siteUrl?: string; provideKey?: string; privateAccess?: boolean; subscriptionsDisabled?: boolean } | null
   >(null);
   const [failed, setFailed] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [ownSub, setOwnSub] = useState<Subscription | null | undefined>(undefined);
   const [activeKey, setActiveKey] = useState<string>("tvbox");
 
   useEffect(() => {
     if (!open) {
       setFailed(false);
+      setIsAdmin(false);
       setAdminConfig(null);
       setOwnSub(undefined);
       return;
@@ -54,18 +55,19 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
         if (!active) return;
         if (resp.code === 0 && resp.data) {
           setAdminConfig(resp.data);
-          if (resolveSubscriptionMode(resp.data) === "account") {
-            try {
-              const me = await ApiGet<{ id: number }>("/manage/user/info");
-              if (!active || me.code !== 0 || !me.data?.id) {
-                if (active) setOwnSub(null);
-                return;
-              }
-              const sub = await ApiGet<Subscription | null>(`/manage/viewer/subscriptions/${me.data.id}`);
+          try {
+            const me = await ApiGet<{ id: number; isAdmin?: boolean }>("/manage/user/info");
+            if (!active) return;
+            const admin = me.code === 0 && Boolean(me.data?.isAdmin);
+            setIsAdmin(admin);
+            if (!admin && resp.data.privateAccess && !resp.data.subscriptionsDisabled) {
+              const sub = await ApiGet<Subscription | null>("/account/subscription");
               if (active) setOwnSub(sub.code === 0 ? sub.data : null);
-            } catch {
-              if (active) setOwnSub(null);
+            } else {
+              setOwnSub(null);
             }
+          } catch {
+            if (active) setOwnSub(null);
           }
         } else {
           setFailed(true);
@@ -79,21 +81,19 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
     };
   }, [open]);
 
-  const mode = resolveSubscriptionMode(adminConfig ?? publicConfig);
-  const isAccountMode = mode === "account";
+  const disabled = Boolean((adminConfig ?? publicConfig)?.subscriptionsDisabled);
+  const isPrivate = Boolean(adminConfig ? adminConfig.privateAccess : publicConfig?.privateAccess);
+  const usePersonalLink = !isAdmin && isPrivate && !disabled;
   const ownSubExpired = useExpired(ownSub?.expiresAt);
-  const ownSubKey = isAccountMode && ownSub?.key && !ownSubExpired ? ownSub.key : "";
-  const effectiveKey = isAccountMode ? ownSubKey : (adminConfig?.provideKey || publicConfig?.provideKey)?.trim();
-  const effectivePrivate = isAccountMode
-    ? true
-    : Boolean(adminConfig ? adminConfig.privateAccess : publicConfig?.privateAccess);
+  const ownSubKey = usePersonalLink && ownSub?.key && !ownSubExpired ? ownSub.key : "";
+  const effectiveKey = usePersonalLink ? ownSubKey : (adminConfig?.provideKey || publicConfig?.provideKey)?.trim();
   const activeSiteUrl = adminConfig?.siteUrl || publicConfig?.siteUrl;
 
-  const visibleItems = isAccountMode ? ALL_ITEMS.filter((item) => item.key !== "client") : ALL_ITEMS;
+  const visibleItems = usePersonalLink ? ALL_ITEMS.filter((item) => item.key !== "client") : ALL_ITEMS;
   const activeItem = visibleItems.find((item) => item.key === activeKey) ?? visibleItems[0];
   const activeUrl = buildProvideSubscribeUrl(activeItem.path, {
     siteUrl: activeSiteUrl,
-    privateAccess: effectivePrivate,
+    privateAccess: isPrivate,
     provideKey: effectiveKey,
     withKey: activeItem.withKey,
   });
@@ -108,12 +108,12 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
     <Space size={8}>
       <LinkOutlined style={{ color: token.colorPrimary }} />
       <span>订阅地址</span>
-      {adminConfig && isAccountMode && <Tag color="success">个人专属</Tag>}
+      {adminConfig && usePersonalLink && <Tag color="success">个人专属</Tag>}
     </Space>
   );
 
-  const waiting = !adminConfig || (isAccountMode && ownSub === undefined);
-  if (!adminConfig || mode === "disabled" || (isAccountMode && !ownSubKey)) {
+  const waiting = !adminConfig || (usePersonalLink && ownSub === undefined);
+  if (!adminConfig || disabled || (usePersonalLink && !ownSubKey)) {
     return (
       <Modal
         open={open}
@@ -121,9 +121,9 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
         width={440}
         onCancel={onClose}
         footer={
-          waiting || failed ? null : (
-            <Button type="primary" href={isAccountMode ? "/manage/system/users" : "/manage/system/website"}>
-              {isAccountMode ? "前往用户账号" : "前往网站配置"}
+          waiting || failed || !isAdmin ? null : (
+            <Button type="primary" href="/manage/system/website">
+              前往网站配置
             </Button>
           )
         }
@@ -140,7 +140,7 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
             styles={{ image: { height: 40, marginBottom: 4 } }}
             description={
               <Typography.Text type="secondary">
-                {isAccountMode
+                {usePersonalLink
                   ? ownSub?.requiresReissue
                     ? "无法读取原链接"
                     : ownSubExpired
@@ -163,14 +163,13 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
       width={460}
       title={titleNode}
       footer={
-        isAccountMode ? (
+        usePersonalLink ? (
           <Flex justify="space-between" align="center" style={{ width: "100%" }}>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {ownSub?.expiresAt
                 ? `到期于 ${new Date(ownSub.expiresAt).toLocaleString()}`
                 : "长期有效"}
             </Typography.Text>
-            <Button href="/manage/system/users">管理账号订阅</Button>
           </Flex>
         ) : null
       }

@@ -6,7 +6,6 @@ import { ApiDelete, ApiGet, ApiPut } from "@/lib/client-api";
 import { SubscriptionLink, useExpired, type Subscription } from "@/components/common/SubscriptionLink";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useSiteConfig } from "@/components/common/SiteGuard";
-import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 
 const { Text } = Typography;
 const DAYS = { week: 7, month: 30, quarter: 90 };
@@ -25,7 +24,7 @@ export function ViewerSubscription({
   onClose: () => void;
 }) {
   const { config } = useSiteConfig();
-  const mode = resolveSubscriptionMode(config);
+  const disabled = Boolean(config?.subscriptionsDisabled);
   const { message } = useAppMessage();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [loading, setLoading] = useState(true);
@@ -94,11 +93,9 @@ export function ViewerSubscription({
         ? { label: "已过期", color: "error" }
         : subscription?.requiresReissue
           ? { label: "无法读取原链接", color: "warning" }
-          : mode === "account"
-            ? { label: "生效中", color: "success" }
-            : mode === "disabled"
-              ? { label: "订阅已关闭", color: "error" }
-              : { label: "待启用", color: "warning" };
+          : disabled
+            ? { label: "订阅已关闭", color: "error" }
+            : { label: "生效中", color: "success" };
 
   const manageControls = subscription && (
     <Flex justify="space-between" align="center" gap={8} style={{ marginTop: "auto" }}>
@@ -124,11 +121,7 @@ export function ViewerSubscription({
         <Flex align="center" gap={8} wrap="wrap" style={{ paddingRight: 28 }}>
           <span>{user.userName} 的订阅链接</span>
           {!loading && subscription && <Tag color={status.color}>{status.label}</Tag>}
-          {!loading && !subscription && mode !== "account" && (
-            <Tag color={mode === "disabled" ? "error" : "warning"}>
-              {mode === "disabled" ? "订阅已关闭" : "未生效"}
-            </Tag>
-          )}
+          {!loading && !subscription && disabled && <Tag color="error">订阅已关闭</Tag>}
           {!loading && subscription && (
             <Text type="secondary" style={{ fontSize: 12, fontWeight: 400, marginLeft: "auto" }}>
               {subscription.expiresAt

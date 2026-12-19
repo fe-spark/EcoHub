@@ -80,7 +80,7 @@ func TestClampNewUser(t *testing.T) {
 		t.Fatalf("non-admin create = %d/%d", role, status)
 	}
 	role, status = ClampNewUser(true, UserRoleVisitor, 1)
-	if role != UserRoleViewer || status != 1 {
+	if role != UserRoleVisitor || status != 1 {
 		t.Fatalf("admin create = %d/%d", role, status)
 	}
 }

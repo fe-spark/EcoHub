@@ -364,5 +364,21 @@ func TestPrivateAccessGuard_VisitorMultiLogin(t *testing.T) {
 		if !HasValidPrivateRequestAuth(c, "secret-private") {
 			t.Fatalf("%s expected HasValidPrivateRequestAuth=true", name)
 		}
+
+		// 携带 s_ 个人订阅参数时不应短路有效登录态，也不应计入共享密钥失败限流
+		resetProvideKeyRateLimit()
+		for i := 0; i < provideKeyMaxFailures+2; i++ {
+			cSub, _ := gin.CreateTestContext(httptest.NewRecorder())
+			reqSub, _ := http.NewRequest(http.MethodGet, "/api/config/basic?key=s_personal_key_example", nil)
+			reqSub.RemoteAddr = "198.51.100.20:12345"
+			reqSub.Header.Set("Authorization", "Bearer "+tok)
+			cSub.Request = reqSub
+			if !HasValidPrivateRequestAuth(cSub, "secret-private") {
+				t.Fatalf("%s attempt %d expected HasValidPrivateRequestAuth=true with s_ query and valid session", name, i+1)
+			}
+		}
+		if !isProvideKeyAllowed("198.51.100.20") {
+			t.Fatalf("%s expected s_ query not to count toward shared key rate limit", name)
+		}
 	}
 }

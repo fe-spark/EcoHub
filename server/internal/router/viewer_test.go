@@ -99,7 +99,7 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 		}
 	}
 	requireStatus(call(http.MethodGet, "/api/provide/tvbox", "", ""), http.StatusUnauthorized)
-	requireStatus(call(http.MethodGet, "/api/provide/tvbox?key=legacy-subscription-test", "", ""), http.StatusForbidden)
+	requireStatus(call(http.MethodGet, "/api/provide/tvbox?key=legacy-subscription-test", "", ""), http.StatusOK)
 	first := keyFrom(call(http.MethodPut, manage, auth, `{"expiresAt":null}`))
 	get := call(http.MethodGet, manage, auth, "")
 	if keyFrom(get) != first || !strings.Contains(get.Header().Get("Cache-Control"), "no-store") {
@@ -113,6 +113,7 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 	requireStatus(call(http.MethodGet, "/api/categories?key="+first, "", ""), http.StatusForbidden)
 	requireStatus(call(http.MethodGet, "/api/account/history?key="+first, "", ""), http.StatusUnauthorized)
 	requireStatus(call(http.MethodGet, "/api/provide/app?key="+first, "", ""), http.StatusForbidden)
+	requireStatus(call(http.MethodGet, "/api/provide/app?key=legacy-subscription-test", "", ""), http.StatusOK)
 	expires := time.Now().UTC().Truncate(time.Second).Add(24*time.Hour + 777*time.Millisecond)
 	issued := keyFrom(call(http.MethodPut, manage, auth, fmt.Sprintf(`{"expiresAt":%q}`, expires.Format(time.RFC3339Nano))))
 	var saved model.ViewerSubscription
@@ -165,7 +166,7 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 	if err := repobase.SaveSiteBasic(site); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(call(http.MethodGet, "/api/provide/tvbox", "", ""), http.StatusUnauthorized)
+	requireStatus(call(http.MethodGet, "/api/provide/tvbox", "", ""), http.StatusOK)
 	requireStatus(call(http.MethodGet, "/api/provide/tvbox?key="+final, "", ""), http.StatusOK)
 	site.SubscriptionsDisabled = true
 	if err := repobase.SaveSiteBasic(site); err != nil {
@@ -231,7 +232,8 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	}
 	check(http.MethodGet, "/api/manage/user/info", viewer, "", 403)
 	check(http.MethodPost, "/api/manage/user/profile", viewer, "", 403)
-	check(http.MethodGet, "/api/manage/user/info", visitor, "", 403)
+	check(http.MethodGet, "/api/manage/user/info", visitor, "", 200)
+	check(http.MethodPost, "/api/manage/user/profile", visitor, "", 403)
 	check(http.MethodGet, "/api/account/info", viewer, "", 200)
 	check(http.MethodGet, "/api/account/favorites", "", site.ProvideKey, 401)
 	check(http.MethodGet, "/api/categories", "", site.ProvideKey, 200)

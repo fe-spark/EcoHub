@@ -62,7 +62,7 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 		return
 	}
 	if !httpx.IsAdminRequest(c) {
-		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c, cfg.ProvideKey, cfg.SubscriptionMode() != model.SubscriptionLegacy) {
+		if cfg.PrivateAccess && !middleware.HasValidPrivateRequestAuth(c, cfg.ProvideKey, cfg.SubscriptionsDisabled) {
 			cfg = model.BasicConfig{
 				SiteName:      cfg.SiteName,
 				Logo:          cfg.Logo,

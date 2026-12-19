@@ -161,6 +161,7 @@ export function UserDrawer({ open, editingUser, currentUser, loading, onOk, onCa
         <Form.Item name="role" label="身份角色" initialValue={3}>
           <Select disabled={Boolean(editingUser?.builtin) || !currentUser?.builtin}>
             {(currentUser?.builtin || editingUser?.isAdmin) && <Option value={Role.Admin}>管理员</Option>}
+            <Option value={Role.Visitor}>访客</Option>
             <Option value={Role.Viewer}>普通用户</Option>
           </Select>
         </Form.Item>

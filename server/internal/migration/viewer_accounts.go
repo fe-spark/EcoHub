@@ -16,7 +16,7 @@ func migrateViewerAccounts(db *gorm.DB) error {
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		users := func() *gorm.DB { return tx.Unscoped().Model(&model.User{}) }
-		if err := users().Where("id <> ? AND (role IS NULL OR role NOT IN ?)", config.UserIdInitialVal, []int{model.UserRoleAdmin, model.UserRoleViewer}).UpdateColumn("role", model.UserRoleViewer).Error; err != nil {
+		if err := users().Where("id <> ? AND (role IS NULL OR role NOT IN ?)", config.UserIdInitialVal, []int{model.UserRoleAdmin, model.UserRoleVisitor, model.UserRoleViewer}).UpdateColumn("role", model.UserRoleViewer).Error; err != nil {
 			return err
 		}
 		if err := users().Where("id = ? AND (role IS NULL OR role <> ?)", config.UserIdInitialVal, model.UserRoleAdmin).UpdateColumn("role", model.UserRoleAdmin).Error; err != nil {

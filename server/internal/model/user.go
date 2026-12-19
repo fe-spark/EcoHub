@@ -66,7 +66,7 @@ func ClampNewUser(operatorIsAdmin bool, role, status int) (int, int) {
 	if !operatorIsAdmin {
 		return UserRoleViewer, 0
 	}
-	if role != UserRoleAdmin {
+	if role != UserRoleAdmin && role != UserRoleVisitor {
 		role = UserRoleViewer
 	}
 	if status != 0 && status != 1 {
@@ -95,7 +95,7 @@ func CheckUserUpdate(operatorID uint, operatorRole int, targetID uint, targetNam
 		}
 	}
 	if roleChanged {
-		if *nextRole != UserRoleAdmin && *nextRole != UserRoleViewer {
+		if *nextRole != UserRoleAdmin && *nextRole != UserRoleVisitor && *nextRole != UserRoleViewer {
 			return "无效的用户角色"
 		}
 		if IsBuiltinAccount(targetID, targetName) {

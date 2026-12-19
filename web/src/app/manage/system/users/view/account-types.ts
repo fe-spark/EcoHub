@@ -1,5 +1,5 @@
 export const Status = { Active: 0, Disabled: 1 } as const;
-export const Role = { Admin: 1, Viewer: 3 } as const;
+export const Role = { Admin: 1, Visitor: 2, Viewer: 3 } as const;
 export type AccountRow = {
   id: number;
   userName: string;
@@ -10,6 +10,7 @@ export type AccountRow = {
   status: number;
   canWrite: boolean;
   isAdmin: boolean;
+  isVisitor?: boolean;
   builtin: boolean;
   registrationSource: string;
   createdAt: string;

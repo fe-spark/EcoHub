@@ -12,6 +12,7 @@ export type ViewerAccount = {
   avatar: string;
   role: number;
   isAdmin: boolean;
+  isVisitor?: boolean;
 };
 
 export * from "./account-api";

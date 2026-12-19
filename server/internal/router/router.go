@@ -123,20 +123,20 @@ func SetupRouter() *gin.Engine {
 			sysConfig.GET(`/basic`, admin.ManageHd.SiteBasicConfig)
 			sysConfig.POST(`/basic`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteBasic)
 
-			sysConfig.GET(`/access`, admin.ManageHd.SiteAccessConfig)
+			sysConfig.GET(`/access`, middleware.AdminAccess(), admin.ManageHd.SiteAccessConfig)
 			sysConfig.POST(`/access`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteAccess)
 
-			sysConfig.GET(`/media-proxy`, admin.ManageHd.SiteMediaProxyConfig)
+			sysConfig.GET(`/media-proxy`, middleware.AdminAccess(), admin.ManageHd.SiteMediaProxyConfig)
 			sysConfig.POST(`/media-proxy`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteMediaProxy)
 
-			sysConfig.GET(`/danmaku`, admin.ManageHd.SiteDanmakuConfig)
+			sysConfig.GET(`/danmaku`, middleware.AdminAccess(), admin.ManageHd.SiteDanmakuConfig)
 			sysConfig.POST(`/danmaku`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteDanmaku)
 			sysConfig.POST(`/danmaku/test`, middleware.AdminAccess(), admin.ManageHd.TestSiteDanmaku)
 
-			sysConfig.GET(`/tip`, admin.ManageHd.SiteTipConfig)
+			sysConfig.GET(`/tip`, middleware.AdminAccess(), admin.ManageHd.SiteTipConfig)
 			sysConfig.POST(`/tip`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteTip)
 
-			sysConfig.GET(`/notice`, admin.ManageHd.SiteNoticeConfig)
+			sysConfig.GET(`/notice`, middleware.AdminAccess(), admin.ManageHd.SiteNoticeConfig)
 			sysConfig.POST(`/notice`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteNotice)
 
 			// 配置备份：导出/导入（需管理密码，不含影视库存与账号，仅超级管理员）
@@ -309,7 +309,7 @@ func SetupRouter() *gin.Engine {
 		// 采集网络代理相关
 		proxyRoute := manageRoute.Group(`/proxy`)
 		{
-			proxyRoute.GET(`/config`, proxy.ProxyHd.GetConfig)
+			proxyRoute.GET(`/config`, middleware.AdminAccess(), proxy.ProxyHd.GetConfig)
 			proxyRoute.POST(`/config`, middleware.AdminAccess(), proxy.ProxyHd.UpdateConfig)
 			proxyRoute.POST(`/config/test`, middleware.AdminAccess(), proxy.ProxyHd.TestProxy)
 		}
@@ -317,7 +317,7 @@ func SetupRouter() *gin.Engine {
 		// 消息通知相关
 		notifyRoute := manageRoute.Group(`/notify`)
 		{
-			notifyRoute.GET(`/config`, notify.NotifyHd.GetConfig)
+			notifyRoute.GET(`/config`, middleware.AdminAccess(), notify.NotifyHd.GetConfig)
 			notifyRoute.POST(`/config`, middleware.AdminAccess(), notify.NotifyHd.UpdateConfig)
 			notifyRoute.POST(`/config/test`, middleware.AdminAccess(), notify.NotifyHd.TestNotify)
 		}

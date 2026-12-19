@@ -23,14 +23,14 @@ export default async function SystemRedirectPage({ searchParams }: SystemRedirec
     isAdmin = false;
   }
 
+  if (!isAdmin) {
+    redirect("/manage");
+  }
   if (tab === "website") {
     redirect("/manage/system/website");
   }
-  if (isAdmin && (tab === "notify" || tab === "tmdb" || tab === "proxy" || tab === "security" || tab === "logs" || tab === "users")) {
+  if (tab === "notify" || tab === "tmdb" || tab === "proxy" || tab === "security" || tab === "logs" || tab === "users") {
     redirect(`/manage/system/${tab}`);
   }
-  if (isAdmin) {
-    redirect("/manage/system/proxy");
-  }
-  redirect("/manage/system/website");
+  redirect("/manage/system/proxy");
 }
