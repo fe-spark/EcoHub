@@ -1,10 +1,8 @@
 # 前端说明
 
-中文 | [English](./README_EN.md)
-
 `web/` 为 EcoHub 的 Next.js 前端，包含前台、登录页和管理后台。
 
-技术栈：Next.js 16、React 19、TypeScript、Ant Design 6、Axios、Less、Artplayer、Hls.js。
+技术栈：Next.js 16、React 19、TypeScript、Ant Design 6、Axios、Less、Artplayer、Hls.js、Video.js、ECharts、Swiper、`@dnd-kit/*`、dayjs、react-markdown。
 
 ## 请求转发
 
@@ -45,7 +43,7 @@ API_URL=http://127.0.0.1:8080
 
 ### 在容器中运行前端
 
-使用根目录开发编排仅构建并启动前端容器（编排说明见 [开发指南](../docs/dev/setup.md#开发编排)）：
+使用根目录开发编排仅构建并启动前端容器（编排说明见 [架构与开发指南](../docs/architecture.md#本地开发环境)）：
 
 ```bash
 docker compose up -d mysql redis
@@ -74,7 +72,7 @@ docker compose up -d --build web
 ## 鉴权
 
 - 登录状态保存在后端下发的 HttpOnly cookie `ecohub_auth_token` 中。
-- 访问 `/manage` 时进行两道检查：`src/proxy.ts` 先检查 cookie 是否存在，不存在时跳转到 `/login`；`src/app/manage/layout.tsx` 再请求 `/api/manage/user/info`，后端校验失败时同样跳转到 `/login`。
+- 访问 `/manage` 时进行两道检查：`src/proxy.ts` 先检查 cookie 是否存在，不存在时跳转到 `/login`；`src/app/manage/layout.tsx` 再请求 `/api/manage/user/info`，后端明确未登录/无权限时跳转到 `/login`，若后端返回 `503` 或暂时不可达（`isServerUnavailableError`）则保留页面交由维护态等待恢复。
 - JWT、Redis 中的 token 和写权限均由后端判断。`src/lib/client-api.ts` 收到 `401` 时跳转到 `/login`，收到 `403` 时提示无权限。
 
 ## 目录结构
@@ -82,12 +80,14 @@ docker compose up -d --build web
 ```text
 web/
 ├── src/app/(public)/    # 前台
+├── src/app/api/         # Next.js 路由接口
 ├── src/app/login/       # 登录页
+├── src/app/register/    # 注册页
 ├── src/app/manage/      # 管理后台
 ├── src/components/      # 公共组件
 ├── src/lib/             # server-api.ts、client-api.ts、api-base.ts 等
+├── src/types/           # 共享类型定义
 ├── src/proxy.ts         # /manage 的 cookie 检查
-├── patches/             # npm install 后由 patch-package 应用的补丁
 └── next.config.ts       # /api/* 转发、standalone 输出
 ```
 
@@ -102,4 +102,4 @@ web/
 
 ## 相关文档
 
-[总览](../README.md) · [服务端说明](../server/README.md) · [部署指南](../docs/guide/deploy.md) · [核心机制](../docs/dev/architecture.md) · [常见问题](../docs/guide/faq.md)
+[总览](../README.md) · [服务端说明](../server/README.md) · [部署与运维指南](../docs/deploy.md) · [架构与开发指南](../docs/architecture.md) · [常见问题与观影账号](../docs/faq.md)

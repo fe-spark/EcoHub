@@ -270,7 +270,7 @@
 ### 升级说明
 
 - v3.0.x / v3.1.x / v3.2.x：通过 `ecohub` 安装的，执行 `ecohub update`；使用 1Panel 或自行维护 compose 的，在安装目录执行 `docker compose pull && docker compose up -d`。
-- 首次启动自动补充 `banner_quick_configs` 表的 `manual_mode`、`auto_scrape`、`filter_unscraped` 字段及 `banner_slots.tmdb_id` 列，无需停服锁表。
+- 首次启动自动补充 `banner_quick_config` 表的 `manual_mode`、`auto_scrape`、`filter_unscraped` 字段及 `banner_slot.tmdb_id` 列，无需停服锁表。
 - v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/main/docs/guide/v2-to-v3.md)。
 
 ### v3.2.6 更新内容
