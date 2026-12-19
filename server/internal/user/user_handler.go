@@ -122,12 +122,21 @@ func reserveLoginAttempts(ipKey, ipAcctKey string) bool {
 	return true
 }
 
-func clearLoginAttempts(keys ...string) {
+// Refund only this attempt. Other accounts on the same IP retain their failures.
+func releaseLoginAttempt(ipKey, accountKey string) {
 	loginFailMu.Lock()
 	defer loginFailMu.Unlock()
-	for _, key := range keys {
-		delete(loginFailState, key)
+	delete(loginFailState, accountKey)
+	st := loginFailState[ipKey]
+	if st.fails <= 1 {
+		delete(loginFailState, ipKey)
+		return
 	}
+	st.fails--
+	if st.fails < loginMaxIPFails {
+		st.lockUntil = time.Time{}
+	}
+	loginFailState[ipKey] = st
 }
 
 // Login 管理员登录接口
@@ -163,7 +172,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 	token, err := UserSvc.loginOnDevice(u.UserName, u.Password, device, sessionLabel(c.Request.UserAgent(), u.ClientDevice), u.ReplaceOldest, u.ReplaceDevice)
 	if err != nil {
 		if errors.Is(err, errRegistrationRejected) || err == errRegistrationPending || err == errDeviceLimit {
-			clearLoginAttempts(ipKey, ipAcctKey)
+			releaseLoginAttempt(ipKey, ipAcctKey)
 		}
 		var rejection *rejectedApplication
 		if errors.As(err, &rejection) {
@@ -181,7 +190,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 		dto.Failed(err.Error(), c)
 		return
 	}
-	clearLoginAttempts(ipKey, ipAcctKey)
+	releaseLoginAttempt(ipKey, ipAcctKey)
 	httpx.SetAuthCookie(c, token)
 	httpx.SetBrowserDeviceCookie(c, device)
 	claims, _ := utils.ParseToken(token)

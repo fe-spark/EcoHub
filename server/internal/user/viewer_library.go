@@ -81,7 +81,7 @@ func libraryPage(c *gin.Context, q *gorm.DB, table string) (*gorm.DB, int64, err
 	size := min(100, max(1, page.PageSize))
 	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
 		escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(keyword)
-		q = q.Where(table+".mid IN (?)", q.Session(&gorm.Session{NewDB: true}).Model(&model.FilmIndex{}).Select("mid").Where("name LIKE ? ESCAPE '!'", "%"+escaped+"%"))
+		q = q.Where("(SELECT f.name FROM "+model.TableFilmIndex+" AS f WHERE f.mid = "+table+".mid LIMIT 1) LIKE ? ESCAPE '!'", "%"+escaped+"%")
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {

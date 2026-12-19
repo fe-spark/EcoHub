@@ -117,7 +117,9 @@ export function createProgressSync(
     }
   };
 
+  let restored: Position | undefined;
   function resumeDraft() {
+    if (restored) return restored;
     if (!accountID || initialRevision === undefined || state.latest || state.phase !== "ready") return;
     const draft = readProgressDraft(state.draftKey);
     if (!draft || draft.mid !== mid) return;
@@ -126,7 +128,7 @@ export function createProgressSync(
       discardDraft();
       return;
     }
-    state.last = state.latest = draft.position;
+    restored = state.last = state.latest = draft.position;
     void flush();
     return draft.position;
   }

@@ -23,8 +23,8 @@ type ViewerInvite struct {
 	EncryptedCode []byte     `json:"-"`
 	MaxUses       int        `json:"maxUses"`
 	Uses          int        `json:"uses"`
-	ExpiresAt     *time.Time `json:"expiresAt"`
-	InvalidatedAt *time.Time `json:"-"`
+	ExpiresAt     *time.Time `gorm:"index" json:"expiresAt"`
+	InvalidatedAt *time.Time `gorm:"index" json:"-"`
 	Revoked       bool       `json:"revoked"`
 	CreatedAt     time.Time  `json:"createdAt"`
 }
@@ -33,7 +33,7 @@ type ViewerSubscription struct {
 	UserID       uint       `gorm:"primaryKey;autoIncrement:false" json:"-"`
 	Digest       string     `gorm:"size:64;uniqueIndex;not null" json:"-"`
 	EncryptedKey []byte     `json:"-"`
-	ExpiresAt    *time.Time `json:"expiresAt"`
+	ExpiresAt    *time.Time `gorm:"index" json:"expiresAt"`
 	CreatedAt    time.Time  `json:"createdAt"`
 }
 

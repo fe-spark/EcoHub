@@ -5,7 +5,7 @@ import { useSiteConfig } from "./SiteGuard";
 import { copyTextToClipboard } from "@/lib/provide-url";
 import { useAppMessage } from "@/lib/useAppMessage";
 
-export type Subscription = { key: string; expiresAt: string | null; createdAt: string };
+export type Subscription = { requiresReissue?: boolean; key: string; expiresAt: string | null; createdAt: string };
 const FORMATS = { tvbox: "TVBox / 影视仓", vod: "MacCMS", live: "直播" };
 
 export function useExpired(expiresAt?: string | null) {

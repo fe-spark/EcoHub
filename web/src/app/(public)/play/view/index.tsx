@@ -51,7 +51,7 @@ export default function PlayPageView({
   const { navigate } = useContentNavigate();
   const { message } = useAppMessage();
   const account = useViewerAccount();
-  const { save: saveCloudProgress, issue: syncIssue, useCloudRecord, resumePosition } =
+  const { save: saveCloudProgress, issue: syncIssue, useCloudRecord, resumePosition, restoring } =
     useCloudProgress(filmId, historyRevision, resumeFromLatest);
   const initialPlaybackState = buildInitialPlaybackState(data, initialTime);
 
@@ -95,13 +95,16 @@ export default function PlayPageView({
     [],
   );
 
+  const [appliedDraft, setAppliedDraft] = useState<typeof resumePosition>(null);
+  const applyingDraft = !!resumePosition && resumePosition !== appliedDraft;
   useEffect(() => {
-    if (!resumePosition) return;
+    if (!applyingDraft || !resumePosition) return;
+    setAppliedDraft(resumePosition);
     const index = resumePosition.episodeIndex ?? 0;
     const source = currentFilm?.list?.find((item: { id: string }) => item.id === resumePosition.sourceId);
     const episode = source?.linkList?.[index];
     if (episode) applyPlaybackSelection(source.id, index, episode, resumePosition.currentTime ?? 0);
-  }, [applyPlaybackSelection, currentFilm, resumePosition]);
+  }, [applyingDraft, applyPlaybackSelection, currentFilm, resumePosition]);
 
   const {
     preferEnabled,
@@ -388,7 +391,7 @@ export default function PlayPageView({
                 </div>
               </div>
             ) : (
-              preferBootstrapped &&
+              !restoring && !applyingDraft && preferBootstrapped &&
               current?.link && (
                 <VideoPlayer
                   key={`${playingSourceId}-${current.index}-${current.link}`}

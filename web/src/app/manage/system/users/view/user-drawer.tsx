@@ -24,7 +24,7 @@ export function UserDrawer({ open, editingUser, currentUser, loading, onOk, onCa
   const canChangePassword = !editingUser?.builtin || editingUser.id === currentUser?.id;
   const needsOldPassword = Boolean(editingUser && (editingUser.isAdmin || role === Role.Admin));
   const updatingBuiltinEmail = Boolean(
-    editingUser?.builtin && email !== undefined && email.trim() !== (editingUser.email || ""),
+    editingUser?.builtin && email !== undefined && email.trim().toLowerCase() !== (editingUser.email || "").trim().toLowerCase(),
   );
 
   useEffect(() => {
@@ -133,9 +133,9 @@ export function UserDrawer({ open, editingUser, currentUser, loading, onOk, onCa
         {((needsOldPassword && password) || updatingBuiltinEmail) && (
           <Form.Item
             name="oldPassword"
-            label="该账号的原密码"
+            label="你的当前密码"
             preserve={false}
-            rules={[{ required: true, message: "请输入该账号当前使用的密码" }]}
+            rules={[{ required: true, message: "请输入你本人当前使用的密码" }]}
           >
             <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
           </Form.Item>

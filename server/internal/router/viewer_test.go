@@ -113,14 +113,31 @@ func TestAccountSubscriptionLifecycle(t *testing.T) {
 	requireStatus(call(http.MethodGet, "/api/categories?key="+first, "", ""), http.StatusForbidden)
 	requireStatus(call(http.MethodGet, "/api/account/history?key="+first, "", ""), http.StatusUnauthorized)
 	requireStatus(call(http.MethodGet, "/api/provide/app?key="+first, "", ""), http.StatusForbidden)
-	expires := time.Now().UTC().Truncate(time.Millisecond).Add(24 * time.Hour)
+	expires := time.Now().UTC().Truncate(time.Second).Add(24*time.Hour + 777*time.Millisecond)
 	issued := keyFrom(call(http.MethodPut, manage, auth, fmt.Sprintf(`{"expiresAt":%q}`, expires.Format(time.RFC3339Nano))))
+	var saved model.ViewerSubscription
+	if err := conn.First(&saved, owner.ID).Error; err != nil || saved.ExpiresAt == nil || saved.ExpiresAt.Nanosecond() != 0 {
+		t.Fatalf("expected whole-second expiry, got %v, err %v", saved.ExpiresAt, err)
+	}
 	renew := fmt.Sprintf(`{"days":7,"previousExpiry":%q}`, expires.Format(time.RFC3339Nano))
 	if keyFrom(call(http.MethodPost, manage+"/renew", auth, renew)) != issued {
 		t.Fatal("renewal changed the subscription key")
 	}
 	if strings.Contains(call(http.MethodPost, manage+"/renew", auth, renew).Body.String(), `"code":0`) {
 		t.Fatal("stale renewal charged twice")
+	}
+	secret := config.JwtSecret
+	config.JwtSecret = "rotated-secret-for-test"
+	valid, checkErr := user.ValidateViewerSubscription(t.Context(), issued)
+	config.JwtSecret = secret
+	if valid || checkErr != nil {
+		t.Fatalf("old key survived secret rotation: valid=%v err=%v", valid, checkErr)
+	}
+	if err := conn.Model(&saved).Update("encrypted_key", []byte("unreadable")).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(call(http.MethodGet, manage, auth, "").Body.String(), `"requiresReissue":true`) {
+		t.Fatal("unreadable key needs a visible recovery action")
 	}
 	second := keyFrom(call(http.MethodPut, manage, auth, `{}`))
 	if first == second {

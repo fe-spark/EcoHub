@@ -68,7 +68,7 @@ func checkAccountLimit(tx *gorm.DB, settings model.ViewerSettings) error {
 		return err
 	}
 	var count int64
-	if err := tx.Model(&model.User{}).Where("id <> ? AND status <> ?", config.UserIdInitialVal, model.UserStatusRegistrationRejected).Count(&count).Error; err != nil {
+	if err := tx.Model(&model.User{}).Where("id <> ? AND status NOT IN ?", config.UserIdInitialVal, []int{model.UserStatusPendingApproval, model.UserStatusRegistrationRejected}).Count(&count).Error; err != nil {
 		return err
 	}
 	if count >= int64(p.AccountLimit) {
@@ -123,7 +123,9 @@ func (h *UserHandler) SaveRetention(c *gin.Context) {
 	}
 	defer cleanupLock.Unlock()
 	data, _ := json.Marshal(p)
-	err := db.Mdb.WithContext(c.Request.Context()).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"retention"})}).Create(&model.ViewerSettings{ID: 1, RegistrationMode: registrationClosed, Retention: string(data)}).Error
+	err := withViewerLock(db.Mdb.WithContext(c.Request.Context()), "cleanup", 0, func(conn *gorm.DB) error {
+		return conn.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"retention"})}).Create(&model.ViewerSettings{ID: 1, RegistrationMode: registrationClosed, Retention: string(data)}).Error
+	})
 	if err != nil {
 		dto.Failed("保存失败", c)
 		return
@@ -170,12 +172,32 @@ func trimHistory(tx *gorm.DB, uid uint, limit int, cutoff time.Time) (int64, err
 	if !cutoff.IsZero() {
 		q = q.Where("updated_at < ?", cutoff)
 	}
-	var ids []int64
-	// Lock just this batch until deletion so a concurrent progress update cannot be lost.
-	if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Order("updated_at DESC, mid DESC").Offset(limit).Limit(cleanupBatch).Pluck("mid", &ids).Error; err != nil || len(ids) == 0 {
+	var rows []model.WatchProgress
+	// Snapshot without locking the retained prefix. A concurrent save changes revision.
+	if err := q.Select("mid, revision").Order("updated_at DESC, mid DESC").Offset(limit).Limit(cleanupBatch).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return 0, err
 	}
-	r := tx.Where("user_id = ? AND mid IN ?", uid, ids).Delete(&model.WatchProgress{})
+	return deleteUnchangedHistory(tx, uid, rows)
+}
+
+func deleteUnchangedHistory(tx *gorm.DB, uid uint, rows []model.WatchProgress) (int64, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	pairs := make([][]any, 0, len(rows))
+	for _, row := range rows {
+		pairs = append(pairs, []any{row.Mid, row.Revision})
+	}
+	// Drive the delete by (user_id, mid), even when MySQL prefers the recency index.
+	if tx.Dialector.Name() == "mysql" {
+		ids := make([]int64, len(rows))
+		for i, row := range rows {
+			ids[i] = row.Mid
+		}
+		r := tx.Exec("DELETE h FROM "+model.TableWatchProgress+" AS h FORCE INDEX (PRIMARY) WHERE h.user_id = ? AND h.mid IN ? AND (h.mid,h.revision) IN ?", uid, ids, pairs)
+		return r.RowsAffected, r.Error
+	}
+	r := tx.Where("user_id = ? AND (mid, revision) IN ?", uid, pairs).Delete(&model.WatchProgress{})
 	return r.RowsAffected, r.Error
 }
 
@@ -184,6 +206,7 @@ func cleanHistory(conn *gorm.DB, p retentionPolicy, now time.Time, result *clean
 		return nil
 	}
 	// Skip accounts within both limits. Only candidates need a write transaction.
+	var firstErr error
 	var after uint
 	var cutoff time.Time
 	if p.HistoryDays > 0 {
@@ -205,19 +228,25 @@ func cleanHistory(conn *gorm.DB, p retentionPolicy, now time.Time, result *clean
 		}
 		for _, uid := range users {
 			after = uid
+			var err error
 			if !cutoff.IsZero() {
-				if err := trimBatches(conn, uid, 0, cutoff, result); err != nil {
+				err = trimBatches(conn, uid, 0, cutoff, result)
+			}
+			if err == nil && p.HistoryLimit > 0 {
+				err = trimBatches(conn, uid, p.HistoryLimit, time.Time{}, result)
+			}
+			if err != nil {
+				if conn.Statement.Context.Err() != nil {
 					return err
 				}
-			}
-			if p.HistoryLimit > 0 {
-				if err := trimBatches(conn, uid, p.HistoryLimit, time.Time{}, result); err != nil {
-					return err
+				log.Printf("[Viewer] 历史清理跳过用户 %d: %v", uid, err)
+				if firstErr == nil {
+					firstErr = err
 				}
 			}
 		}
 		if len(users) < cleanupBatch {
-			return nil
+			return firstErr
 		}
 	}
 }
@@ -246,6 +275,17 @@ func runCleanup(conn *gorm.DB, now time.Time, manual bool, expected string) (cle
 		return result, errors.New("清理任务已在运行")
 	}
 	defer cleanupLock.Unlock()
+	long, closeSession := db.OpenLongSession(conn)
+	defer closeSession()
+	err := withViewerLock(long.WithContext(conn.Statement.Context), "cleanup", 0, func(c *gorm.DB) error {
+		var e error
+		result, e = cleanupLocked(c, now, manual, expected)
+		return e
+	})
+	return result, err
+}
+func cleanupLocked(conn *gorm.DB, now time.Time, manual bool, expected string) (cleanupResult, error) {
+	var result cleanupResult
 	settings, err := getViewerSettings(conn)
 	if err != nil {
 		return result, err

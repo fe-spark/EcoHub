@@ -2,6 +2,7 @@ package user
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"server/internal/config"
@@ -11,7 +12,6 @@ import (
 	"server/internal/utils"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type UserService struct{}
@@ -58,12 +58,12 @@ func (s *UserService) loginOnDevice(account, password, deviceID, label string, r
 			}
 		}
 	}
-	err = db.Mdb.Transaction(func(tx *gorm.DB) error {
+	err = withAccountLock(db.Mdb, u.ID, func(tx *gorm.DB) error {
 		var current model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, u.ID).Error; err != nil {
+		if err := tx.First(&current, u.ID).Error; err != nil {
 			return err
 		}
-		if current.Status != 0 || current.Password != u.Password {
+		if current.Status != 0 || current.Password != u.Password || current.Salt != u.Salt {
 			return errors.New("账号状态已变化，请重新登录")
 		}
 		token, err = utils.GenToken(current.ID, current.UserName, current.Role)
@@ -87,18 +87,20 @@ func (s *UserService) loginOnDevice(account, password, deviceID, label string, r
 				return errDeviceLimit
 			}
 		}
-		if err := issueDeviceSession(token, current.ID, deviceID, current.DeviceLimit, label, replaceOldest, target); err != nil {
+		previousLogin := current.LastLoginAt
+		if err := tx.Model(&model.User{}).Where("id = ?", current.ID).UpdateColumns(updates).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&current).UpdateColumns(updates).Error; err != nil {
+		if err := issueDeviceSession(token, current.ID, deviceID, current.DeviceLimit, label, replaceOldest, target); err != nil {
+			// The account lock still serializes logins. A failed session must not count as a login.
+			if restoreErr := tx.Model(&model.User{}).Where("id = ?", current.ID).UpdateColumn("last_login_at", previousLogin).Error; restoreErr != nil {
+				return errors.Join(err, restoreErr)
+			}
 			return err
 		}
 		return nil
 	})
 	if err != nil {
-		if token != "" && err != errDeviceLimit {
-			_ = RevokeUserToken(u.ID, u.Role, token)
-		}
 		return "", err
 	}
 	return
@@ -246,12 +248,10 @@ func (s *UserService) UpdateUser(operatorID uint, operatorRole int, req model.Us
 			return errors.New("登录设备上限须为 1 至 32 台")
 		}
 	}
-	return db.Mdb.Transaction(func(tx *gorm.DB) error {
-		return updateUser(tx, operatorID, operatorRole, req)
-	})
+	return updateUser(db.Mdb, operatorID, operatorRole, req, nil)
 }
 
-func updateUser(tx *gorm.DB, operatorID uint, operatorRole int, req model.UserUpdatePayload) error {
+func updateUser(conn *gorm.DB, operatorID uint, operatorRole int, req model.UserUpdatePayload, extra func(*gorm.DB) error) error {
 	if req.Email != nil {
 		if *req.Email != "" {
 			email, err := normalizeEmail(*req.Email)
@@ -260,12 +260,9 @@ func updateUser(tx *gorm.DB, operatorID uint, operatorRole int, req model.UserUp
 			}
 			req.Email = &email
 		}
-		if _, err := lockViewerSettings(tx); err != nil {
-			return err
-		}
 	}
 	var oldUser model.User
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&oldUser, req.ID).Error; err != nil {
+	if err := conn.First(&oldUser, req.ID).Error; err != nil {
 		return err
 	}
 	if oldUser.ID == 0 {
@@ -291,23 +288,29 @@ func updateUser(tx *gorm.DB, operatorID uint, operatorRole int, req model.UserUp
 		return errors.New("账号不可用")
 	}
 	u := oldUser
-	builtinEmailChanged := builtin && req.Email != nil && *req.Email != oldUser.Email
+	emailChanged := req.Email != nil && !strings.EqualFold(*req.Email, cleanMailbox(oldUser.Email))
+	builtinEmailChanged := builtin && emailChanged
 	passwordChanged := req.Password != nil && *req.Password != ""
 	if passwordChanged && !validAccountPassword(*req.Password) {
 		return errInvalidPassword
 	}
 	if builtinEmailChanged || (passwordChanged && (self || admin || promoting)) {
-		if err := verifyCurrentPassword(oldUser, req.OldPassword); err != nil {
+		actor := oldUser
+		if !self {
+			actor = model.User{}
+			if err := conn.First(&actor, operatorID).Error; err != nil {
+				return err
+			}
+			if actor.ID != config.UserIdInitialVal || actor.Status != 0 {
+				return errors.New("仅超级管理员可重置管理员密码")
+			}
+		}
+		if err := verifyCurrentPassword(actor, req.OldPassword); err != nil {
 			return err
 		}
 	}
 
-	if req.Email != nil {
-		if *req.Email != "" && *req.Email != oldUser.Email {
-			if err := checkEmailAvailable(tx, *req.Email, oldUser.ID); err != nil {
-				return err
-			}
-		}
+	if emailChanged {
 		u.Email = *req.Email
 	}
 	if req.NickName != nil {
@@ -340,37 +343,68 @@ func updateUser(tx *gorm.DB, operatorID uint, operatorRole int, req model.UserUp
 		u.Salt = newSalt
 		u.Password = utils.PasswordEncrypt(*req.Password, u.Salt)
 	}
-	// 先清令牌再改库。清失败则密码、角色、状态都不变，旧令牌仍只对应旧账号。
-	if passwordChanged || builtinEmailChanged || u.Status == 1 || roleChanged {
-		if err := ClearUserToken(u.ID); err != nil {
-			return err
-		}
-	}
 	if u.Password == "" {
 		return errors.New("无法生成密码哈希")
 	}
-	if err := updateUserInfo(tx, u); err != nil {
-		return err
-	}
-	if oldUser.Status == 0 && u.Status == 1 {
-		if err := tx.Delete(&model.ViewerSubscription{}, u.ID).Error; err != nil {
+	return withAccountLock(conn, u.ID, func(c *gorm.DB) error {
+		var current model.User
+		if err := c.First(&current, u.ID).Error; err != nil {
 			return err
 		}
-	}
-	if req.Avatar != nil && *req.Avatar == "" {
-		if err := tx.Where("user_id = ?", u.ID).Delete(&model.UserAvatar{}).Error; err != nil {
+		if current.Password != oldUser.Password || current.Role != oldUser.Role || current.Status != oldUser.Status || current.DeviceLimit != oldUser.DeviceLimit || current.Email != oldUser.Email || current.NickName != oldUser.NickName || current.Avatar != oldUser.Avatar {
+			return errors.New("账号信息已变化，请刷新后重试")
+		}
+		if emailChanged && u.Email != "" {
+			if err := checkEmailAvailable(c, u.Email, u.ID); err != nil {
+				return err
+			}
+		}
+		// Fail closed if session revocation is unavailable, before acquiring any row locks.
+		if passwordChanged || builtinEmailChanged || u.Status == 1 || roleChanged {
+			if err := ClearUserToken(u.ID); err != nil {
+				return err
+			}
+		}
+		err := c.Transaction(func(tx *gorm.DB) error {
+			if emailChanged && u.Email != "" {
+				if _, err := lockViewerSettings(tx); err != nil {
+					return err
+				}
+				if err := checkEmailAvailable(tx, u.Email, u.ID); err != nil {
+					return err
+				}
+			}
+			if err := updateUserInfo(tx, u); err != nil {
+				return err
+			}
+			if oldUser.Status == 0 && u.Status == 1 {
+				if err := tx.Delete(&model.ViewerSubscription{}, u.ID).Error; err != nil {
+					return err
+				}
+			}
+			if req.Avatar != nil && *req.Avatar == "" {
+				if err := tx.Where("user_id = ?", u.ID).Delete(&model.UserAvatar{}).Error; err != nil {
+					return err
+				}
+			}
+			if req.DeviceLimit != nil && *req.DeviceLimit != oldUser.DeviceLimit {
+				if err := tx.Model(&u).UpdateColumn("device_limit", *req.DeviceLimit).Error; err != nil {
+					return err
+				}
+			}
+			if extra != nil {
+				return extra(tx)
+			}
+			return nil
+		})
+		if err != nil {
 			return err
 		}
-	}
-	if req.DeviceLimit != nil && *req.DeviceLimit != oldUser.DeviceLimit {
-		if err := tx.Model(&u).UpdateColumn("device_limit", *req.DeviceLimit).Error; err != nil {
-			return err
-		}
-		if *req.DeviceLimit < normalizeDeviceLimit(oldUser.DeviceLimit) {
+		if req.DeviceLimit != nil && *req.DeviceLimit < normalizeDeviceLimit(oldUser.DeviceLimit) {
 			return trimUserSessions(u.ID, *req.DeviceLimit)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // DeleteUser 删除用户。operatorID、operatorRole 为当前登录人。
@@ -378,9 +412,9 @@ func (s *UserService) DeleteUser(operatorID uint, operatorRole int, id uint) err
 	if db.Mdb == nil {
 		return errors.New("数据库未连接")
 	}
-	return db.Mdb.Transaction(func(tx *gorm.DB) error {
+	return withAccountLock(db.Mdb, id, func(tx *gorm.DB) error {
 		var user model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, id).Error; err != nil {
+		if err := tx.First(&user, id).Error; err != nil {
 			return err
 		}
 		if msg := model.CheckUserDelete(operatorID, operatorRole, id, user.UserName); msg != "" {
@@ -392,7 +426,7 @@ func (s *UserService) DeleteUser(operatorID uint, operatorRole int, id uint) err
 		if err := ClearUserToken(id); err != nil {
 			return err
 		}
-		return deleteUser(tx, id)
+		return tx.Transaction(func(c *gorm.DB) error { return deleteUser(c, id) })
 	})
 }
 

@@ -273,6 +273,26 @@ func TestManageOtherAdminBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := conn.Model(&root).Update("email", "Legacy@Example.test").Error; err != nil {
+		t.Fatal(err)
+	}
+	legacyEmail := "legacy@example.test"
+	if err := UserSvc.UpdateUser(root.ID, root.Role, model.UserUpdatePayload{ID: root.ID, Email: &legacyEmail}); err != nil {
+		t.Fatal(err)
+	}
+	newPass := "admin-recovery-password"
+	if err := conn.Model(&admin).Update("password", utils.PasswordEncrypt("forgotten-password", admin.Salt)).Error; err != nil {
+		t.Fatal(err)
+	}
+	other := "forgotten-password"
+	reset := model.UserUpdatePayload{ID: admin.ID, Password: &newPass, OldPassword: &other}
+	if err := UserSvc.UpdateUser(root.ID, root.Role, reset); err == nil {
+		t.Fatal("target password authorized reset")
+	}
+	reset.OldPassword = &password
+	if err := UserSvc.UpdateUser(root.ID, root.Role, reset); err != nil || !UserSvc.VerifyUserPassword(admin.ID, newPass) {
+		t.Fatalf("root password should authorize recovery: %v", err)
+	}
 	email, disabled, limit, adminRole := "owner@example.test", 1, 2, model.UserRoleAdmin
 	for _, change := range []model.UserUpdatePayload{
 		{ID: root.ID, Email: &email},

@@ -1,5 +1,6 @@
 "use client";
 
+import { notifyAuthChange } from "@/lib/auth-change";
 import { cleanMailbox } from "@/lib/mailbox";
 
 import { useEffect, useState } from "react";
@@ -112,6 +113,7 @@ export default function LoginPageView({ registration = false }: { registration?:
         window.location.assign("/login" + redirectQuery);
         return;
       }
+      notifyAuthChange();
       const viewer = registration || response.data?.isViewer;
       window.location.assign(
         redirect && (!viewer || !redirect.startsWith("/manage")) ? redirect : viewer ? "/" : "/manage",

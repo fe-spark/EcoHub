@@ -131,6 +131,9 @@ export function ViewerSubscription({
           <Spin description="正在读取订阅…" />
         ) : (
           <>
+            {subscription?.requiresReissue && (
+              <Alert type="warning" showIcon title="原订阅密钥已失效，请换新链接并重新分发。" />
+            )}
             {subscription && (
               <Space wrap>
                 <Tag>{status}</Tag>
@@ -146,7 +149,7 @@ export function ViewerSubscription({
             )}
             {(!error || subscription) && (
               <Space wrap>
-                {user.status === 0 && <span>{subscription?.expiresAt ? "续期或换新时长" : "新链接有效期"}</span>}
+                {user.status === 0 && <span>{subscription?.expiresAt && !subscription.requiresReissue ? "续期或换新时长" : "新链接有效期"}</span>}
                 {user.status === 0 && (
                   <Select
                     aria-label="新链接有效期"
@@ -161,7 +164,7 @@ export function ViewerSubscription({
                     ]}
                   />
                 )}
-                {subscription?.expiresAt && user.status === 0 && (
+                {subscription?.expiresAt && !subscription.requiresReissue && user.status === 0 && (
                   <Popconfirm
                     title="保留当前链接并续期？"
                     description="从当前到期时间或今天起算，取较晚者。"

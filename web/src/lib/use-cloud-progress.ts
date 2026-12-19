@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useViewerAccount } from "@/lib/viewer-account";
 
 import { buildPlayPath } from "@/lib/playNavigation";
@@ -10,17 +10,21 @@ import { type Position } from "@/lib/cloud-progress-draft";
 export function useCloudProgress(mid: string, initialRevision?: string, resume = false) {
   const accountID = useViewerAccount()?.id;
   const [report, setReport] = useState<{ scope: object; issue: SyncIssue | null } | null>(null);
-  const sync = useMemo(() => {
+  // Only a different account or film starts a new writer. Same-film RSC
+  // navigations may carry a revision older than an in-flight client write.
+  function createWriter() {
     const sync = createProgressSync(accountID, mid, initialRevision, (issue) => setReport({ scope: sync, issue }));
-    return sync;
-  }, [accountID, mid, initialRevision]);
-  const [resumeDraft, setResumeDraft] = useState<{ scope: typeof sync; position: Position } | null>(null);
+    return { accountID, mid, sync, restore: Boolean(accountID && resume) };
+  }
+  const [writer, setWriter] = useState(createWriter);
+  if (writer.accountID !== accountID || writer.mid !== mid) setWriter(createWriter());
+  const { sync, restore } = writer;
+  const [resumeDraft, setResumeDraft] = useState<{ scope: typeof sync; position?: Position } | null>(null);
   const issue = report?.scope === sync ? report.issue : null;
 
   useEffect(() => {
     if (!accountID) return;
-    const position = resume ? sync.resumeDraft() : undefined;
-    if (position) setResumeDraft({ scope: sync, position });
+    if (restore) setResumeDraft({ scope: sync, position: sync.resumeDraft() });
     const onLeave = sync.leave;
     const onRetry = () => void sync.flush(true);
     const onVisibility = () => {
@@ -42,7 +46,7 @@ export function useCloudProgress(mid: string, initialRevision?: string, resume =
       window.clearInterval(timer);
       onLeave();
     };
-  }, [accountID, resume, sync]);
+  }, [accountID, restore, sync]);
 
   function useCloudRecord() {
     if (issue?.kind !== "conflict") return;
@@ -53,6 +57,7 @@ export function useCloudProgress(mid: string, initialRevision?: string, resume =
     save: sync.save,
     issue,
     useCloudRecord,
-    resumePosition: resumeDraft?.scope === sync ? resumeDraft.position : null,
+    restoring: restore && resumeDraft?.scope !== sync,
+    resumePosition: resume && resumeDraft?.scope === sync ? resumeDraft.position : null,
   };
 }

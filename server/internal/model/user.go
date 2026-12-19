@@ -148,10 +148,10 @@ func CheckUserDelete(operatorID uint, operatorRole int, targetID uint, _ string)
 type User struct {
 	ReviewReason string `gorm:"size:200" json:"-"`
 	gorm.Model
-	UserName           string     `json:"userName"`                            // 用户名
+	UserName           string     `gorm:"index:,length:191" json:"userName"`   // 用户名
 	Password           string     `json:"password"`                            // 密码
 	Salt               string     `json:"salt"`                                // 盐值
-	Email              string     `json:"email"`                               // 邮箱
+	Email              string     `gorm:"index:,length:191" json:"email"`      // 邮箱
 	NickName           string     `json:"nickName"`                            // 昵称
 	Avatar             string     `json:"avatar"`                              // 头像
 	Status             int        `gorm:"index:idx_user_status" json:"status"` // 状态
@@ -215,16 +215,16 @@ func (p *UserUpdatePayload) UnmarshalJSON(data []byte) error {
 // UserInfoVo 用户信息返回对象
 type UserInfoVo struct {
 	Id                 uint       `json:"id"`
-	UserName           string     `json:"userName"`  // 用户名
-	Email              string     `json:"email"`     // 邮箱
-	NickName           string     `json:"nickName"`  // 昵称
-	Avatar             string     `json:"avatar"`    // 头像
-	Status             int        `json:"status"`    // 状态
-	IsAdmin            bool       `json:"isAdmin"`   // 是否为超级管理员
-	IsVisitor          bool       `json:"isVisitor"` // 是否为访客只读用户
-	CanWrite           bool       `json:"canWrite"`  // 是否允许写操作
-	Builtin            bool       `json:"builtin"`   // 内置账号，不可改角色、状态，也不可删除
-	Role               int        `json:"role"`      // 角色值
+	UserName           string     `gorm:"index:,length:191" json:"userName"` // 用户名
+	Email              string     `gorm:"index:,length:191" json:"email"`    // 邮箱
+	NickName           string     `json:"nickName"`                          // 昵称
+	Avatar             string     `json:"avatar"`                            // 头像
+	Status             int        `json:"status"`                            // 状态
+	IsAdmin            bool       `json:"isAdmin"`                           // 是否为超级管理员
+	IsVisitor          bool       `json:"isVisitor"`                         // 是否为访客只读用户
+	CanWrite           bool       `json:"canWrite"`                          // 是否允许写操作
+	Builtin            bool       `json:"builtin"`                           // 内置账号，不可改角色、状态，也不可删除
+	Role               int        `json:"role"`                              // 角色值
 	InviteID           *uint      `json:"inviteId,omitempty"`
 	RegistrationSource string     `json:"registrationSource"`
 	DeviceLimit        int        `json:"deviceLimit"`

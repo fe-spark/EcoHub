@@ -39,7 +39,22 @@ func ValidateViewerSubscription(ctx context.Context, key string) (bool, error) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	return subscriptionKey(row) == key, nil
+}
+
+func subscriptionKey(sub model.ViewerSubscription) string {
+	aead, err := viewerSecretCipher(subscriptionCipherPurpose)
+	if err != nil {
+		return ""
+	}
+	raw, err := aead.Open(nil, nil, sub.EncryptedKey, []byte(sub.Digest))
+	if err != nil || tokenDigest(string(raw)) != sub.Digest {
+		return ""
+	}
+	return string(raw)
 }
 
 func managedViewer(c *gin.Context, conn *gorm.DB, lock bool) (model.User, error) {
@@ -151,16 +166,19 @@ func (h *UserHandler) RenewSubscription(c *gin.Context) {
 			return errors.New("账号未启用")
 		}
 		var sub model.ViewerSubscription
-		if err := tx.First(&sub, owner.ID).Error; err != nil || sub.ExpiresAt == nil || sub.ExpiresAt.UnixMilli() != req.PreviousExpiry.UnixMilli() {
+		if err := tx.First(&sub, owner.ID).Error; err != nil || sub.ExpiresAt == nil || sub.ExpiresAt.Unix() != req.PreviousExpiry.Unix() {
 			return errors.New("订阅已变化，请刷新")
+		}
+		if subscriptionKey(sub) == "" {
+			return errors.New("订阅密钥已失效，请换新链接")
 		}
 		var expires *time.Time
 		if !req.Permanent {
-			start := time.Now()
+			start := time.Now().Truncate(time.Second)
 			if sub.ExpiresAt.After(start) {
 				start = *sub.ExpiresAt
 			}
-			end := start.AddDate(0, 0, req.Days)
+			end := start.AddDate(0, 0, req.Days).Truncate(time.Second)
 			expires = &end
 		}
 		return tx.Model(&sub).Update("expires_at", expires).Error
@@ -182,22 +200,27 @@ func sendSubscription(c *gin.Context, conn *gorm.DB, owner model.User) {
 		}
 		return
 	}
-	key := ""
-	if owner.Status == 0 && (sub.ExpiresAt == nil || sub.ExpiresAt.After(time.Now())) {
-		if aead, err := viewerSecretCipher(subscriptionCipherPurpose); err == nil {
-			if raw, err := aead.Open(nil, nil, sub.EncryptedKey, []byte(sub.Digest)); err == nil {
-				key = string(raw)
-			}
-		}
+	key := subscriptionKey(sub)
+	invalid := key == ""
+	if owner.Status != 0 || (sub.ExpiresAt != nil && !sub.ExpiresAt.After(time.Now())) {
+		key = ""
 	}
-	dto.Success(gin.H{"key": key, "expiresAt": sub.ExpiresAt, "createdAt": sub.CreatedAt}, "获取成功", c)
+	dto.Success(gin.H{"key": key, "requiresReissue": invalid, "expiresAt": sub.ExpiresAt, "createdAt": sub.CreatedAt}, "获取成功", c)
 }
 
 func (h *UserHandler) IssueViewerSubscription(c *gin.Context) {
 	var req struct {
 		ExpiresAt *time.Time `json:"expiresAt"`
 	}
-	if c.ShouldBindJSON(&req) != nil || (req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now())) {
+	if c.ShouldBindJSON(&req) != nil {
+		dto.Failed("请选择有效的到期时间", c)
+		return
+	}
+	if req.ExpiresAt != nil {
+		expiry := req.ExpiresAt.Truncate(time.Second)
+		req.ExpiresAt = &expiry
+	}
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
 		dto.Failed("请选择有效的到期时间", c)
 		return
 	}

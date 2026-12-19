@@ -138,7 +138,7 @@ export function Retention({ refresh }: { refresh: () => void }) {
             />
           )}
           <Typography.Paragraph style={{ marginTop: 12 }}>
-            填 0 表示不限数量或不按天清理。收藏满后暂停新增。账号数含待审核和禁用账号，不含内置管理员和未通过申请。
+            填 0 表示不限数量或不按天清理。收藏满后暂停新增。账号数包含禁用账号，不含内置管理员和注册申请。待审核申请单独限制为 500 条，通过时占用账号名额。
           </Typography.Paragraph>
           <Row gutter={16}>
             {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (

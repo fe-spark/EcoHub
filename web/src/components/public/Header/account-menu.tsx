@@ -1,5 +1,6 @@
 "use client";
 
+import { notifyAuthChange } from "@/lib/auth-change";
 import { useEffect, useState } from "react";
 import type { MenuProps } from "antd";
 import {
@@ -55,7 +56,7 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
     setShowLink(true);
     try {
       const value = await accountRequest<Subscription | null>(account, "/subscription");
-      setSubscription(value?.key ? value : null);
+      setSubscription(value);
       setSummary(value);
     } catch (error) {
       setShowLink(false);
@@ -67,7 +68,10 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
     setLoggingOut(true);
     try {
       const response = await ApiPost("/logout");
-      if (response.code === 0) window.location.assign("/login");
+      if (response.code === 0) {
+        notifyAuthChange();
+        window.location.assign("/login");
+      }
       else message.error(response.msg || "退出失败，请重试");
     } catch {
       message.error("退出失败，请重试");
@@ -109,7 +113,9 @@ export function AccountMenu({ account }: { account: ViewerAccount }) {
         >
           {subscription === undefined ? (
             "正在加载…"
-          ) : available && subscription ? (
+          ) : subscription?.requiresReissue ? (
+            "订阅密钥已失效，请联系管理员换新链接。"
+          ) : available && subscription?.key ? (
             <SubscriptionLink subscription={subscription} />
           ) : (
             "链接已失效"

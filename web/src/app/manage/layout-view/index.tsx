@@ -1,5 +1,6 @@
 "use client";
 
+import { AUTH_CHANGE_KEY, notifyAuthChange } from "@/lib/auth-change";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
@@ -137,6 +138,7 @@ function ManageLayoutInner({
   const handleLogout = async () => {
     try {
       await ApiPost("/logout");
+      notifyAuthChange();
     } catch {
     } finally {
       router.replace("/login");
@@ -405,9 +407,48 @@ function ManageLayoutInner({
 
 export default function ManageLayoutView({
   children,
+  adminId,
 }: {
   children: React.ReactNode;
+  adminId?: number;
 }) {
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    const verify = async () => {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const response = await fetch("/api/account/info", { cache: "no-store", signal: controller.signal });
+        const account = response.ok ? (await response.json()).data : null;
+        if (controller.signal.aborted) return;
+        const target = response.status === 401 ? "/login"
+          : response.status === 403 || (account && !account.isAdmin) ? "/"
+          : account && adminId && account.id !== adminId ? "/manage" : null;
+        if (target) {
+          setLeaving(true);
+          window.location.replace(target);
+        }
+      } catch {
+        // Network interruptions do not imply logout.
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === AUTH_CHANGE_KEY) void verify();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", verify);
+    window.addEventListener("pageshow", verify);
+    return () => {
+      pending?.abort();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", verify);
+      window.removeEventListener("pageshow", verify);
+    };
+  }, [adminId]);
+
+  if (leaving) return null;
   return (
     <ManagePrimaryProvider>
       <ManageLayoutInner>{children}</ManageLayoutInner>
