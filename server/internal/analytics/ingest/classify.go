@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	appcfg "server/internal/config"
+	"server/internal/httpx"
 )
 
 // ShouldSkip 过滤纯基础设施噪声（健康探活成功请求、海报静态资源、OPTIONS 预检及日志订阅流）
@@ -45,10 +46,7 @@ func httpKind(path string) string {
 
 func clientFromUA(ua string) string {
 	switch {
-	case strings.Contains(ua, "EcoHub-iOS") || strings.Contains(ua, "EcoHub-IOS") ||
-		strings.Contains(ua, "EcoHub-OHOS") || strings.Contains(ua, "EcoHub-Android") ||
-		strings.Contains(ua, "EcoHub-App") || strings.Contains(ua, "EcoHubApp") ||
-		strings.Contains(ua, "EcoHub/"):
+	case httpx.IsAppUserAgent(ua):
 		return "app"
 	case isCrawlerUA(ua):
 		return "crawler"
