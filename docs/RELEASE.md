@@ -1,13 +1,14 @@
-测试版 **v3.4.0-beta.1**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.0-beta.1`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.0-beta.1/docs/deploy.md)。
+测试版 **v3.4.0-beta.2**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.0-beta.2`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.0-beta.2/docs/deploy.md)。
 
 ### 升级说明
 
-- v3.x：通过 `ecohub` 安装的，将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.0-beta.1` 后执行 `ecohub update`。
+- v3.x：通过 `ecohub` 安装的，将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.0-beta.2` 后执行 `ecohub update`。
 - 升级后默认关闭注册；启用公开或邀请码注册前需先配置并启用 SMTP 邮件服务。
 - 已移除全站共享订阅密钥，需在「网站配置 → 运行与访问控制 → 第三方订阅」选择「站点共享」「仅账号专属」或「关闭」。
-- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.0-beta.1/docs/deploy.md#从-v2-升级到-v3)。
+- 新版客户端直接填写站点主域名；`/api/provide/app` 仅为旧版客户端保留，后续版本移除。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.0-beta.2/docs/deploy.md#从-v2-升级到-v3)。
 
-### v3.4.0-beta.1 更新内容
+### v3.4.0-beta.2 更新内容
 
 - **观影账号**：新增独立观影账号、头像裁剪上传、观看历史与收藏云端同步及多设备登录管理（上限 32 台）。
 - **角色权限**：保留管理员、访客（后台只读）与普通用户（仅前台）三类角色，内置超级管理员可管理其他管理员。
@@ -16,6 +17,8 @@
 - **个人专属订阅**：移除全站共享密钥，支持三态订阅模式、账号专属 `s_` 链接签发与续期、前台申请说明与后台审批工作台角标。
 - **审批邮件通知**：管理员通过订阅申请（含续期）后，异步发送不含明文密钥的通知邮件并引导用户登录获取链接。
 - **电视直播**：客户端请求直播频道接口时不再按 HTTPS 过滤明文 HTTP 线路。
+- **直播页修复**：修复频道列表重复请求与分页竞态，测速中改为加载图标，取消播放器直播模式的按钮限制。
+- **App 源下线**：后台订阅弹窗不再展示 App 源，文档与安装脚本改为填写站点主域名。
 - **文档精简**：合并冗余与失效文档，保留 8 份核心文件并更新 README 推荐列表。
 
 ---
