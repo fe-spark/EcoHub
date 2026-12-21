@@ -1,44 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import axios from "axios";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Empty, Spin, Tag } from "antd";
 import { ReloadOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import VideoPlayer from "@/components/public/VideoPlayer";
-import { ApiGet } from "@/lib/client-api";
 import { trackPageView } from "@/lib/track-page-view";
 import { useAppMessage } from "@/lib/useAppMessage";
 import LiveChannelGrid from "./LiveChannelGrid";
 import LiveControlPanel from "./LiveControlPanel";
 import { pickNextFallbackStreamIndex } from "./liveStreamSwitch";
-import type { LiveChannelItem, LiveChannelsData, LiveGroupItem } from "./types";
+import type { LiveChannelItem, LiveChannelsData } from "./types";
+import { ALL_LIVE_GROUP, useLiveChannels } from "./useLiveChannels";
 import { isMixedHttpStream, useLiveProbe, type LiveProbeStream } from "./useLiveProbe";
 import styles from "./index.module.less";
-
-const ALL_GROUP = "__all__";
-// 对齐后端 maxLivePageSize=200，中小规模频道可单次拉全并在本地瞬时过滤
-const LIVE_PAGE_SIZE = 200;
-
-function filterLiveChannelsLocally(
-  allChannels: LiveChannelItem[],
-  groupFilter: string,
-  keywordFilter: string,
-): LiveChannelItem[] {
-  const grp = groupFilter === ALL_GROUP ? "" : groupFilter.trim();
-  const kw = keywordFilter.trim().toLowerCase();
-  if (!grp && !kw) return allChannels;
-  return allChannels.filter((ch) => {
-    if (grp && ch.groupName !== grp) return false;
-    if (
-      kw &&
-      !ch.name.toLowerCase().includes(kw) &&
-      !ch.groupName.toLowerCase().includes(kw)
-    ) {
-      return false;
-    }
-    return true;
-  });
-}
 
 function pickInitialStreamIndex(streams: LiveProbeStream[]): number {
   if (streams.length === 0) return 0;
@@ -48,17 +22,6 @@ function pickInitialStreamIndex(streams: LiveProbeStream[]): number {
 
 export default function LivePageView() {
   const { message } = useAppMessage();
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [groups, setGroups] = useState<LiveGroupItem[]>([]);
-  const [totalChannels, setTotalChannels] = useState(0);
-  const [filteredTotal, setFilteredTotal] = useState(0);
-  const [channels, setChannels] = useState<LiveChannelItem[]>([]);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
-  const [activeGroup, setActiveGroup] = useState<string>(ALL_GROUP);
-  const [keyword, setKeyword] = useState("");
-  const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [activeChannel, setActiveChannel] = useState<LiveChannelItem | null>(null);
   const [streamIndex, setStreamIndex] = useState<number>(0);
   const [playSeq, setPlaySeq] = useState<number>(0);
@@ -68,18 +31,7 @@ export default function LivePageView() {
   const activeChannelRef = useRef(activeChannel);
   activeChannelRef.current = activeChannel;
   const failedStreamsRef = useRef<Set<number>>(new Set());
-  const requestSeqRef = useRef(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const allChannelsCacheRef = useRef<LiveChannelItem[] | null>(null);
-  const queryCacheRef = useRef<Map<string, LiveChannelsData>>(new Map());
   const lastTrackedChannelKeyRef = useRef("");
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedKeyword(keyword.trim());
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [keyword]);
 
   const {
     preferEnabled,
@@ -112,159 +64,53 @@ export default function LivePageView() {
     [message, runProbe],
   );
 
-  const applyChannelsSnapshot = useCallback(
-    (data: LiveChannelsData, targetPage: number, append: boolean) => {
-      const nextGroups = Array.isArray(data.groups) ? data.groups : [];
-      const nextChannels = Array.isArray(data.channels) ? data.channels : [];
-      const nextTotalChannels =
-        typeof data.totalChannels === "number" ? data.totalChannels : nextChannels.length;
-      const nextTotal =
-        typeof data.total === "number" ? data.total : nextChannels.length;
-
-      setGroups(nextGroups);
-      setTotalChannels(nextTotalChannels);
-      setFilteredTotal(nextTotal);
-      setPage(data.page || targetPage);
-      setHasMore(Boolean(data.hasMore));
-      setChannels((prev) => {
-        if (!append) return nextChannels;
-        const seen = new Set(prev.map((item) => item.key));
-        return [...prev, ...nextChannels.filter((item) => !seen.has(item.key))];
-      });
-
-      if (!append) {
-        const current = activeChannelRef.current;
-        const matchedCurrent = current
-          ? nextChannels.find((c) => c.key === current.key)
-          : null;
-        if (matchedCurrent) {
-          setActiveChannel(matchedCurrent);
-        } else if (!current && nextChannels[0]) {
-          const first = nextChannels[0];
-          failedStreamsRef.current.clear();
-          setActiveChannel(first);
-          setStreamIndex(pickInitialStreamIndex(first.streams));
-        } else if (nextTotalChannels === 0) {
-          setActiveChannel(null);
-        }
-      }
-    },
-    [],
-  );
-
-  const loadChannelsPage = useCallback(
-    async (
-      targetPage: number,
-      append: boolean,
-      groupFilter: string,
-      keywordFilter: string,
-      forceRefresh = false,
-    ) => {
-      const normalizedGroup = groupFilter === ALL_GROUP ? "" : groupFilter.trim();
-      const normalizedKeyword = keywordFilter.trim();
-      const cacheKey = `${normalizedGroup}::${normalizedKeyword}`;
-
-      if (!append && !forceRefresh) {
-        // 已有全量频道快照时，切分组与关键词搜索直接在本地 0ms 过滤
-        if (allChannelsCacheRef.current) {
-          const matched = filterLiveChannelsLocally(
-            allChannelsCacheRef.current,
-            groupFilter,
-            normalizedKeyword,
-          );
-          setFilteredTotal(matched.length);
-          setPage(1);
-          setHasMore(false);
-          setChannels(matched);
-          setLoading(false);
-          setLoadingMore(false);
-          return;
-        }
-        const cached = queryCacheRef.current.get(cacheKey);
-        if (cached) {
-          applyChannelsSnapshot(cached, 1, false);
-          setLoading(false);
-          setLoadingMore(false);
-          return;
-        }
-      }
-
-      const seq = requestSeqRef.current + 1;
-      requestSeqRef.current = seq;
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        abortControllerRef.current?.abort();
-        // 非追加加载立即清空旧列表，避免等待期间继续停留在上一个分组内容
-        setChannels([]);
-        setHasMore(false);
-        setLoading(true);
-      }
-      const controller = new AbortController();
-      if (!append) {
-        abortControllerRef.current = controller;
-      }
-
-      try {
-        const httpsOnly =
-          typeof window !== "undefined" && window.location.protocol === "https:" ? "1" : "0";
-        const resp = await ApiGet<LiveChannelsData>(
-          "/live/channels",
-          {
-            group: normalizedGroup,
-            keyword: normalizedKeyword,
-            page: targetPage,
-            pageSize: LIVE_PAGE_SIZE,
-            httpsOnly,
-          },
-          undefined,
-          { signal: controller.signal },
-        );
-        if (seq !== requestSeqRef.current) return;
-        if (resp.code === 0 && resp.data) {
-          if (!append) {
-            if (!normalizedGroup && !normalizedKeyword && !resp.data.hasMore) {
-              allChannelsCacheRef.current = Array.isArray(resp.data.channels)
-                ? resp.data.channels
-                : [];
-            } else {
-              queryCacheRef.current.set(cacheKey, resp.data);
-            }
-          }
-          applyChannelsSnapshot(resp.data, targetPage, append);
-        } else {
-          message.error(resp.msg || "加载失败");
-        }
-      } catch (error) {
-        if (axios.isCancel(error) || controller.signal.aborted) {
-          return;
-        }
-        if (seq === requestSeqRef.current) {
-          message.error("加载失败");
-        }
-      } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-          setLoadingMore(false);
-        }
-      }
-    },
-    [applyChannelsSnapshot, message],
-  );
-
-  useEffect(() => {
-    void loadChannelsPage(1, false, activeGroup, debouncedKeyword);
-  }, [activeGroup, debouncedKeyword, loadChannelsPage]);
-
-  useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort();
-    };
+  const handleSnapshotApplied = useCallback((data: LiveChannelsData, append: boolean) => {
+    if (append) return;
+    const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+    const nextTotalChannels =
+      typeof data.totalChannels === "number" ? data.totalChannels : nextChannels.length;
+    const current = activeChannelRef.current;
+    const matchedCurrent = current ? nextChannels.find((c) => c.key === current.key) : null;
+    if (matchedCurrent) {
+      setActiveChannel(matchedCurrent);
+    } else if (!current && nextChannels[0]) {
+      const first = nextChannels[0];
+      failedStreamsRef.current.clear();
+      setActiveChannel(first);
+      setStreamIndex(pickInitialStreamIndex(first.streams));
+    } else if (nextTotalChannels === 0) {
+      setActiveChannel(null);
+    }
   }, []);
+
+  const handleChannelError = useCallback((msg: string) => {
+    message.error(msg);
+  }, [message]);
+
+  const {
+    loading,
+    loadingMore,
+    groups,
+    totalChannels,
+    filteredTotal,
+    channels,
+    hasMore,
+    activeGroup,
+    keyword,
+    channelFocusToken,
+    setKeyword,
+    selectGroup,
+    handleLoadMore,
+    handleRefresh,
+  } = useLiveChannels({
+    getActiveChannel: () => activeChannelRef.current,
+    onSnapshotApplied: handleSnapshotApplied,
+    onError: handleChannelError,
+  });
 
   const activeChannelKey = activeChannel?.key ?? "";
 
-  useEffect(() => {
+  React.useEffect(() => {
     const ch = activeChannelRef.current;
     if (!preferReady || !ch) return;
     failedStreamsRef.current.clear();
@@ -366,9 +212,7 @@ export default function LivePageView() {
   const handlePlayStart = useCallback(() => {
     markPlaying();
     const ch = activeChannelRef.current;
-    if (!ch || lastTrackedChannelKeyRef.current === ch.key) {
-      return;
-    }
+    if (!ch || lastTrackedChannelKeyRef.current === ch.key) return;
     lastTrackedChannelKeyRef.current = ch.key;
     trackPageView({
       action: "live",
@@ -381,17 +225,6 @@ export default function LivePageView() {
       page_title: ch.name,
     });
   }, [markPlaying]);
-
-  const handleLoadMore = useCallback(() => {
-    if (!hasMore || loading || loadingMore) return;
-    void loadChannelsPage(page + 1, true, activeGroup, debouncedKeyword);
-  }, [activeGroup, debouncedKeyword, hasMore, loadChannelsPage, loading, loadingMore, page]);
-
-  const handleRefresh = useCallback(() => {
-    allChannelsCacheRef.current = null;
-    queryCacheRef.current.clear();
-    void loadChannelsPage(1, false, activeGroup, debouncedKeyword, true);
-  }, [activeGroup, debouncedKeyword, loadChannelsPage]);
 
   const mixedBlocked = currentStream ? isMixedHttpStream(currentStream.url) : false;
 
@@ -472,14 +305,15 @@ export default function LivePageView() {
             filteredTotal={filteredTotal}
             groups={groups}
             activeGroup={activeGroup}
-            allGroupKey={ALL_GROUP}
+            allGroupKey={ALL_LIVE_GROUP}
             channels={channels}
             activeChannelKey={activeChannelKey}
             keyword={keyword}
             loading={loading}
             loadingMore={loadingMore}
             hasMore={hasMore}
-            onSelectGroup={setActiveGroup}
+            onSelectGroup={selectGroup}
+            focusToken={channelFocusToken}
             onKeywordChange={setKeyword}
             onRefresh={handleRefresh}
             onSelectChannel={(ch) => selectChannel(ch, true)}
