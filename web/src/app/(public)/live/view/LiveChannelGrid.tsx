@@ -25,6 +25,8 @@ interface LiveChannelGridProps {
   onRefresh: () => void;
   onSelectChannel: (ch: LiveChannelItem) => void;
   onLoadMore: () => void;
+  /** 切回正在播放频道所在分组时递增，用于把该频道滚进可视区 */
+  focusToken?: number;
 }
 
 export default function LiveChannelGrid({
@@ -44,8 +46,22 @@ export default function LiveChannelGrid({
   onRefresh,
   onSelectChannel,
   onLoadMore,
+  focusToken = 0,
 }: LiveChannelGridProps) {
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const activeCardRef = useRef<HTMLButtonElement>(null);
+  const lastFocusTokenRef = useRef(0);
+
+  useEffect(() => {
+    if (focusToken <= 0 || focusToken === lastFocusTokenRef.current || loading) return;
+    const card = activeCardRef.current;
+    if (!card) return;
+    lastFocusTokenRef.current = focusToken;
+    const frame = window.requestAnimationFrame(() => {
+      card.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusToken, channels, loading]);
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -121,6 +137,7 @@ export default function LiveChannelGrid({
                 <button
                   key={ch.key}
                   type="button"
+                  ref={isActive ? activeCardRef : undefined}
                   className={`${styles.card} ${isActive ? styles.cardActive : ""}`}
                   onClick={() => onSelectChannel(ch)}
                 >

@@ -54,6 +54,7 @@ export const menuItems: MenuItem[] = [
     label: "服务集成",
     children: [
       { key: "/manage/system/notify", label: "通知推送" },
+      { key: "/manage/system/smtp", label: "邮件服务" },
       { key: "/manage/system/tmdb", label: "TMDB 刮削" },
       { key: "/manage/system/sentry", label: "Sentry 监控" },
       { key: "/manage/system/umami", label: "Umami 统计" },
@@ -84,6 +85,7 @@ export function resolveMenuKey(pathname: string): string {
   if (pathname.startsWith("/manage/system/proxy")) return "/manage/system/proxy";
   if (pathname.startsWith("/manage/system/tmdb")) return "/manage/system/tmdb";
   if (pathname.startsWith("/manage/system/notify")) return "/manage/system/notify";
+  if (pathname.startsWith("/manage/system/smtp")) return "/manage/system/smtp";
   if (pathname.startsWith("/manage/system/sentry")) return "/manage/system/sentry";
   if (pathname.startsWith("/manage/system/umami")) return "/manage/system/umami";
   if (pathname.startsWith("/manage/system/users")) return "/manage/system/users";

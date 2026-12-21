@@ -13,6 +13,7 @@ import (
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/model/dto"
+	"server/internal/repobase"
 	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +30,7 @@ const (
 type registerRequest struct {
 	ClientDevice *clientDevice `json:"clientDevice"`
 	Email        string        `json:"email"`
+	EmailCode    string        `json:"emailCode"`
 	UserName     string        `json:"userName"`
 	Password     string        `json:"password"`
 	InviteCode   string        `json:"inviteCode"`
@@ -227,7 +229,31 @@ func (h *UserHandler) Register(c *gin.Context) {
 		dto.Failed("注册信息无效", c)
 		return
 	}
-	u, err := registerViewer(db.Mdb.WithContext(c.Request.Context()), req)
+	conn := db.Mdb.WithContext(c.Request.Context())
+	settings, err := getViewerSettings(conn)
+	if err != nil {
+		dto.Failed("无法读取注册设置", c)
+		return
+	}
+	if settings.RegistrationMode == registrationClosed {
+		dto.Failed(errRegistrationClosed.Error(), c)
+		return
+	}
+	smtpCfg, smtpErr := repobase.GetSMTPConfig()
+	if smtpErr != nil || !smtpCfg.IsReady() {
+		dto.Failed(errEmailServiceUnavailable.Error(), c)
+		return
+	}
+	email, err := normalizeEmail(req.Email)
+	if err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	if err := verifyEmailCodeNonDestructive(c.Request.Context(), email, req.EmailCode); err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	u, err := registerViewer(conn, req)
 	if err != nil {
 		switch err {
 		case errInvalidEmail, errEmailTaken, errAccountLimit, errRegistrationClosed, errInvalidInvite, errNameTaken, errInvalidUsername, errInvalidPassword:
@@ -237,6 +263,7 @@ func (h *UserHandler) Register(c *gin.Context) {
 		}
 		return
 	}
+	clearEmailCode(email)
 	device, err := httpx.BrowserDeviceID(c)
 	if err != nil {
 		dto.Success(gin.H{"signedIn": false}, "注册成功，请登录", c)

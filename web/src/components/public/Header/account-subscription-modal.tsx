@@ -110,7 +110,7 @@ export function AccountSubscriptionModal({
         rows={3}
         maxLength={200}
         showCount
-        placeholder="请填写申请理由（例如使用设备、场景等）"
+        placeholder="请填写使用申请"
         value={reason}
         onChange={(e) => setReason(e.target.value)}
         style={{ marginBottom: 20 }}
@@ -207,14 +207,29 @@ export function AccountSubscriptionModal({
       ) : request?.status === "pending" ? (
         renderPendingCard("待管理员审核")
       ) : (
-        <Flex vertical gap={12}>
+        <Flex vertical gap={14}>
+          <Flex vertical gap={8}>
+            <Typography.Text type="secondary" style={{ fontSize: 13, lineHeight: 1.6 }}>
+              用于将本站片源导入第三方播放器观看，仅在网页观看无需申请。
+            </Typography.Text>
+            <Flex align="center" gap={6} wrap>
+              {["TVBox", "MacCMS", "直播"].map((label) => (
+                <Tag key={label} style={{ margin: 0, fontSize: 12 }}>
+                  {label}
+                </Tag>
+              ))}
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                通过后可在此复制链接或扫码导入
+              </Typography.Text>
+            </Flex>
+          </Flex>
           {subscription?.requiresReissue ? (
             <Alert type="warning" showIcon title="无法读取原链接，请重新申请签发" />
           ) : subExpired ? (
-            <Typography.Text type="secondary">当前订阅链接已过期，可重新提交申请</Typography.Text>
-          ) : (
-            <Typography.Text type="secondary">暂无个人订阅链接，请填写理由向管理员申请</Typography.Text>
-          )}
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              当前订阅链接已过期，可重新提交申请
+            </Typography.Text>
+          ) : null}
           {renderRequestForm(request?.status === "rejected" ? "重新申请" : "提交申请")}
         </Flex>
       )}

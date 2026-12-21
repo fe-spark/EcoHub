@@ -3,7 +3,13 @@ import { redirect } from "next/navigation";
 import { isServerUnavailableError, serverGet } from "@/lib/server-api";
 import UsersPageView from "./view";
 
-export default async function UsersPage() {
+export default async function UsersPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const { tab } = await searchParams;
+  const initialTab = tab === "requests" ? "requests" : "accounts";
   const cookieStore = await cookies();
   let isAdmin = false;
   try {
@@ -13,14 +19,14 @@ export default async function UsersPage() {
     isAdmin = response.code === 0 && Boolean(response.data?.isAdmin);
   } catch (error) {
     if (isServerUnavailableError(error)) {
-      return <UsersPageView />;
+      return <UsersPageView initialTab={initialTab} />;
     }
     isAdmin = false;
   }
   if (!isAdmin) {
     redirect("/manage");
   }
-  return <UsersPageView />;
+  return <UsersPageView initialTab={initialTab} />;
 }
 
 

@@ -5,7 +5,7 @@ import Artplayer from "artplayer";
 import { Button, Result } from "antd";
 import { CloseCircleFilled, ReloadOutlined } from "@ant-design/icons";
 import { useSiteConfig } from "@/components/common/SiteGuard";
-import { bindLivePlaybackMode, bindMiniPlayer, bindPlayerWidthClass, type PlayerWidthClass } from "./playerLayout";
+import { bindMiniPlayer, bindPlayerWidthClass, type PlayerWidthClass } from "./playerLayout";
 import { type DanmakuCandidate } from "./danmakuStatus";
 import {
   createDanmakuController,
@@ -271,8 +271,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     playerRef.current = art;
-    const liveOpts = { dbclickTime: Artplayer.DBCLICK_TIME, dbclickFullscreen: Artplayer.DBCLICK_FULLSCREEN };
-    const unbindLiveMode = isLive ? bindLivePlaybackMode(art, liveOpts) : () => {};
     const unbindMiniPlayer = bindMiniPlayer(artRef.current, art);
 
     art.on("ready", () => {
@@ -330,7 +328,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       art.video.removeEventListener("loadedmetadata", reportVideoSize);
       art.video.removeEventListener("resize", reportVideoSize);
       unbindWidthClass();
-      unbindLiveMode();
       unbindMiniPlayer();
       danmakuCtrl?.destroy();
       adFilterToast?.destroy();

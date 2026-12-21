@@ -1,7 +1,10 @@
 package user
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +12,7 @@ import (
 
 	"server/internal/httpx"
 	"server/internal/infra/db"
+	"server/internal/mailer"
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/repobase"
@@ -18,7 +22,12 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const maxSubscriptionReasonLen = 200
+const (
+	maxSubscriptionReasonLen      = 200
+	subscriptionNotifySendTimeout = 15 * time.Second
+)
+
+var sendSubscriptionApprovedMailFn = mailer.Send
 
 // alignedDayStart 将时间对齐到次日 00:00（本地时区），保证实际可用时长不少于所选天数。
 func alignedDayStart(base time.Time, days int) time.Time {
@@ -217,6 +226,89 @@ func (h *UserHandler) SubscriptionRequests(c *gin.Context) {
 	}, "获取成功", c)
 }
 
+func formatSubscriptionExpiry(expiry *time.Time) string {
+	if expiry == nil {
+		return "长期有效"
+	}
+	return expiry.In(time.Local).Format("2006-01-02 15:04")
+}
+
+// buildSubscriptionApprovedMail 组装审批通过通知邮件（不含订阅密钥，引导用户登录后自行获取）。
+func buildSubscriptionApprovedMail(siteName, siteURL, displayName string, renewed bool, expiry *time.Time) (subject, body string) {
+	siteName = strings.TrimSpace(siteName)
+	if siteName == "" {
+		siteName = "EcoHub"
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = "用户"
+	}
+	actionText := "订阅申请已通过并签发"
+	subject = fmt.Sprintf("[%s] 订阅申请已通过", siteName)
+	if renewed {
+		actionText = "订阅续期申请已通过"
+		subject = fmt.Sprintf("[%s] 订阅续期已通过", siteName)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s，您好：\r\n\r\n您在 %s 提交的%s。\r\n", displayName, siteName, actionText)
+	fmt.Fprintf(&b, "有效期至：%s\r\n\r\n", formatSubscriptionExpiry(expiry))
+	b.WriteString("请登录站点后，打开右上角头像菜单 →「我的订阅」，复制 TVBox、MacCMS 或直播源专属地址（或扫码导入）即可在第三方播放器中使用。\r\n")
+	if url := strings.TrimSpace(siteURL); url != "" {
+		fmt.Fprintf(&b, "站点地址：%s\r\n", url)
+	}
+	b.WriteString("\r\n安全提示：订阅链接为个人账号专属凭证，请勿转发或公开分享。\r\n")
+	return subject, b.String()
+}
+
+// notifySubscriptionApproved 在事务提交后异步发送通知邮件；未配置 SMTP 或账号无邮箱时静默跳过。
+func notifySubscriptionApproved(owner model.User, renewed bool, expiry *time.Time) {
+	rawEmail := strings.TrimSpace(owner.Email)
+	if rawEmail == "" {
+		return
+	}
+	to, err := normalizeEmail(rawEmail)
+	if err != nil {
+		log.Printf("[Subscription] 跳过通知邮件：邮箱格式无效 userId=%d", owner.ID)
+		return
+	}
+	smtpCfg, err := repobase.GetSMTPConfig()
+	if err != nil || !smtpCfg.IsReady() {
+		return
+	}
+	siteName, siteURL := "EcoHub", ""
+	if basic, basicErr := repobase.GetSiteBasic(); basicErr == nil {
+		if n := strings.TrimSpace(basic.SiteName); n != "" {
+			siteName = n
+		}
+		siteURL = strings.TrimSpace(basic.SiteURL)
+	}
+	displayName := strings.TrimSpace(owner.NickName)
+	if displayName == "" {
+		displayName = owner.UserName
+	}
+	var expiryCopy *time.Time
+	if expiry != nil {
+		t := *expiry
+		expiryCopy = &t
+	}
+	subject, body := buildSubscriptionApprovedMail(siteName, siteURL, displayName, renewed, expiryCopy)
+	mailFn := sendSubscriptionApprovedMailFn
+	userID := owner.ID
+
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[Subscription] 通知邮件发送异常 userId=%d panic=%v", userID, r)
+			}
+		}()
+		sendCtx, cancel := context.WithTimeout(context.Background(), subscriptionNotifySendTimeout)
+		defer cancel()
+		if sendErr := mailFn(sendCtx, smtpCfg, to, subject, body); sendErr != nil {
+			log.Printf("[Subscription] 通知邮件发送失败 userId=%d err=%v", userID, sendErr)
+		}
+	}()
+}
+
 // ReviewSubscriptionRequest 管理员审批订阅申请（通过时可选择时长或长期；已有未过期订阅则沿用原密钥顺延）。
 func (h *UserHandler) ReviewSubscriptionRequest(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
@@ -250,6 +342,9 @@ func (h *UserHandler) ReviewSubscriptionRequest(c *gin.Context) {
 	}
 	reviewerID := currentReviewerID(c)
 	now := time.Now()
+	var approvedOwner model.User
+	var approvedExpiry *time.Time
+	var approvedRenewed bool
 	err := db.Mdb.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		owner, err := managedViewer(c, tx, true)
 		if err != nil {
@@ -288,7 +383,8 @@ func (h *UserHandler) ReviewSubscriptionRequest(c *gin.Context) {
 			t := computeRenewalExpiry(existing.ExpiresAt, req.Days, now)
 			targetExpiry = &t
 		}
-		if hasActive && subscriptionKey(existing) != "" {
+		renewed := hasActive && subscriptionKey(existing) != ""
+		if renewed {
 			if err := tx.Model(&existing).Update("expires_at", targetExpiry).Error; err != nil {
 				return errors.New("无法更新订阅期限")
 			}
@@ -297,18 +393,25 @@ func (h *UserHandler) ReviewSubscriptionRequest(c *gin.Context) {
 				return err
 			}
 		}
-		return tx.Model(&reqRow).Updates(map[string]any{
+		if err := tx.Model(&reqRow).Updates(map[string]any{
 			"status":        model.SubscriptionRequestApproved,
 			"reject_reason": "",
 			"reviewed_at":   &now,
 			"reviewed_by":   reviewerID,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		approvedOwner = owner
+		approvedExpiry = targetExpiry
+		approvedRenewed = renewed
+		return nil
 	})
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}
 	if action == "approve" {
+		notifySubscriptionApproved(approvedOwner, approvedRenewed, approvedExpiry)
 		dto.SuccessOnlyMsg("已通过并签发订阅", c)
 		return
 	}

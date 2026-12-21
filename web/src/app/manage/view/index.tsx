@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
-import { Button, Card } from "antd";
+import React, { useEffect, useState } from "react";
+import { Badge, Button, Card, Space } from "antd";
 import Link from "next/link";
 import {
   AppstoreOutlined,
+  AuditOutlined,
   DatabaseOutlined,
   LinkOutlined,
   PictureOutlined,
@@ -13,6 +14,10 @@ import {
 import ManagePageHeader from "@/app/manage/components/page-header";
 import CollectOverview from "@/app/manage/collect/view/collect-overview";
 import SubscribeModal from "@/app/manage/components/subscribe-modal";
+import { useSiteConfig } from "@/components/common/SiteGuard";
+import { ApiGet } from "@/lib/client-api";
+import { useManagePermission } from "@/lib/manage-permission";
+import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 import InventoryStats from "./inventory-stats";
 import styles from "./index.module.less";
 
@@ -23,9 +28,10 @@ interface QuickEntryItem {
   description: string;
   href?: string;
   isAction?: boolean;
+  badgeCount?: number;
 }
 
-const quickEntries: QuickEntryItem[] = [
+const baseQuickEntries: QuickEntryItem[] = [
   {
     key: "film",
     icon: VideoCameraOutlined,
@@ -65,13 +71,59 @@ const quickEntries: QuickEntryItem[] = [
     key: "subscribe",
     icon: LinkOutlined,
     title: "订阅地址",
-    description: "复制 TVBox、MacCMS 和客户端订阅地址。",
+    description: "复制 TVBox、MacCMS 和直播订阅地址。",
     isAction: true,
   },
 ];
 
 export default function ManagePageView() {
   const [subscribeModalOpen, setSubscribeModalOpen] = useState(false);
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
+  const { isAdmin } = useManagePermission();
+  const { config: siteConfig } = useSiteConfig();
+  const isAccountMode = resolveSubscriptionMode(siteConfig) === "account";
+  const showSubscriptionRequests = isAdmin && isAccountMode;
+
+  useEffect(() => {
+    if (!showSubscriptionRequests) {
+      setPendingRequestCount(0);
+      return;
+    }
+    let cancelled = false;
+    ApiGet<{ pendingCount?: number }>("/manage/viewer/subscription-requests", {
+      status: "pending",
+      current: 1,
+      pageSize: 1,
+    })
+      .then((resp) => {
+        if (!cancelled && resp.code === 0) {
+          setPendingRequestCount(resp.data?.pendingCount ?? 0);
+        }
+      })
+      .catch(() => {
+        // 仅用于工作台待审核角标展示
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showSubscriptionRequests]);
+
+  const quickEntries: QuickEntryItem[] = showSubscriptionRequests
+    ? [
+        ...baseQuickEntries,
+        {
+          key: "subscription-requests",
+          icon: AuditOutlined,
+          title: "订阅申请",
+          description:
+            pendingRequestCount > 0
+              ? `当前有 ${pendingRequestCount} 条待审核申请，点击前往处理。`
+              : "暂无待审核申请，点击查看申请记录。",
+          href: "/manage/system/users?tab=requests",
+          badgeCount: pendingRequestCount,
+        },
+      ]
+    : baseQuickEntries;
 
   return (
     <div className={styles.dashboard}>
@@ -79,12 +131,21 @@ export default function ManagePageView() {
         title="工作台"
         description="查看采集进度、片库规模和常用入口。"
         actions={
-          <Button
-            icon={<LinkOutlined />}
-            onClick={() => setSubscribeModalOpen(true)}
-          >
-            订阅地址
-          </Button>
+          <Space size={8}>
+            {showSubscriptionRequests && (
+              <Link href="/manage/system/users?tab=requests">
+                <Badge count={pendingRequestCount} size="small">
+                  <Button icon={<AuditOutlined />}>订阅申请</Button>
+                </Badge>
+              </Link>
+            )}
+            <Button
+              icon={<LinkOutlined />}
+              onClick={() => setSubscribeModalOpen(true)}
+            >
+              订阅地址
+            </Button>
+          </Space>
         }
       />
 
@@ -130,7 +191,12 @@ export default function ManagePageView() {
                   <div className={styles.entryIconWrap}>
                     <Icon />
                   </div>
-                  <div className={styles.entryTitle}>{entry.title}</div>
+                  <Space size={8} align="center">
+                    <div className={styles.entryTitle}>{entry.title}</div>
+                    {typeof entry.badgeCount === "number" && entry.badgeCount > 0 && (
+                      <Badge count={entry.badgeCount} size="small" />
+                    )}
+                  </Space>
                 </div>
                 <div className={styles.stepDesc}>{entry.description}</div>
               </Link>

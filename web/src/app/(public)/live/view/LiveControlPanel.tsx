@@ -4,6 +4,7 @@ import React from "react";
 import { Switch } from "antd";
 import {
   LeftOutlined,
+  LoadingOutlined,
   ReloadOutlined,
   RightOutlined,
   ThunderboltOutlined,
@@ -129,7 +130,7 @@ export default function LiveControlPanel({
                     disabled={isProbing}
                     onClick={onManualProbe}
                   >
-                    <ThunderboltOutlined spin={isProbing} />
+                    {isProbing ? <LoadingOutlined spin /> : <ThunderboltOutlined />}
                     <span>{isProbing ? "测速中" : "测速"}</span>
                   </button>
                 )}

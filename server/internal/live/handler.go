@@ -37,6 +37,10 @@ func resolveLiveHTTPSOnly(c *gin.Context) bool {
 	if c == nil {
 		return false
 	}
+	// 原生客户端不受浏览器 HTTPS 混合内容限制，不过滤明文 http:// 直播流
+	if httpx.IsAppRequest(c) {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(c.Query("httpsOnly"))) {
 	case "1", "true", "yes":
 		return true

@@ -202,6 +202,7 @@ func resolveProvideAction(path string, query url.Values) string {
 func isProvideConfigPath(path string) bool {
 	return strings.HasPrefix(path, "/api/provide/config") ||
 		strings.HasPrefix(path, "/api/provide/tvbox") ||
+		// TODO(清理旧版App源): 删除 /api/provide/app 路由后移除
 		strings.HasPrefix(path, "/api/provide/app")
 }
 
@@ -271,6 +272,7 @@ func NormalizePath(path string) string {
 	if strings.HasPrefix(path, "/api/provide/tvbox") {
 		return "/api/provide/tvbox"
 	}
+	// TODO(清理旧版App源): 删除 /api/provide/app 路由后移除
 	if strings.HasPrefix(path, "/api/provide/app") {
 		return "/api/provide/app"
 	}

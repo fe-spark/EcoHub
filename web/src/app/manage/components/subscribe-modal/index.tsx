@@ -81,6 +81,14 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
   const waiting = !adminConfig || (usePersonalLink && ownSub === undefined);
   const showEmpty = !adminConfig || disabled || (usePersonalLink && !hasActivePersonal);
 
+  const expiryNode = usePersonalLink && ownSub ? (
+    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+      {ownSub.expiresAt
+        ? `到期于 ${dayjs(ownSub.expiresAt).format("YYYY-MM-DD HH:mm")}`
+        : "长期有效"}
+    </Typography.Text>
+  ) : null;
+
   return (
     <Modal
       open={open}
@@ -97,17 +105,7 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
                 {usePersonalLink ? "前往用户管理" : "前往网站配置"}
               </Button>
             )
-          : usePersonalLink && ownSub
-            ? (
-              <Flex justify="space-between" align="center" style={{ width: "100%" }}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {ownSub.expiresAt
-                    ? `到期于 ${dayjs(ownSub.expiresAt).format("YYYY-MM-DD HH:mm")}`
-                    : "长期有效"}
-                </Typography.Text>
-              </Flex>
-            )
-            : null
+          : null
       }
     >
       {showEmpty ? (
@@ -139,6 +137,7 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
         <SubscriptionLink
           shared={!usePersonalLink}
           subscription={usePersonalLink ? ownSub ?? undefined : undefined}
+          qrCaption={expiryNode}
         />
       )}
     </Modal>
