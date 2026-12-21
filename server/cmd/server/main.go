@@ -24,6 +24,7 @@ import (
 	"server/internal/portal"
 	"server/internal/router"
 	"server/internal/sourcecatalog"
+	"server/internal/user"
 
 	"github.com/gin-gonic/gin"
 )
@@ -153,6 +154,7 @@ func start() {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 	catalog.StartCrossSourceBackgroundTasks(bgCtx, collect.IsCollecting)
+	go user.RunViewerCleanup(bgCtx)
 
 	// 退出信号
 	stopCh := make(chan os.Signal, 1)

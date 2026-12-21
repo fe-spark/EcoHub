@@ -9,6 +9,7 @@ import {
 } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { ApiGet } from "@/lib/client-api";
+import { useManagePermission } from "@/lib/manage-permission";
 import styles from "./index.module.less";
 
 export type ProxyModuleType = "tmdb" | "notify" | "spider" | "upgrade" | "danmaku" | "hlsFilter" | "sentry" | "umami";
@@ -38,12 +39,14 @@ export default function ProxyOutletBanner({
   className,
 }: ProxyOutletBannerProps) {
   const router = useRouter();
+  const { isAdmin } = useManagePermission();
   const [loading, setLoading] = useState(true);
   const [globalEnabled, setGlobalEnabled] = useState(false);
   const [moduleEnabled, setModuleEnabled] = useState(false);
   const [proxyUrl, setProxyUrl] = useState("");
 
   useEffect(() => {
+    if (!isAdmin) return;
     let unmounted = false;
     const fetchStatus = async () => {
       try {
@@ -69,7 +72,9 @@ export default function ProxyOutletBanner({
     return () => {
       unmounted = true;
     };
-  }, [module]);
+  }, [module, isAdmin]);
+
+  if (!isAdmin) return null;
 
   const handleNavigate = () => {
     router.push("/manage/system/proxy");

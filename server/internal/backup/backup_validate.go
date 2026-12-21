@@ -27,11 +27,6 @@ func validateImportPayload(req model.ConfigBackupImportRequest) error {
 		if b.Site == nil {
 			return errors.New("备份中缺少网站配置数据")
 		}
-		cleanKey, err := model.ValidateProvideKey(b.Site.PrivateAccess, b.Site.ProvideKey)
-		if err != nil {
-			return err
-		}
-		b.Site.ProvideKey = cleanKey
 		if err := mediaproxy.ValidateMediaProxyConfig(b.Site.MediaProxy); err != nil {
 			return fmt.Errorf("媒体反代配置无效: %w", err)
 		}

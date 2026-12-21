@@ -34,8 +34,7 @@ func TestSiteBasicAndDanmakuConfig_RedactsDanmakuApiURLForNonAdmin(t *testing.T)
 	t.Cleanup(func() { db.Mdb, db.Rdb = prevDB, prevRdb })
 
 	cfg := model.BasicConfig{
-		SiteName:   "TestSite",
-		ProvideKey: "prov-secret",
+		SiteName: "TestSite",
 		Danmaku: model.DanmakuConfig{
 			Enabled:   true,
 			AutoSniff: true,
@@ -90,7 +89,6 @@ func TestSiteBasicAndDanmakuConfig_RedactsDanmakuApiURLForNonAdmin(t *testing.T)
 		Describe:      "Secret Description",
 		Keyword:       "secret-kw",
 		PrivateAccess: true,
-		ProvideKey:    "prov-secret-1234",
 		Tip:           model.TipConfig{Enabled: true, Title: "私密打赏", Message: "Secret Tip"},
 		Notice:        model.NoticeConfig{Enabled: true, Title: "内部公告", Content: "Secret Notice"},
 		MediaProxy:    model.MediaProxyConfig{Enabled: true, Template: "https://worker.secret/{url}"},
@@ -112,7 +110,7 @@ func TestSiteBasicAndDanmakuConfig_RedactsDanmakuApiURLForNonAdmin(t *testing.T)
 		t.Fatalf("expected privateAccess and siteName preserved, got %s", body4)
 	}
 
-	// 5. 携带有效 X-Provide-Key 请求 SiteBasicConfig 应返回公告等展示信息，仍隐藏 ProvideKey
+	// 5. 开启前台需登录访问后，仅携带 X-Provide-Key 或 ?key= 的 SiteBasicConfig 仍返回脱敏配置
 	c5, w5 := testutil.NewTestContext(http.MethodGet, "/api/config/basic")
 	c5.Request.RemoteAddr = "198.51.100.76:12345"
 	c5.Request.Header.Set("X-Provide-Key", "prov-secret-1234")
@@ -120,26 +118,17 @@ func TestSiteBasicAndDanmakuConfig_RedactsDanmakuApiURLForNonAdmin(t *testing.T)
 	resp5 := testutil.DecodeResponse(t, w5)
 	raw5, _ := json.Marshal(resp5.Data)
 	body5 := string(raw5)
-	if !strings.Contains(body5, "Secret Notice") || strings.Contains(body5, "prov-secret-1234") {
-		t.Fatalf("expected Notice visible and ProvideKey hidden for authorized client, got %s", body5)
+	if strings.Contains(body5, "Secret Notice") || strings.Contains(body5, "prov-secret-1234") {
+		t.Fatalf("expected SiteBasicConfig to stay redacted with provide key only, got %s", body5)
 	}
 
-	// 6. 同一 IP 连续尝试错误 key 触发限流后，SiteBasicConfig 即使携带正确 key 也只能拿到脱敏配置
-	for i := 0; i < 10; i++ {
-		cb, wb := testutil.NewTestContext(http.MethodGet, "/api/config/basic?key=wrong-guess")
-		cb.Request.RemoteAddr = "198.51.100.77:12345"
-		ManageHd.SiteBasicConfig(cb)
-		if wb.Code != http.StatusOK {
-			t.Fatalf("unexpected status %d", wb.Code)
-		}
-	}
 	cLocked, wLocked := testutil.NewTestContext(http.MethodGet, "/api/config/basic?key=prov-secret-1234")
 	cLocked.Request.RemoteAddr = "198.51.100.77:12345"
 	ManageHd.SiteBasicConfig(cLocked)
 	respLocked := testutil.DecodeResponse(t, wLocked)
 	rawLocked, _ := json.Marshal(respLocked.Data)
 	if strings.Contains(string(rawLocked), "Secret Notice") {
-		t.Fatalf("expected rate-limited IP on SiteBasicConfig to remain redacted, got %s", string(rawLocked))
+		t.Fatalf("expected query key on SiteBasicConfig to remain redacted, got %s", string(rawLocked))
 	}
 }
 

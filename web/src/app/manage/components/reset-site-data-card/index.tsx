@@ -220,7 +220,7 @@ export default function ResetSiteDataCard({ onResetComplete }: ResetSiteDataCard
             <Flex vertical gap={4} className={styles.dangerText}>
               <Typography.Text type="danger" strong>数据重置</Typography.Text>
               <Typography.Text type="secondary">
-                清空全部业务与配置数据并恢复初始状态，账号保留。
+                清空所有用户的观看历史和收藏、邀请码、账号专属订阅、片库及站点配置。登录账号保留。
               </Typography.Text>
             </Flex>
             <Button
@@ -269,7 +269,7 @@ export default function ResetSiteDataCard({ onResetComplete }: ResetSiteDataCard
             showIcon
             type="error"
             title="该操作不可逆"
-            description="将清空全部业务与配置数据并恢复初始状态，账号保留。"
+            description="将清空所有用户的观看历史和收藏、邀请码、账号专属订阅、片库及站点配置。登录账号保留。若需恢复个人数据，请先备份 MySQL 数据库。"
           />
           <Input.Password
             placeholder="请输入管理密码"

@@ -31,14 +31,12 @@ const KIND_LABELS: Record<string, string> = {
 export default function ManageLivePageView() {
   const { message } = useAppMessage();
   const { config: publicConfig } = useSiteConfig();
-  const { canWrite } = useManagePermission();
+  const { canWrite, isAdmin } = useManagePermission();
   const [loading, setLoading] = useState(true);
   const [sources, setSources] = useState<LiveSourceRecord[]>([]);
   const [globalProxyReady, setGlobalProxyReady] = useState(false);
   const [adminBasicConfig, setAdminBasicConfig] = useState<{
     siteUrl?: string;
-    provideKey?: string;
-    privateAccess?: boolean;
   } | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -63,6 +61,10 @@ export default function ManageLivePageView() {
   }, [message]);
 
   const loadProxyStatus = useCallback(async () => {
+    if (!isAdmin) {
+      setGlobalProxyReady(false);
+      return;
+    }
     try {
       const resp = await ApiGet<{ enabled?: boolean; proxyUrl?: string }>("/manage/proxy/config");
       if (resp.code === 0 && resp.data) {
@@ -73,14 +75,12 @@ export default function ManageLivePageView() {
     } catch {
       setGlobalProxyReady(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   const loadBasicConfig = useCallback(async () => {
     try {
       const resp = await ApiGet<{
         siteUrl?: string;
-        provideKey?: string;
-        privateAccess?: boolean;
       }>("/manage/config/basic");
       if (resp.code === 0 && resp.data) {
         setAdminBasicConfig(resp.data);
@@ -169,11 +169,6 @@ export default function ManageLivePageView() {
     const latestAdminCfg = adminBasicConfig ?? (await loadBasicConfig());
     const url = buildProvideSubscribeUrl("/api/provide/live", {
       siteUrl: latestAdminCfg?.siteUrl || publicConfig?.siteUrl,
-      privateAccess: Boolean(
-        latestAdminCfg ? latestAdminCfg.privateAccess : publicConfig?.privateAccess,
-      ),
-      provideKey: latestAdminCfg?.provideKey || publicConfig?.provideKey,
-      withKey: true,
     });
     const copied = await copyTextToClipboard(url);
     if (copied) {

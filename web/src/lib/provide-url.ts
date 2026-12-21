@@ -1,7 +1,6 @@
 export interface ProvideUrlOptions {
   siteUrl?: string;
   fallbackOrigin?: string;
-  privateAccess?: boolean;
   provideKey?: string;
   withKey?: boolean;
 }
@@ -25,7 +24,7 @@ export function buildProvideSubscribeUrl(path: string, options: ProvideUrlOption
   if (!origin) return path;
 
   const cleanKey = String(options.provideKey || "").trim();
-  if (options.withKey && options.privateAccess && cleanKey) {
+  if (options.withKey && cleanKey) {
     const delimiter = path.includes("?") ? "&" : "?";
     return `${origin}${path}${delimiter}key=${encodeURIComponent(cleanKey)}`;
   }

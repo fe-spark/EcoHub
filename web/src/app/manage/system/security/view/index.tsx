@@ -309,7 +309,7 @@ export default function DataSecurityPageView({ embedded = false }: DataSecurityP
             <div className={styles.sectionText}>
               <Typography.Text strong>导出配置</Typography.Text>
               <Typography.Text type="secondary">
-                下载 JSON 备份，便于环境迁移或操作前留档。
+                下载站点配置 JSON。迁移账号、头像、观看历史、收藏或邀请码时，请另行备份 MySQL 数据库。
               </Typography.Text>
             </div>
             <Button

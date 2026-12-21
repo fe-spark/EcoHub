@@ -1,17 +1,22 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { Alert, Button } from "antd";
 import { useRouter } from "next/navigation";
 import { LoadingOutlined } from "@ant-design/icons";
 import VideoPlayer from "@/components/public/VideoPlayer";
 import { useAppMessage } from "@/lib/useAppMessage";
-import { readHistoryMap, writeHistoryMap } from "@/lib/historyStorage";
+import { readHistoryMap, writeHistoryMap, type HistoryRecord } from "@/lib/historyStorage";
+import { useViewerAccount } from "@/lib/viewer-account";
+import { useCloudProgress } from "@/lib/use-cloud-progress";
+import { FavoriteButton } from "@/components/public/FavoriteButton";
 import { buildPlayPath } from "@/lib/playNavigation";
 import { trackPageView } from "@/lib/track-page-view";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import RelatedFilmsSection from "./RelatedFilmsSection";
 import PlayHeaderCard from "./PlayHeaderCard";
 import PlayActionBar from "./PlayActionBar";
+import actionStyles from "./PlayActionBar.module.less";
 import PlaySidebar from "./PlaySidebar";
 import PlayTopStageBar from "./PlayTopStageBar";
 import { useSourcePrefer } from "./useSourcePrefer";
@@ -29,6 +34,8 @@ interface PlayPageViewProps {
   data: any;
   filmId: string;
   initialTime?: string;
+  historyRevision?: string;
+  resumeFromLatest?: boolean;
   emptyMessage?: string;
 }
 
@@ -36,11 +43,16 @@ export default function PlayPageView({
   data,
   filmId,
   initialTime,
+  historyRevision,
+  resumeFromLatest,
   emptyMessage,
 }: PlayPageViewProps) {
   const router = useRouter();
   const { navigate } = useContentNavigate();
   const { message } = useAppMessage();
+  const account = useViewerAccount();
+  const { save: saveCloudProgress, issue: syncIssue, useCloudRecord, resumePosition, restoring } =
+    useCloudProgress(filmId, historyRevision, resumeFromLatest);
   const initialPlaybackState = buildInitialPlaybackState(data, initialTime);
 
   const [playingSourceId, setPlayingSourceId] = useState(
@@ -82,6 +94,17 @@ export default function PlayPageView({
     },
     [],
   );
+
+  const [appliedDraft, setAppliedDraft] = useState<typeof resumePosition>(null);
+  const applyingDraft = !!resumePosition && resumePosition !== appliedDraft;
+  useEffect(() => {
+    if (!applyingDraft || !resumePosition) return;
+    setAppliedDraft(resumePosition);
+    const index = resumePosition.episodeIndex ?? 0;
+    const source = currentFilm?.list?.find((item: { id: string }) => item.id === resumePosition.sourceId);
+    const episode = source?.linkList?.[index];
+    if (episode) applyPlaybackSelection(source.id, index, episode, resumePosition.currentTime ?? 0);
+  }, [applyingDraft, applyPlaybackSelection, currentFilm, resumePosition]);
 
   const {
     preferEnabled,
@@ -192,7 +215,8 @@ export default function PlayPageView({
     (currentTime?: number, duration?: number) => {
       if (!currentFilm || !current || !playingSourceId) return;
 
-      const historyMap = readHistoryMap();
+      if (account && (!Number.isFinite(currentTime) || (currentTime ?? 0) <= 0 || !Number.isFinite(duration) || (duration ?? 0) <= 0)) return;
+      const historyMap = account ? {} : readHistoryMap();
       const historyKey = String(currentFilm.id);
       const previousRecord = historyMap[historyKey];
       const nextCurrentTime =
@@ -204,7 +228,7 @@ export default function PlayPageView({
           ? duration
           : previousRecord?.duration || 0;
 
-      if (typeof currentTime === "number" && Number.isFinite(currentTime) && typeof window !== "undefined") {
+      if (!account && typeof currentTime === "number" && Number.isFinite(currentTime) && typeof window !== "undefined") {
         const sec = Math.max(0, Math.floor(currentTime));
         // 起播瞬间的 0 不覆盖地址栏里的续播参数；拖到开头后的 0 要写进去
         if (!(sec === 0 && progressUrlMarkRef.current == null)) {
@@ -220,7 +244,7 @@ export default function PlayPageView({
         }
       }
 
-      historyMap[historyKey] = {
+      const record: HistoryRecord = {
         ...(previousRecord ?? {}),
         id: currentFilm.id,
         name: currentFilm.name,
@@ -236,9 +260,14 @@ export default function PlayPageView({
         devices: window.innerWidth <= 768,
       };
 
-      writeHistoryMap(historyMap);
+      if (account) {
+        saveCloudProgress(record);
+      } else {
+        historyMap[historyKey] = record;
+        writeHistoryMap(historyMap);
+      }
     },
-    [filmId, currentFilm, current, playingSourceId, playingSource],
+    [account, filmId, currentFilm, current, playingSourceId, playingSource, saveCloudProgress],
   );
 
   useEffect(() => {
@@ -334,6 +363,12 @@ export default function PlayPageView({
       {/* 首屏核心剧场区：左播放器 + 右选集 */}
       <div className={`${styles.mainContent} ${theaterMode ? styles.theaterLayout : ""}`}>
         <div className={styles.leftColumn}>
+          {syncIssue?.kind === "conflict" && <Alert type="info" showIcon
+            title={syncIssue.remote ? "其他设备已更新进度" : "记录已在其他设备移除"}
+            action={<Button size="small" onClick={useCloudRecord}>{syncIssue.remote ? "继续观看" : "观看历史"}</Button>} />}
+          {syncIssue?.kind === "retrying" && <Alert type="info" title="观看进度未同步" />}
+          {syncIssue?.kind === "session" && <Alert type="warning" title="登录状态已变化" />}
+          {syncIssue?.kind === "forbidden" && <Alert type="warning" title="无法同步观看进度" />}
           <div
             className={`${styles.playerWrapper} ${playerError ? styles.isPlayerError : ""}`}
             style={videoAspect ? ({ "--video-aspect": videoAspect } as React.CSSProperties) : undefined}
@@ -356,7 +391,7 @@ export default function PlayPageView({
                 </div>
               </div>
             ) : (
-              preferBootstrapped &&
+              !restoring && !applyingDraft && preferBootstrapped &&
               current?.link && (
                 <VideoPlayer
                   key={`${playingSourceId}-${current.index}-${current.link}`}
@@ -381,6 +416,7 @@ export default function PlayPageView({
             playingSourceName={playingSource?.name}
             autoplay={autoplay}
             hasNext={Boolean(hasNext)}
+            actions={account && <FavoriteButton mid={filmId} className={actionStyles.actionBtn} />}
             onToggleAutoplay={() => setAutoplay(!autoplay)}
             onPlayNext={handlePlayNext}
           />

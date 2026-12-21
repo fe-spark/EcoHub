@@ -2,14 +2,16 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Result, Spin } from "antd";
+import { Modal, Result, Spin } from "antd";
 import { ApiGet, SITE_MAINTENANCE_EVENT } from "@/lib/client-api";
 import AppLoading from "@/components/public/Loading";
 import { syncTelemetryConfig, type TelemetryPublicConfig } from "@/lib/telemetry";
 import type { TipConfig } from "@/lib/tip";
 import type { NoticeConfig } from "@/lib/notice";
+import type { SubscriptionModeConfig } from "@/lib/subscription-mode";
+import { ACCOUNT_RECOVERY_EVENT, type AccountRecovery } from "@/lib/viewer-account";
 
-export interface SiteConfig {
+export interface SiteConfig extends SubscriptionModeConfig {
   siteName: string;
   /** 网站访问地址（公网根），Logo 跳转与站外链接复用 */
   siteUrl?: string;
@@ -19,7 +21,6 @@ export interface SiteConfig {
   state: boolean;
   hint: string;
   privateAccess?: boolean;
-  provideKey?: string;
   danmaku?: {
     enabled: boolean;
     autoSniff: boolean;
@@ -61,6 +62,13 @@ export default function SiteGuard({
   const [loading, setLoading] = useState(!initialConfig && !initialBackendDown);
   const [hasAuth, setHasAuth] = useState(initialHasAuth);
   const [backendDown, setBackendDown] = useState(initialBackendDown);
+  const [recovery, setRecovery] = useState<AccountRecovery | null>(null);
+
+  useEffect(() => {
+    const onRecovery = (event: Event) => setRecovery((event as CustomEvent<AccountRecovery>).detail);
+    window.addEventListener(ACCOUNT_RECOVERY_EVENT, onRecovery);
+    return () => window.removeEventListener(ACCOUNT_RECOVERY_EVENT, onRecovery);
+  }, []);
 
   useEffect(() => {
     setHasAuth(initialHasAuth);
@@ -136,15 +144,15 @@ export default function SiteGuard({
   const isLoginPage = pathname === "/login";
 
   // 私有化模式拦截检测
-  const isPrivateRequired = Boolean(config?.privateAccess);
+  const requiresLogin = Boolean(config?.privateAccess) && !hasAuth && !isManagePage && !isLoginPage && pathname !== "/register";
 
   useEffect(() => {
-    if (!loading && !backendDown && isPrivateRequired && !hasAuth && !isManagePage && !isLoginPage) {
+    if (!loading && !backendDown && requiresLogin) {
       const query = typeof window !== "undefined" ? window.location.search : "";
       const target = encodeURIComponent(pathname + query);
       router.replace(`/login?redirect=${target}`);
     }
-  }, [loading, backendDown, isPrivateRequired, hasAuth, isManagePage, isLoginPage, pathname, router]);
+  }, [loading, backendDown, requiresLogin, pathname, router]);
 
   if (backendDown) {
     return (
@@ -158,7 +166,7 @@ export default function SiteGuard({
     );
   }
 
-  if (loading || (isPrivateRequired && !hasAuth && !isManagePage && !isLoginPage)) {
+  if (loading || requiresLogin) {
     return (
       <div
         style={{
@@ -187,6 +195,18 @@ export default function SiteGuard({
   return (
     <SiteConfigContext.Provider value={{ config, loading, refresh: fetchConfig }}>
       {children}
+      <Modal open={recovery !== null} title={recovery === "refresh" ? "账号已切换" : "登录状态已失效"}
+        zIndex={1350} okText={recovery === "refresh" ? "刷新页面" : "重新登录"} cancelText="稍后"
+        onCancel={() => setRecovery(null)} onOk={() => {
+          if (recovery === "refresh") {
+            window.location.reload();
+          } else {
+            const { pathname, search, hash } = window.location;
+            window.location.assign(`/login?redirect=${encodeURIComponent(pathname + search + hash)}`);
+          }
+        }}>
+        {recovery === "refresh" ? "此浏览器已切换到其他账号，刷新后即可继续。" : "重新登录后将返回当前页面。"}
+      </Modal>
     </SiteConfigContext.Provider>
   );
 }

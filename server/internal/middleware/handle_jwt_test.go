@@ -116,7 +116,7 @@ func seedAuthUser(t *testing.T, id uint) {
 	t.Cleanup(func() { db.Mdb = orig })
 }
 
-func TestAuthToken_SingleSignOn(t *testing.T) {
+func TestAuthToken_AllowsIndependentAdminSessions(t *testing.T) {
 	seedAuthUser(t, 10086)
 	origRdb := db.Rdb
 	defer func() {
@@ -159,22 +159,16 @@ func TestAuthToken_SingleSignOn(t *testing.T) {
 		t.Fatalf("expected 200 for tokenA, got %d", w2.Code)
 	}
 
-	// 3. 设备 B 登录，顶掉设备 A
+	// 3. 设备 B 登录后，设备 A 也能继续访问。
 	tokenB, _ := utils.GenToken(10086, "admin", model.UserRoleAdmin)
 	_ = user.SaveUserToken(tokenB, 10086, model.UserRoleAdmin)
 
-	// 设备 A 再次访问 -> 401，提示其它设备登录
 	w3 := httptest.NewRecorder()
 	req3, _ := http.NewRequest(http.MethodGet, "/api/manage/test", nil)
 	req3.Header.Set("Authorization", "Bearer "+tokenA)
 	r.ServeHTTP(w3, req3)
-	if w3.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for superseded tokenA, got %d", w3.Code)
-	}
-	var resp3 dto.Response
-	_ = json.Unmarshal(w3.Body.Bytes(), &resp3)
-	if resp3.Msg != "账号在其它设备登录,身份验证信息失效,请重新登录!!!" {
-		t.Fatalf("unexpected message: %s", resp3.Msg)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("another admin device must not supersede token A, got %d", w3.Code)
 	}
 
 	// 设备 B 访问 -> 200
@@ -229,8 +223,8 @@ func TestAuthToken_ReReadsRole(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, "/api/manage/config/access", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("demoted token should be forbidden, got %d body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("demoted token must sign in again, got %d body=%s", w.Code, w.Body.String())
 	}
 }
 

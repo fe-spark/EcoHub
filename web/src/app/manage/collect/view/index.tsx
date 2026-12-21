@@ -261,6 +261,10 @@ export default function CollectManagePageView() {
   );
 
   const fetchProxyStatus = useCallback(async () => {
+    if (!isAdmin) {
+      setGlobalSpiderProxyReady(false);
+      return;
+    }
     try {
       const resp = await ApiGet("/manage/proxy/config");
       if (resp.code === 0 && resp.data) {
@@ -274,7 +278,7 @@ export default function CollectManagePageView() {
     } catch {
       setGlobalSpiderProxyReady(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     mountedRef.current = true;

@@ -33,7 +33,7 @@ export function useSiteConfigCard<T>({
   const [data, setData] = useState<T>(defaultValue);
   const [draft, setDraft] = useState<T>(defaultValue);
   const [isTouched, setIsTouched] = useState(false);
-  const [fetching, setFetching] = useState(false);
+  const [fetching, setFetching] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
   const { message } = useAppMessage();
@@ -76,7 +76,7 @@ export function useSiteConfigCard<T>({
 
   const save = useCallback(
     async (preparePayload?: (cur: T) => T): Promise<boolean> => {
-      if (!canWrite || loadError) return false;
+      if (!canWrite || fetching || loadError) return false;
       const normalized = preparePayload
         ? preparePayload(draft)
         : normalizeRef.current(draft);
@@ -95,7 +95,7 @@ export function useSiteConfigCard<T>({
         return false;
       }
     },
-    [canWrite, loadError, draft, saveUrl, saveErrorText, message],
+    [canWrite, fetching, loadError, draft, saveUrl, saveErrorText, message],
   );
 
   const discard = useCallback(() => {
@@ -115,7 +115,7 @@ export function useSiteConfigCard<T>({
     hasDirty,
     save,
     discard,
-    editable: canWrite && !loadError,
+    editable: canWrite && !fetching && !loadError,
     message,
   };
 }

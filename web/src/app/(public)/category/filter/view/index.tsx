@@ -348,12 +348,7 @@ export default function CategoryFilterPageView({
         {isPending ? (
           <FilmListSkeleton count={Math.min(safePage.pageSize || 24, 24)} col={6} />
         ) : isIndexNotReady && safeList.length === 0 ? (
-          <EmptyCollectGuide
-            compact
-            badgeText={`${categoryName} · 待采集`}
-            title="片库尚未同步"
-            description={`前往采集中心同步「${categoryName}」片源后即可筛选。`}
-          />
+          <EmptyCollectGuide categoryName={categoryName} />
         ) : (
           <FilmList key={categoryKey} list={safeList} col={6} />
         )}

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Button,
   Card,
+  ConfigProvider,
   Divider,
   Empty,
   Flex,
@@ -402,10 +403,9 @@ export default function SubscribePageView() {
 
                 <Divider style={{ margin: "16px 0" }} />
 
-                <DirectSitesSection
-                  count={customDirectSites.length}
-                  canOperate={canOperate}
-                />
+                <ConfigProvider componentDisabled={!canOperate}>
+                  <DirectSitesSection count={customDirectSites.length} />
+                </ConfigProvider>
               </Flex>
             </Card>
           </Flex>

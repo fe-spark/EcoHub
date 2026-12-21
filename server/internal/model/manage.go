@@ -90,49 +90,64 @@ func EncodeMediaProxyJSON(c MediaProxyConfig) (string, error) {
 type BasicConfig struct {
 	SiteName string `json:"siteName"` // 网站名称
 	// SiteURL 网站访问地址（公网根地址，如 https://example.com），用于 Logo 跳转与外部引用链接等
-	SiteURL       string           `json:"siteUrl"`
-	Logo          string           `json:"logo"`          // 网站logo
-	Keyword       string           `json:"keyword"`       // seo关键字
-	Describe      string           `json:"describe"`      // 网站描述信息
-	State         bool             `json:"state"`         // 网站状态 开启 || 关闭
-	Hint          string           `json:"hint"`          // 网站关闭提示
-	PrivateAccess bool             `json:"privateAccess"` // 私有化访问控制（仅登录可用）
-	ProvideKey    string           `json:"provideKey"`    // TVBox/订阅专属访问密钥
-	Danmaku       DanmakuConfig    `json:"danmaku"`       // 弹幕系统配置
-	Tip           TipConfig             `json:"tip"`           // 前台赞赏
-	Notice        NoticeConfig          `json:"notice"`        // 开屏公告
-	MediaProxy    MediaProxyConfig      `json:"mediaProxy"`    // 媒体图片边缘反代配置
-	Telemetry     TelemetryPublicConfig `json:"telemetry"`     // 监控统计下发配置
+	SiteURL                     string                `json:"siteUrl"`
+	Logo                        string                `json:"logo"`          // 网站logo
+	Keyword                     string                `json:"keyword"`       // seo关键字
+	Describe                    string                `json:"describe"`      // 网站描述信息
+	State                       bool                  `json:"state"`         // 网站状态 开启 || 关闭
+	Hint                        string                `json:"hint"`          // 网站关闭提示
+	PrivateAccess               bool                  `json:"privateAccess"` // 前台需登录访问
+	SubscriptionsDisabled       bool                  `json:"subscriptionsDisabled"`
+	SubscriptionsRequireAccount bool                  `json:"subscriptionsRequireAccount"`
+	Danmaku                     DanmakuConfig         `json:"danmaku"`    // 弹幕系统配置
+	Tip                         TipConfig             `json:"tip"`        // 前台赞赏
+	Notice                      NoticeConfig          `json:"notice"`     // 开屏公告
+	MediaProxy                  MediaProxyConfig      `json:"mediaProxy"` // 媒体图片边缘反代配置
+	Telemetry                   TelemetryPublicConfig `json:"telemetry"`  // 监控统计下发配置
 }
+
+type SubscriptionMode string
 
 const (
-	MinProvideKeyLen = 8
-	MaxProvideKeyLen = 64
+	SubscriptionLegacy   SubscriptionMode = "legacy"
+	SubscriptionAccount  SubscriptionMode = "account"
+	SubscriptionDisabled SubscriptionMode = "disabled"
 )
 
-// ValidateProvideKey 校验私有化订阅密钥长度规范，返回去除首尾空白后的密钥。
-func ValidateProvideKey(privateAccess bool, rawKey string) (string, error) {
-	key := strings.TrimSpace(rawKey)
-	if len(key) > MaxProvideKeyLen {
-		return "", errors.New("订阅密钥长度不能超过 64 位")
+func subscriptionMode(disabled, requireAccount bool) SubscriptionMode {
+	switch {
+	case disabled:
+		return SubscriptionDisabled
+	case requireAccount:
+		return SubscriptionAccount
+	default:
+		return SubscriptionLegacy
 	}
-	if privateAccess {
-		if len(key) == 0 {
-			return "", errors.New("开启私有化访问时，必须配置订阅密钥")
-		}
-		if len(key) < MinProvideKeyLen {
-			return "", errors.New("开启私有化访问时，订阅密钥长度不能少于 8 位")
-		}
-	}
-	return key, nil
 }
 
-// AccessConfig 网站访问控制配置（运行状态/维护提示/私有化/订阅密钥）
+func (c BasicConfig) SubscriptionMode() SubscriptionMode {
+	return subscriptionMode(c.SubscriptionsDisabled, c.SubscriptionsRequireAccount)
+}
+
+// AccessConfig 网站访问控制配置（运行状态/维护提示/前台登录/第三方订阅模式）
 type AccessConfig struct {
-	State         bool   `json:"state"`         // 网站状态 开启 || 关闭
-	Hint          string `json:"hint"`          // 网站关闭提示
-	PrivateAccess bool   `json:"privateAccess"` // 私有化访问控制（仅登录可用）
-	ProvideKey    string `json:"provideKey"`    // TVBox/订阅专属访问密钥
+	State                       bool             `json:"state"`         // 网站状态 开启 || 关闭
+	Hint                        string           `json:"hint"`          // 网站关闭提示
+	PrivateAccess               bool             `json:"privateAccess"` // 前台需登录访问
+	SubscriptionsDisabled       bool             `json:"subscriptionsDisabled"`
+	SubscriptionsRequireAccount bool             `json:"subscriptionsRequireAccount"`
+	SubscriptionMode            SubscriptionMode `json:"subscriptionMode,omitempty"`
+}
+
+func (c AccessConfig) ResolveSubscriptionMode() (SubscriptionMode, error) {
+	switch c.SubscriptionMode {
+	case "":
+		return subscriptionMode(c.SubscriptionsDisabled, c.SubscriptionsRequireAccount), nil
+	case SubscriptionLegacy, SubscriptionAccount, SubscriptionDisabled:
+		return c.SubscriptionMode, nil
+	default:
+		return "", errors.New("无效的第三方订阅模式")
+	}
 }
 
 // ------------------------------------------------------ MySQL 持久化模型 ---
@@ -140,19 +155,20 @@ type AccessConfig struct {
 // SiteConfigRecord 网站基础配置持久化 (MySQL单行表)
 type SiteConfigRecord struct {
 	gorm.Model
-	SiteName       string `gorm:"size:128"`
-	SiteURL        string `gorm:"size:512;column:site_url"` // 网站访问地址
-	Logo           string `gorm:"size:512"`
-	Keyword        string `gorm:"size:256"`
-	Describe       string `gorm:"size:512"`
-	State          bool
-	Hint           string `gorm:"size:512"`
-	PrivateAccess  bool   `gorm:"default:false;column:private_access"`
-	ProvideKey     string `gorm:"size:64;column:provide_key"`
-	DanmakuJSON    string `gorm:"type:text;column:danmaku_json"`     // DanmakuConfig JSON
-	TipJSON        string `gorm:"type:text;column:tip_json"`         // TipConfig JSON
-	NoticeJSON     string `gorm:"type:text;column:notice_json"`      // NoticeConfig JSON
-	MediaProxyJSON string `gorm:"type:text;column:media_proxy_json"` // MediaProxyConfig JSON
+	SiteName                    string `gorm:"size:128"`
+	SiteURL                     string `gorm:"size:512;column:site_url"` // 网站访问地址
+	Logo                        string `gorm:"size:512"`
+	Keyword                     string `gorm:"size:256"`
+	Describe                    string `gorm:"size:512"`
+	State                       bool
+	Hint                        string `gorm:"size:512"`
+	PrivateAccess               bool   `gorm:"default:false;column:private_access"`
+	SubscriptionsDisabled       bool   `gorm:"not null;default:false"`
+	SubscriptionsRequireAccount bool   `gorm:"not null;default:false"`
+	DanmakuJSON                 string `gorm:"type:text;column:danmaku_json"`     // DanmakuConfig JSON
+	TipJSON                     string `gorm:"type:text;column:tip_json"`         // TipConfig JSON
+	NoticeJSON                  string `gorm:"type:text;column:notice_json"`      // NoticeConfig JSON
+	MediaProxyJSON              string `gorm:"type:text;column:media_proxy_json"` // MediaProxyConfig JSON
 }
 
 func (SiteConfigRecord) TableName() string {

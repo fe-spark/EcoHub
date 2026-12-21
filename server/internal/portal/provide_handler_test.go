@@ -21,6 +21,7 @@ import (
 	"server/internal/config"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/db"
+	"server/internal/middleware"
 	"server/internal/model"
 	"server/internal/repobase"
 	"server/internal/sourcecatalog"
@@ -848,17 +849,14 @@ func TestHandleProvide_SingleFlight_ConcurrentDataRace(t *testing.T) {
 	}
 }
 
-func TestHandleProvideConfig_ReadsHeaderProvideKey(t *testing.T) {
+func TestHandleProvideConfig_ThreeModes(t *testing.T) {
 	gdb := setupProvideRedisNilTestDB(t)
-	if err := repobase.SaveSiteBasic(model.BasicConfig{
-		PrivateAccess: true,
-		ProvideKey:    "header-key-1234",
-	}); err != nil {
+	if err := repobase.SaveSiteBasic(model.BasicConfig{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := gdb.Create(&model.FilmSource{
 		Id:    "src_hdr",
-		Name:  "Header主站",
+		Name:  "主站",
 		Uri:   "https://hdr.example/api",
 		State: true,
 		Sort:  0,
@@ -869,34 +867,50 @@ func TestHandleProvideConfig_ReadsHeaderProvideKey(t *testing.T) {
 	t.Cleanup(sourcecatalog.InvalidatePrimarySourceCache)
 
 	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/provide/tvbox", middleware.ProvideKeyGuard(), ProvideHd.HandleProvideConfig)
+	r.GET("/api/provide/app", middleware.ProvideKeyGuard(), ProvideHd.HandleProvideApp)
+
+	// 1. 站点共享订阅（legacy）：免密钥直接返回，不回显请求头里的 key
 	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
 	req, _ := http.NewRequest(http.MethodGet, "/api/provide/tvbox", nil)
 	req.Host = "movie.example.com"
-	req.Header.Set("X-Provide-Key", "header-key-1234")
-	c.Request = req
-
-	ProvideHd.HandleProvideConfig(c)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), "?key=header-key-1234") {
-		t.Fatalf("expected tvbox api url to embed ?key from X-Provide-Key header, got %s", w.Body.String())
+	req.Header.Set("X-Provide-Key", "ignored-key")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "key=") {
+		t.Fatalf("legacy config must succeed without embedding key: %d body=%s", w.Code, w.Body.String())
 	}
 
 	wApp := httptest.NewRecorder()
-	cApp, _ := gin.CreateTestContext(wApp)
 	reqApp, _ := http.NewRequest(http.MethodGet, "/api/provide/app", nil)
 	reqApp.Host = "movie.example.com"
-	reqApp.Header.Set("X-Provide-Key", "header-key-1234")
-	cApp.Request = reqApp
-
-	ProvideHd.HandleProvideApp(cApp)
-	if wApp.Code != http.StatusOK {
-		t.Fatalf("expected app 200, got %d body=%s", wApp.Code, wApp.Body.String())
+	r.ServeHTTP(wApp, reqApp)
+	if wApp.Code != http.StatusOK || strings.Contains(wApp.Body.String(), "key=") {
+		t.Fatalf("legacy app must succeed without key: %d body=%s", wApp.Code, wApp.Body.String())
 	}
-	if !strings.Contains(wApp.Body.String(), "https://movie.example.com/api/provide/live?key=header-key-1234") &&
-		!strings.Contains(wApp.Body.String(), "http://movie.example.com/api/provide/live?key=header-key-1234") {
-		t.Fatalf("expected app live_url to embed ?key from X-Provide-Key header, got %s", wApp.Body.String())
+
+	// 2. 仅账号专属订阅（account）：App 源 403，无 key 401
+	if err := repobase.SaveSiteBasic(model.BasicConfig{SubscriptionsRequireAccount: true}); err != nil {
+		t.Fatal(err)
+	}
+	wAccApp := httptest.NewRecorder()
+	r.ServeHTTP(wAccApp, reqApp)
+	if wAccApp.Code != http.StatusForbidden {
+		t.Fatalf("account mode app expected 403, got %d", wAccApp.Code)
+	}
+	wAccNoKey := httptest.NewRecorder()
+	r.ServeHTTP(wAccNoKey, httptest.NewRequest(http.MethodGet, "/api/provide/tvbox", nil))
+	if wAccNoKey.Code != http.StatusUnauthorized {
+		t.Fatalf("account mode tvbox without key expected 401, got %d", wAccNoKey.Code)
+	}
+
+	// 3. 关闭第三方订阅（disabled）：全部 403
+	if err := repobase.SaveSiteBasic(model.BasicConfig{SubscriptionsDisabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	disabled := httptest.NewRecorder()
+	r.ServeHTTP(disabled, req)
+	if disabled.Code != http.StatusForbidden {
+		t.Fatalf("disabled subscriptions must reject provide request: %d %s", disabled.Code, disabled.Body.String())
 	}
 }

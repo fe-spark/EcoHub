@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { type ReactNode } from "react";
 import { PlayCircleOutlined, StepForwardOutlined } from "@ant-design/icons";
 import styles from "./PlayActionBar.module.less";
 
@@ -9,6 +9,7 @@ interface PlayActionBarProps {
   playingSourceName?: string;
   autoplay: boolean;
   hasNext: boolean;
+  actions?: ReactNode;
   onToggleAutoplay: () => void;
   onPlayNext: () => void;
 }
@@ -21,6 +22,7 @@ export default function PlayActionBar({
   playingSourceName,
   autoplay,
   hasNext,
+  actions,
   onToggleAutoplay,
   onPlayNext,
 }: PlayActionBarProps) {
@@ -42,6 +44,7 @@ export default function PlayActionBar({
       </div>
 
       <div className={styles.controls}>
+        {actions}
         <button
           type="button"
           className={`${styles.actionBtn} ${autoplay ? styles.active : ""}`}

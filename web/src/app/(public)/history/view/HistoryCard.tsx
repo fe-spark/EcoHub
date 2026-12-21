@@ -21,12 +21,18 @@ function getProgressPercent(curr?: number, total?: number): number {
 
 export default function HistoryCard({
   item,
+  showDevice = true,
+  favorite = false,
   onOpen,
+  selection,
   onDelete,
 }: {
   item: HistoryRecord;
+  showDevice?: boolean;
+  favorite?: boolean;
   onOpen: (link: string) => void;
-  onDelete: (id: string | number) => void;
+  selection?: { ids: string[]; toggle: (id: string) => void };
+  onDelete: (id: string | number) => void | Promise<void>;
 }) {
   const [imgError, setImgError] = useState(false);
   const percent = getProgressPercent(item.currentTime, item.duration);
@@ -34,7 +40,7 @@ export default function HistoryCard({
   const coverSrc = imgError || !item.picture ? FALLBACK_IMG : item.picture;
 
   return (
-    <article className={styles.card} onClick={() => onOpen(item.link)}>
+    <article className={styles.card} onClick={() => selection ? selection.toggle(String(item.id)) : !item.unavailable && onOpen(item.link)} style={item.unavailable ? { cursor: "default" } : undefined}>
       <div className={styles.coverBox}>
         {/* 封面来自历史缓存动态地址 */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -48,13 +54,15 @@ export default function HistoryCard({
         />
         <div className={styles.coverShade} />
 
-        <span className={styles.deviceBadge} title={item.devices ? "移动端" : "桌面端"}>
+        {showDevice && <span className={styles.deviceBadge} title={item.devices ? "移动端" : "桌面端"}>
           {item.devices ? <MobileOutlined /> : <DesktopOutlined />}
-        </span>
+        </span>}
 
-        <div className={styles.deleteAction} onClick={(e) => e.stopPropagation()}>
+        {selection ? <input type="checkbox" aria-label={`选择 ${item.name}`} checked={selection.ids.includes(String(item.id))}
+          onClick={(event) => event.stopPropagation()} onChange={() => selection.toggle(String(item.id))}
+          style={{position:"absolute",right:8,top:8,width:22,height:22,zIndex:3}} /> : <div className={styles.deleteAction} onClick={(e) => e.stopPropagation()}>
           <Popconfirm
-            title="删除记录？"
+            title={favorite ? "取消收藏？" : "删除记录？"}
             onConfirm={() => onDelete(item.id)}
             okText="确定"
             cancelText="取消"
@@ -62,21 +70,21 @@ export default function HistoryCard({
             <button
               type="button"
               className={styles.deleteBtn}
-              aria-label={`删除 ${item.name}`}
+              aria-label={`${favorite ? "取消收藏" : "删除"} ${item.name}`}
             >
               <DeleteOutlined />
             </button>
           </Popconfirm>
-        </div>
+        </div>}
 
-        <div className={styles.coverPlayIcon} aria-hidden>
+        {!item.unavailable && <div className={styles.coverPlayIcon} aria-hidden>
           <PlayCircleFilled />
-        </div>
+        </div>}
 
-        <div className={styles.coverMeta}>
+        {!favorite && <div className={styles.coverMeta}>
           <span className={styles.episodeText}>{item.episode || "正片"}</span>
           {percent > 0 && <span className={styles.percentText}>{percent}%</span>}
-        </div>
+        </div>}
 
         {percent > 0 && (
           <div className={styles.progressTrack} aria-hidden>
@@ -87,7 +95,13 @@ export default function HistoryCard({
 
       <div className={styles.cardBody}>
         <h3 className={styles.cardTitle} title={item.name}>
-          {item.name}
+          {selection || item.unavailable ? item.name : <a href={item.link} style={{ color: "inherit" }} onClick={(event) => {
+            event.stopPropagation();
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              onOpen(item.link);
+            }
+          }}>{item.name}</a>}
         </h3>
         <div className={styles.cardSub}>
           {item.sourceName ? (
@@ -100,10 +114,10 @@ export default function HistoryCard({
             </span>
           ) : null}
         </div>
-        <div className={styles.mobileProgressRow}>
+        {!favorite && <div className={styles.mobileProgressRow}>
           <span>{item.episode || "正片"}</span>
           {percent > 0 ? <span className={styles.mobilePercent}>{percent}%</span> : null}
-        </div>
+        </div>}
       </div>
     </article>
   );

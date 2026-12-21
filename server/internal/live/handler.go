@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"server/internal/httpx"
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/utils"
@@ -85,6 +86,12 @@ func (h *LiveHandler) ListSources(c *gin.Context) {
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
+	}
+	if !httpx.IsAdminRequest(c) {
+		for i := range list {
+			list[i].Content = ""
+			list[i].URI = ""
+		}
 	}
 	dto.Success(list, "获取直播源成功", c)
 }
@@ -168,6 +175,11 @@ func (h *LiveHandler) ListChannels(c *gin.Context) {
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
+	}
+	if !httpx.IsAdminRequest(c) {
+		for i := range list {
+			list[i].StreamURL = ""
+		}
 	}
 	dto.Success(list, "获取频道列表成功", c)
 }

@@ -96,7 +96,7 @@ docker compose up -d --build server
 
 ## 接口
 
-前台接口（后台开启「私有化访问」后需要登录或订阅密钥）：
+前台接口（后台开启「前台需登录访问」后仅限有效登录态访问）：
 
 | 方法 | 路径 |
 | --- | --- |
@@ -112,7 +112,7 @@ docker compose up -d --build server
 | POST | `/api/stats/view` |
 | GET、POST | `/api/film/danmaku` |
 
-订阅接口（开启「私有化访问」后须携带订阅密钥 `?key=` 或请求头 `X-Provide-Key`）：
+订阅接口（独立由「第三方订阅」三态模式控制：`legacy` 站点共享免密钥、`account` 仅账号专属 `s_` 链接并停用 `app`、`disabled` 拒绝所有订阅）：
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |

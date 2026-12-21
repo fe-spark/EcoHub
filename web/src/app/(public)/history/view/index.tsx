@@ -1,16 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Popconfirm } from "antd";
+import { Alert, Button, Popconfirm, Spin } from "antd";
 import {
-  CompassOutlined,
   DeleteOutlined,
   DesktopOutlined,
   HistoryOutlined,
   MobileOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
-import dayjs from "dayjs";
 import { useAppMessage } from "@/lib/useAppMessage";
 import {
   clearHistoryMap,
@@ -18,50 +16,49 @@ import {
   writeHistoryMap,
   type HistoryRecord,
 } from "@/lib/historyStorage";
-import { useContentNavigate } from "@/components/public/PublicContentLoading";
-import HistoryCard from "./HistoryCard";
+import { LibraryEmpty, LibraryHeader, LibraryTimeline } from "./LibraryTimeline";
+import { ViewerLibrary } from "@/components/public/ViewerLibrary";
+import { useViewerAccount } from "@/lib/viewer-account";
 import styles from "./index.module.less";
 
 type DeviceFilter = "all" | "desktop" | "mobile";
-type TimelineGroup = "今天" | "昨天" | "本周" | "更早";
-
-const TIMELINE_ORDER: TimelineGroup[] = ["今天", "昨天", "本周", "更早"];
 
 function readHistoryList(): HistoryRecord[] {
   const historyMap = readHistoryMap();
   return Object.values(historyMap).sort((a, b) => (b.timeStamp || 0) - (a.timeStamp || 0));
 }
 
-function getTimelineGroup(timestamp?: number): TimelineGroup {
-  if (!Number.isFinite(timestamp) || !timestamp || timestamp <= 0) {
-    return "更早";
-  }
-  const target = dayjs(timestamp);
-  const now = dayjs();
-  if (target.isSame(now, "day")) return "今天";
-  if (target.isSame(now.subtract(1, "day"), "day")) return "昨天";
-  if (target.isAfter(now.subtract(7, "day"), "day")) return "本周";
-  return "更早";
+export default function HistoryPageView() {
+  const account = useViewerAccount();
+  return account ? <ViewerLibrary history /> : <LocalHistory />;
 }
 
-export default function HistoryPageView() {
-  const { navigate } = useContentNavigate();
+function LocalHistory() {
   const { message } = useAppMessage();
   const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>("all");
 
-  const loadHistory = useCallback(() => {
-    setHistoryList(readHistoryList());
+  const loadHistory = useCallback(async () => {
+    setHydrated(false);
+    setLoadFailed(false);
+    try {
+      setHistoryList(readHistoryList());
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setHydrated(true);
+    }
   }, []);
 
   useEffect(() => {
-    loadHistory();
-    setHydrated(true);
+    void loadHistory();
   }, [loadHistory]);
 
-  const handleDelete = (id: string | number) => {
+  const handleDelete = async (id: string | number) => {
     const historyMap = readHistoryMap();
     delete historyMap[String(id)];
     writeHistoryMap(historyMap);
@@ -69,8 +66,16 @@ export default function HistoryPageView() {
     message.success("已删除");
   };
 
-  const handleClearAll = () => {
-    clearHistoryMap();
+  const handleClearAll = async () => {
+    setClearing(true);
+    try {
+      clearHistoryMap();
+    } catch {
+      message.error("清空失败，请重试");
+      return;
+    } finally {
+      setClearing(false);
+    }
     setHistoryList([]);
     message.success("已清空观看历史");
   };
@@ -85,32 +90,10 @@ export default function HistoryPageView() {
     });
   }, [historyList, keyword, deviceFilter]);
 
-  const groupedList = useMemo(() => {
-    const buckets: Record<TimelineGroup, HistoryRecord[]> = {
-      今天: [],
-      昨天: [],
-      本周: [],
-      更早: [],
-    };
-    for (const item of filteredList) {
-      buckets[getTimelineGroup(item.timeStamp)].push(item);
-    }
-    return TIMELINE_ORDER.map((group) => ({ group, items: buckets[group] })).filter(
-      (entry) => entry.items.length > 0,
-    );
-  }, [filteredList]);
-
   return (
     <div className={styles.container}>
-      <header className={styles.toolbarHeader}>
-        <div className={styles.titleGroup}>
-          <span className={styles.titleIcon}>
-            <HistoryOutlined />
-          </span>
-          <h1 className={styles.title}>观看历史</h1>
-        </div>
-
-        {historyList.length > 0 && (
+      <LibraryHeader title="观看历史" icon={<HistoryOutlined />}>
+        {hydrated && !loadFailed && historyList.length > 0 && (
           <div className={styles.controls}>
             <div className={styles.filterBox}>
               <SearchOutlined className={styles.filterIcon} />
@@ -123,7 +106,7 @@ export default function HistoryPageView() {
               />
             </div>
 
-            <div className={styles.deviceSwitch} role="group" aria-label="设备筛选">
+            {<div className={styles.deviceSwitch} role="group" aria-label="设备筛选">
               <button
                 type="button"
                 className={`${styles.deviceBtn} ${deviceFilter === "all" ? styles.active : ""}`}
@@ -149,63 +132,30 @@ export default function HistoryPageView() {
               >
                 <MobileOutlined />
               </button>
-            </div>
+            </div>}
 
             <Popconfirm
               title="清空全部观看记录？"
+
               onConfirm={handleClearAll}
               okText="清空"
               cancelText="取消"
             >
-              <button type="button" className={styles.clearAllBtn} title="清空全部">
+              <button type="button" className={styles.clearAllBtn} title="清空全部" disabled={clearing}>
                 <DeleteOutlined />
                 <span className={styles.clearText}>清空</span>
               </button>
             </Popconfirm>
           </div>
         )}
-      </header>
+      </LibraryHeader>
 
-      {!hydrated ? null : groupedList.length > 0 ? (
-        <div className={styles.timeline}>
-          {groupedList.map(({ group, items }) => (
-            <section key={group} className={styles.groupSection} aria-label={group}>
-              <div className={styles.groupHeader}>
-                <span className={styles.groupDot} aria-hidden />
-                <h2 className={styles.groupTitle}>{group}</h2>
-                <span className={styles.groupCount}>{items.length}</span>
-              </div>
-
-              <div className={styles.cardGrid}>
-                {items.map((item) => (
-                  <HistoryCard
-                    key={item.id}
-                    item={item}
-                    onOpen={(link) => navigate(link, "进入播放页...")}
-                    onDelete={handleDelete}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
+      {!hydrated ? <Spin description="正在读取观看历史…" /> : loadFailed ? (
+        <Alert type="error" title="无法读取观看历史" action={<Button onClick={() => void loadHistory()}>重试</Button>} />
+      ) : filteredList.length > 0 ? (
+        <LibraryTimeline items={filteredList} showDevice onDelete={handleDelete} />
       ) : (
-        <div className={styles.emptyBox}>
-          <div className={styles.emptyIcon}>
-            <HistoryOutlined />
-          </div>
-          <p className={styles.emptyTitle}>
-            {historyList.length > 0 ? "无匹配记录" : "暂无观看记录"}
-          </p>
-          <button
-            type="button"
-            className={styles.emptyActionBtn}
-            onClick={() => navigate("/", "首页加载中...")}
-          >
-            <CompassOutlined />
-            <span>去发现影视</span>
-          </button>
-        </div>
+        <LibraryEmpty title={historyList.length > 0 ? "无匹配记录" : "暂无观看记录"} icon={<HistoryOutlined />} />
       )}
     </div>
   );

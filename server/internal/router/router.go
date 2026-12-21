@@ -71,9 +71,33 @@ func SetupRouter() *gin.Engine {
 	api.POST(`/login`, user.UserHd.Login)
 	api.POST(`/logout`, middleware.AuthToken(), user.UserHd.Logout)
 
-	// 前台业务接口，开启私有化模式时需携带有效登录态
+	api.GET("/register/config", user.UserHd.RegistrationMode)
+	api.POST("/register", user.UserHd.Register)
+	account := api.Group("/account", middleware.AuthToken(), middleware.PersonalAccountAccess())
+	account.GET("/info", user.UserHd.UserInfo)
+	account.POST("/profile", user.UserHd.ViewerProfile)
+	account.POST("/avatar", user.UserHd.UploadAvatar)
+	account.GET("/subscription", user.UserHd.OwnSubscription)
+	account.POST("/subscription/request", user.UserHd.SubmitSubscriptionRequest)
+	account.POST("/history/remove", user.UserHd.RemoveLibraryItems)
+	account.POST("/favorites/remove", user.UserHd.RemoveLibraryItems)
+	account.GET("/devices", user.UserHd.ViewerDevices)
+	account.DELETE("/devices/:id", user.UserHd.RemoveViewerDevice)
+	account.GET("/history", user.UserHd.WatchHistory)
+	account.PUT("/history/:mid", user.UserHd.SaveWatchProgress)
+	account.DELETE("/history/:mid", user.UserHd.RemoveWatchProgress)
+	account.DELETE("/history", user.UserHd.ClearWatchHistory)
+	account.GET("/favorites", user.UserHd.Favorites)
+	account.PUT("/favorites/:mid", user.UserHd.AddFavorite)
+	account.DELETE("/favorites/:mid", user.UserHd.RemoveFavorite)
+
+	// HLS 过滤子清单单独守卫：前台需登录访问时兼容登录态或有效订阅密钥（含个人 s_ 链接）
+	api.GET(`/hls/clean`, middleware.HlsCleanGuard(), hlsfilter.HlsFilterHd.Clean)
+
+	// 前台业务接口，开启前台需登录访问时仅校验有效登录态
 	frontApi := api.Group("/", middleware.PrivateAccessGuard())
 	{
+		frontApi.GET("/profile-avatar/:id/:revision", user.UserHd.ServeAvatar)
 		frontApi.GET(`/home`, portal.IndexHd.Index)
 		frontApi.GET(`/daily-updates`, portal.IndexHd.DailyUpdates)
 		frontApi.GET(`/categories`, portal.IndexHd.CategoriesInfo)
@@ -87,11 +111,10 @@ func SetupRouter() *gin.Engine {
 		frontApi.GET(`/film/danmaku`, danmaku.DanmakuHd.GetDanmaku)
 		frontApi.POST(`/film/danmaku`, danmaku.DanmakuHd.PostDanmaku)
 		frontApi.GET(`/live/channels`, live.LiveHd.GetPublicChannels)
-		frontApi.GET(`/hls/clean`, hlsfilter.HlsFilterHd.Clean)
 	}
 
 	manageRoute := api.Group(`/manage`)
-	manageRoute.Use(middleware.AuthToken(), middleware.WriteAccess())
+	manageRoute.Use(middleware.AuthToken(), middleware.ManageAccess(), middleware.WriteAccess())
 	{
 		manageRoute.GET(`/index`, admin.ManageHd.ManageIndex)
 		manageRoute.GET(`/version`, admin.ManageHd.AppVersion)
@@ -103,20 +126,20 @@ func SetupRouter() *gin.Engine {
 			sysConfig.GET(`/basic`, admin.ManageHd.SiteBasicConfig)
 			sysConfig.POST(`/basic`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteBasic)
 
-			sysConfig.GET(`/access`, admin.ManageHd.SiteAccessConfig)
+			sysConfig.GET(`/access`, middleware.AdminAccess(), admin.ManageHd.SiteAccessConfig)
 			sysConfig.POST(`/access`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteAccess)
 
-			sysConfig.GET(`/media-proxy`, admin.ManageHd.SiteMediaProxyConfig)
+			sysConfig.GET(`/media-proxy`, middleware.AdminAccess(), admin.ManageHd.SiteMediaProxyConfig)
 			sysConfig.POST(`/media-proxy`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteMediaProxy)
 
-			sysConfig.GET(`/danmaku`, admin.ManageHd.SiteDanmakuConfig)
+			sysConfig.GET(`/danmaku`, middleware.AdminAccess(), admin.ManageHd.SiteDanmakuConfig)
 			sysConfig.POST(`/danmaku`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteDanmaku)
 			sysConfig.POST(`/danmaku/test`, middleware.AdminAccess(), admin.ManageHd.TestSiteDanmaku)
 
-			sysConfig.GET(`/tip`, admin.ManageHd.SiteTipConfig)
+			sysConfig.GET(`/tip`, middleware.AdminAccess(), admin.ManageHd.SiteTipConfig)
 			sysConfig.POST(`/tip`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteTip)
 
-			sysConfig.GET(`/notice`, admin.ManageHd.SiteNoticeConfig)
+			sysConfig.GET(`/notice`, middleware.AdminAccess(), admin.ManageHd.SiteNoticeConfig)
 			sysConfig.POST(`/notice`, middleware.AdminAccess(), admin.ManageHd.UpdateSiteNotice)
 
 			// 配置备份：导出/导入（需管理密码，不含影视库存与账号，仅超级管理员）
@@ -187,6 +210,20 @@ func SetupRouter() *gin.Engine {
 			mappingRoute.POST(`/rule/delete`, mapping.MappingHd.MappingRuleDelete)
 			mappingRoute.POST(`/rule/reload`, mapping.MappingHd.MappingRuleReload)
 		}
+
+		viewerAdmin := manageRoute.Group("/viewer", middleware.AdminAccess())
+		viewerAdmin.GET("/devices/:id", user.UserHd.ManagedDevices)
+		viewerAdmin.GET("/settings", user.UserHd.ViewerSettings)
+		viewerAdmin.PUT("/settings", user.UserHd.SaveViewerSettings)
+		viewerAdmin.GET("/invites", user.UserHd.ViewerInvites)
+		viewerAdmin.POST("/invites", user.UserHd.CreateViewerInvite)
+		viewerAdmin.DELETE("/invites/:id", user.UserHd.DeleteViewerInvite)
+		viewerAdmin.POST("/subscriptions/:id/renew", user.UserHd.RenewSubscription)
+		viewerAdmin.GET("/subscriptions/:id", user.UserHd.ViewerSubscription)
+		viewerAdmin.PUT("/subscriptions/:id", user.UserHd.IssueViewerSubscription)
+		viewerAdmin.DELETE("/subscriptions/:id", user.UserHd.RevokeViewerSubscription)
+		viewerAdmin.GET("/subscription-requests", user.UserHd.SubscriptionRequests)
+		viewerAdmin.POST("/subscription-requests/:id/review", user.UserHd.ReviewSubscriptionRequest)
 
 		// 用户相关
 		userRoute := manageRoute.Group(`/user`)
@@ -276,7 +313,7 @@ func SetupRouter() *gin.Engine {
 		// 采集网络代理相关
 		proxyRoute := manageRoute.Group(`/proxy`)
 		{
-			proxyRoute.GET(`/config`, proxy.ProxyHd.GetConfig)
+			proxyRoute.GET(`/config`, middleware.AdminAccess(), proxy.ProxyHd.GetConfig)
 			proxyRoute.POST(`/config`, middleware.AdminAccess(), proxy.ProxyHd.UpdateConfig)
 			proxyRoute.POST(`/config/test`, middleware.AdminAccess(), proxy.ProxyHd.TestProxy)
 		}
@@ -284,7 +321,7 @@ func SetupRouter() *gin.Engine {
 		// 消息通知相关
 		notifyRoute := manageRoute.Group(`/notify`)
 		{
-			notifyRoute.GET(`/config`, notify.NotifyHd.GetConfig)
+			notifyRoute.GET(`/config`, middleware.AdminAccess(), notify.NotifyHd.GetConfig)
 			notifyRoute.POST(`/config`, middleware.AdminAccess(), notify.NotifyHd.UpdateConfig)
 			notifyRoute.POST(`/config/test`, middleware.AdminAccess(), notify.NotifyHd.TestNotify)
 		}

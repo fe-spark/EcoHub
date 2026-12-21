@@ -1,21 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { Button, Input, Modal, QRCode, Space, Tag, Tooltip, Typography } from "antd";
-import { CopyOutlined, LinkOutlined, QrcodeOutlined } from "@ant-design/icons";
+import React, { useEffect, useState } from "react";
+import { Button, Empty, Flex, Modal, Space, Spin, Tag, Typography, theme } from "antd";
+import { LinkOutlined } from "@ant-design/icons";
+import dayjs from "dayjs";
 import { ApiGet } from "@/lib/client-api";
-import { buildProvideSubscribeUrl, copyTextToClipboard, resolveProvideOrigin } from "@/lib/provide-url";
 import { useSiteConfig } from "@/components/common/SiteGuard";
-import { useAppMessage } from "@/lib/useAppMessage";
-import styles from "./index.module.less";
-
-interface SubscribeItem {
-  key: string;
-  title: string;
-  tag: string;
-  path: string;
-  withKey?: boolean;
-}
+import { resolveSubscriptionMode, type SubscriptionModeConfig } from "@/lib/subscription-mode";
+import { SubscriptionLink, useExpired, type Subscription } from "@/components/common/SubscriptionLink";
 
 export interface SubscribeModalProps {
   open: boolean;
@@ -24,185 +16,131 @@ export interface SubscribeModalProps {
 
 export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
   const { config: publicConfig } = useSiteConfig();
-  const { message } = useAppMessage();
-  const [adminConfig, setAdminConfig] = useState<{
-    siteUrl?: string;
-    provideKey?: string;
-    privateAccess?: boolean;
-  } | null>(null);
-  const [activeQrKey, setActiveQrKey] = useState<string | null>("client");
+  const { token } = theme.useToken();
+  const [adminConfig, setAdminConfig] = useState<
+    ({ siteUrl?: string } & SubscriptionModeConfig) | null
+  >(null);
+  const [failed, setFailed] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [ownSub, setOwnSub] = useState<Subscription | null | undefined>(undefined);
 
-  // 后台工作台弹窗拉取具备管理员鉴权的 /manage/config/basic，以获取完整 provideKey
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setFailed(false);
+      setIsAdmin(false);
+      setAdminConfig(null);
+      setOwnSub(undefined);
+      return;
+    }
     let active = true;
     ApiGet("/manage/config/basic")
-      .then((resp) => {
-        if (active && resp.code === 0 && resp.data) {
+      .then(async (resp) => {
+        if (!active) return;
+        if (resp.code === 0 && resp.data) {
           setAdminConfig(resp.data);
+          try {
+            const me = await ApiGet<{ id: number; isAdmin?: boolean }>("/manage/user/info");
+            if (!active) return;
+            const admin = me.code === 0 && Boolean(me.data?.isAdmin);
+            setIsAdmin(admin);
+            if (resolveSubscriptionMode(resp.data) === "account") {
+              const sub = await ApiGet<{ subscription?: Subscription | null } | null>("/account/subscription");
+              if (active) setOwnSub(sub.code === 0 ? (sub.data?.subscription ?? null) : null);
+            } else {
+              setOwnSub(null);
+            }
+          } catch {
+            if (active) setOwnSub(null);
+          }
+        } else {
+          setFailed(true);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setFailed(true);
+      });
     return () => {
       active = false;
     };
   }, [open]);
 
-  const activeSiteUrl = adminConfig?.siteUrl || publicConfig?.siteUrl;
-  const currentKey = (adminConfig?.provideKey || publicConfig?.provideKey)?.trim();
-  const isPrivate = Boolean(
-    adminConfig ? adminConfig.privateAccess : publicConfig?.privateAccess,
+  const mode = resolveSubscriptionMode(adminConfig ?? publicConfig);
+  const disabled = mode === "disabled";
+  const usePersonalLink = mode === "account";
+  const ownSubExpired = useExpired(ownSub?.expiresAt);
+  const hasActivePersonal = usePersonalLink && Boolean(ownSub?.key && !ownSubExpired);
+
+  const titleNode = (
+    <Space size={8}>
+      <LinkOutlined style={{ color: token.colorPrimary }} />
+      <span>订阅地址</span>
+      {adminConfig && usePersonalLink && <Tag color="success">个人专属</Tag>}
+    </Space>
   );
 
-  // 基础 Origin：优先使用配置的 siteUrl，兜底使用当前浏览器 location.origin
-  const origin = useMemo(
-    () => resolveProvideOrigin(activeSiteUrl),
-    [activeSiteUrl],
-  );
-
-  const getUrl = (item: SubscribeItem) =>
-    buildProvideSubscribeUrl(item.path, {
-      siteUrl: activeSiteUrl,
-      privateAccess: isPrivate,
-      provideKey: currentKey,
-      withKey: item.withKey,
-    });
-
-  const handleCopy = async (text: string, label: string, inputEl?: HTMLInputElement | null) => {
-    if (!text) return;
-    const copied = await copyTextToClipboard(text, inputEl);
-    if (copied) {
-      message.success(`${label}已复制`);
-    } else {
-      message.error("复制失败，请手动选中文本复制");
-    }
-  };
-
-  const items: SubscribeItem[] = [
-    {
-      key: "tvbox",
-      title: "TVBox / 影视仓配置",
-      tag: "推荐",
-      path: "/api/provide/tvbox",
-      withKey: true,
-    },
-    {
-      key: "live",
-      title: "直播源订阅",
-      tag: "IPTV",
-      path: "/api/provide/live",
-      withKey: true,
-    },
-    {
-      key: "vod",
-      title: "MacCMS V10 接口",
-      tag: "API",
-      path: "/api/provide/vod",
-      withKey: true,
-    },
-    {
-      key: "client",
-      title: "EcoHub 客户端软件源",
-      tag: "App",
-      path: "/api/provide/app",
-      withKey: true,
-    },
-  ];
-
-  const activeQrItem = useMemo(
-    () => items.find((item) => item.key === activeQrKey) ?? null,
-    // items 静态定义，仅随 activeQrKey 变化
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeQrKey],
-  );
-  const activeQrUrl = activeQrItem ? getUrl(activeQrItem) : "";
+  const waiting = !adminConfig || (usePersonalLink && ownSub === undefined);
+  const showEmpty = !adminConfig || disabled || (usePersonalLink && !hasActivePersonal);
 
   return (
     <Modal
       open={open}
+      centered
       onCancel={onClose}
-      width={560}
-      footer={null}
-      title={
-        <Space size={8}>
-          <LinkOutlined style={{ color: "var(--ant-color-primary)" }} />
-          <Typography.Text strong style={{ fontSize: 15 }}>
-            订阅地址
-          </Typography.Text>
-        </Space>
+      width={showEmpty ? 440 : 460}
+      title={titleNode}
+      footer={
+        showEmpty
+          ? waiting || failed || !isAdmin
+            ? null
+            : (
+              <Button type="primary" href={usePersonalLink ? "/manage/system/users" : "/manage/system/website"}>
+                {usePersonalLink ? "前往用户管理" : "前往网站配置"}
+              </Button>
+            )
+          : usePersonalLink && ownSub
+            ? (
+              <Flex justify="space-between" align="center" style={{ width: "100%" }}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {ownSub.expiresAt
+                    ? `到期于 ${dayjs(ownSub.expiresAt).format("YYYY-MM-DD HH:mm")}`
+                    : "长期有效"}
+                </Typography.Text>
+              </Flex>
+            )
+            : null
       }
     >
-      <div className={styles.modalContent}>
-        {items.map((item) => {
-          const fullUrl = getUrl(item);
-          const isQrActive = activeQrKey === item.key;
-
-          return (
-            <div key={item.key} className={styles.itemRow}>
-              <div className={styles.itemLabel}>
-                <span>{item.title}</span>
-                <Tag variant="filled" style={{ margin: 0 }}>
-                  {item.tag}
-                </Tag>
-              </div>
-
-              <Space.Compact style={{ width: "100%" }}>
-                <Tooltip title="点击输入框快速复制">
-                  <Input
-                    readOnly
-                    value={fullUrl}
-                    className={styles.urlInput}
-                    style={{ cursor: "pointer" }}
-                    onClick={(e) => {
-                      e.currentTarget.select();
-                      void handleCopy(fullUrl, item.title, e.currentTarget);
-                    }}
-                  />
-                </Tooltip>
-                <Button
-                  type={isQrActive ? "primary" : "default"}
-                  icon={<QrcodeOutlined />}
-                  onClick={() =>
-                    setActiveQrKey((prev) => (prev === item.key ? null : item.key))
-                  }
-                >
-                  二维码
-                </Button>
-                <Button
-                  type="primary"
-                  icon={<CopyOutlined />}
-                  onClick={(e) => {
-                    const prevInput = e.currentTarget.parentElement?.querySelector("input");
-                    void handleCopy(fullUrl, item.title, prevInput);
-                  }}
-                >
-                  复制
-                </Button>
-              </Space.Compact>
-            </div>
-          );
-        })}
-
-        {activeQrItem && activeQrUrl && (
-          <div className={styles.qrPanel}>
-            <div className={styles.qrHeader}>
-              <span>{activeQrItem.title}</span>
-              <Tag variant="filled" style={{ margin: 0 }}>
-                {activeQrItem.tag}
-              </Tag>
-            </div>
-            <div className={styles.qrBox}>
-              <QRCode
-                value={activeQrUrl}
-                size={156}
-                bordered={false}
-                bgColor="#ffffff"
-                color="#000000"
-              />
-            </div>
-          </div>
-        )}
-      </div>
+      {showEmpty ? (
+        failed ? (
+          <Typography.Text type="danger">读取订阅设置失败</Typography.Text>
+        ) : waiting ? (
+          <Flex justify="center" style={{ padding: "28px 0" }}>
+            <Spin />
+          </Flex>
+        ) : (
+          <Empty
+            image={<LinkOutlined style={{ fontSize: 32, opacity: 0.45 }} />}
+            styles={{ image: { height: 40, marginBottom: 4 } }}
+            description={
+              <Typography.Text type="secondary">
+                {usePersonalLink
+                  ? ownSub?.requiresReissue
+                    ? "无法读取原链接"
+                    : ownSubExpired
+                      ? "当前账号订阅已过期"
+                      : "当前账号暂无订阅链接"
+                  : "第三方订阅已关闭"}
+              </Typography.Text>
+            }
+            style={{ margin: "12px 0 4px" }}
+          />
+        )
+      ) : (
+        <SubscriptionLink
+          shared={!usePersonalLink}
+          subscription={usePersonalLink ? ownSub ?? undefined : undefined}
+        />
+      )}
     </Modal>
   );
 }

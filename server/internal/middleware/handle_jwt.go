@@ -8,11 +8,12 @@ import (
 	"server/internal/model/dto"
 	"server/internal/user"
 	"server/internal/utils"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
 
-// AuthToken 用户登录Token拦截（非访客单点互踢，访客支持多点登录）
+// AuthToken 校验当前设备会话及账号状态。
 func AuthToken() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authToken := httpx.ReadAuthToken(c)
@@ -42,11 +43,6 @@ func AuthToken() gin.HandlerFunc {
 			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, nil, "身份验证信息已失效,请重新登录!!!", c)
 			c.Abort()
 			return
-		case user.TokenSuperseded:
-			httpx.ClearAuthCookie(c)
-			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, nil, "账号在其它设备登录,身份验证信息失效,请重新登录!!!", c)
-			c.Abort()
-			return
 		}
 		status, role, err := user.UserSvc.AccountGate(uc.UserID)
 		if err != nil {
@@ -61,8 +57,8 @@ func AuthToken() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		// 若数据库中角色跨访客/非访客边界发生变化，拒绝旧模式令牌并要求重新登录
-		if model.UserAllowsMultiLogin(uc.Role) != model.UserAllowsMultiLogin(role) {
+		// 拒绝权限发生变化前下发的令牌。
+		if uc.Role != role {
 			_ = user.UserSvc.UserLogout(uc.UserID, uc.Role, authToken)
 			httpx.ClearAuthCookie(c)
 			dto.CustomResult(http.StatusUnauthorized, dto.FAILED, nil, "身份验证信息已失效,请重新登录!!!", c)
@@ -129,6 +125,36 @@ func AdminAccess() gin.HandlerFunc {
 			return
 		}
 
+		c.Next()
+	}
+}
+
+func ManageAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := httpx.CurrentClaims(c)
+		if !ok || (!model.IsAdmin(claims.UserID, claims.Role) && !model.IsVisitorRole(claims.Role)) {
+			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "观影账号仅可访问前台", c)
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+func PersonalAccountAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := httpx.CurrentClaims(c)
+		if !ok {
+			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "请先登录", c)
+			c.Abort()
+			return
+		}
+		if expected := c.GetHeader("X-EcoHub-Account"); expected != "" && expected != strconv.FormatUint(uint64(claims.UserID), 10) {
+			dto.CustomResult(http.StatusConflict, http.StatusConflict, gin.H{"reason": "account_changed"}, "账号已切换，请刷新页面", c)
+			c.Abort()
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
 		c.Next()
 	}
 }
