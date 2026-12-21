@@ -314,6 +314,7 @@ func ProvideKeyGuard() gin.HandlerFunc {
 			c.Next()
 			return
 		case model.SubscriptionAccount:
+			// TODO(清理旧版App源): 删除 /api/provide/app 路由后移除此分支
 			if c.FullPath() == "/api/provide/app" {
 				dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "账号专属订阅不支持 App 源", c)
 				c.Abort()

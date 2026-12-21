@@ -363,6 +363,7 @@ func SetupRouter() *gin.Engine {
 	{
 		provideRoute.GET(`/vod`, portal.ProvideHd.HandleProvide)
 		provideRoute.GET(`/tvbox`, portal.ProvideHd.HandleProvideConfig)
+		// TODO(清理旧版App源): 仅为旧版客户端保留，清理清单见 portal.HandleProvideApp
 		provideRoute.GET(`/app`, portal.ProvideHd.HandleProvideApp)
 		provideRoute.GET(`/live`, live.LiveHd.HandleProvideLive)
 	}

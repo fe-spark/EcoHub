@@ -37,9 +37,9 @@ const SUBSCRIPTION_MODE_OPTIONS: { value: SubscriptionMode; label: string }[] = 
 ];
 
 const SUBSCRIPTION_MODE_DESC: Record<SubscriptionMode, string> = {
-  legacy: "免密钥访问，任何人均可获取并使用 TVBox、MacCMS、直播与客户端订阅地址",
-  account: "仅允许在用户管理中生成的账号专属链接访问（TVBox、MacCMS、直播），停用 App 源",
-  disabled: "拒绝所有 TVBox、MacCMS、直播与客户端订阅接口",
+  legacy: "免密钥访问，任何人均可获取并使用 TVBox、MacCMS 与直播订阅地址",
+  account: "仅允许在用户管理中生成的账号专属链接访问（TVBox、MacCMS、直播）",
+  disabled: "拒绝所有 TVBox、MacCMS 与直播订阅接口",
 };
 
 export interface AccessConfigPayload {

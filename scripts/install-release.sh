@@ -221,7 +221,7 @@ print_access() {
   printf '后台    %s/manage\n' "$web"
   printf '账号    admin\n'
   printf '密码    %s\n\n' "$admin_password"
-  printf '客户端  %s/api/provide/app\n' "$web"
+  printf '客户端  %s\n' "$web"
   printf 'TVBox   %s/api/provide/tvbox\n' "$web"
   printf 'MacCMS  %s/api/provide/vod\n' "$web"
   if [ "${1:-}" = "services" ]; then

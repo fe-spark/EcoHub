@@ -161,6 +161,7 @@ func (p *ProvideService) buildTVBoxConfig(baseURL, key string, mode model.Subscr
 }
 
 // buildAppSourceConfig 使用订阅守卫确认的密钥生成原生客户端配置。
+// TODO(清理旧版App源): 仅供 HandleProvideApp 使用，随其一并删除。
 func (p *ProvideService) buildAppSourceConfig(baseURL, key string) (map[string]any, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
 	basic, err := repobase.GetSiteBasic()

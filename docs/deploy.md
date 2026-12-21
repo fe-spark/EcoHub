@@ -72,9 +72,8 @@ docker run -d --name Eco-hub --restart always --network Eco-network \
 
 | 地址 | 用途 |
 | --- | --- |
-| `http://<服务器IP>:3000` | 前台 |
+| `http://<服务器IP>:3000` | 前台（EcoHub 客户端直接填写此主域名） |
 | `http://<服务器IP>:3000/manage` | 管理后台（初始账号 `admin`） |
-| `http://<服务器IP>:3000/api/provide/app` | EcoHub 客户端订阅 |
 | `http://<服务器IP>:3000/api/provide/tvbox` | TVBox / 影视仓订阅 |
 | `http://<服务器IP>:3000/api/provide/vod` | MacCMS 订阅 |
 | `http://<服务器IP>:3000/api/provide/live` | 直播源订阅 |

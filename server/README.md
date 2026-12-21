@@ -116,7 +116,7 @@ docker compose up -d --build server
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | `/api/provide/app` | EcoHub 客户端 |
+| GET | `/api/provide/app` | 已废弃，仅为旧版 EcoHub 客户端保留，后续删除 |
 | GET | `/api/provide/tvbox` | TVBox / 影视仓 |
 | GET | `/api/provide/vod` | MacCMS |
 | GET | `/api/provide/live` | 直播源订阅 |

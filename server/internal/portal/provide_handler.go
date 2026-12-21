@@ -207,7 +207,6 @@ func prefixDetailPics(list []model.FilmDetail, baseURL string) []model.FilmDetai
 
 // HandleProvideConfig 提供给 TVBox/影视仓 的一键网络配置 (config.json)。
 // 对应端点：GET /api/provide/tvbox
-// 注意：EcoHub 官方原生客户端（OHOS / Android）请走专属软件源端点 HandleProvideApp (/api/provide/app)。
 func (h *ProvideHandler) HandleProvideConfig(c *gin.Context) {
 	baseURL, err := resolveProvideBaseURL(c)
 	if err != nil {
@@ -223,7 +222,17 @@ func (h *ProvideHandler) HandleProvideConfig(c *gin.Context) {
 	c.JSON(200, cfg)
 }
 
-// HandleProvideApp 提供给 EcoHub 官方原生客户端（OHOS / Android）的软件源描述配置
+// HandleProvideApp 提供给旧版 EcoHub 原生客户端（OHOS / Android）的软件源描述配置。
+//
+// Deprecated: 新版客户端直接填写站点主域名并通过 /api/config/basic 探测，不再请求本接口；
+// 仅为旧版 App 保留，Web 端已不再展示 App 源入口。
+//
+// TODO(清理旧版App源): 旧版客户端淘汰后一并删除以下内容（全局搜索该标记即可定位）：
+// 1. router.go 中的 provideRoute.GET(`/app`) 路由与本处理器
+// 2. provide_config_service.go 中的 buildAppSourceConfig
+// 3. private_guard.go 中 ProvideKeyGuard 对 /api/provide/app 的 403 分支
+// 4. analytics/ingest/event.go 中 isProvideConfigPath 与 NormalizePath 的 /api/provide/app 分支
+// 5. 相关测试与 server/README.md 接口表中的对应行
 func (h *ProvideHandler) HandleProvideApp(c *gin.Context) {
 	baseURL, err := resolveProvideBaseURL(c)
 	if err != nil {

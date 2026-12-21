@@ -43,13 +43,12 @@
 - **Viewing site**: homepage banners and chart recommendations, multi-filter browsing, watch history, Artplayer with danmaku, and private access control.
 - **Admin panel**: library and category rules, homepage management, analytics, outbound network proxy, backup/restore, and Telegram notifications.
 - **Subscription endpoints**: exposes unified APIs for multiple clients:
-  - `/api/provide/app`: EcoHub native clients
   - `/api/provide/tvbox`: TVBox / 影视仓
   - `/api/provide/vod`: MacCMS
 
 ### Companion clients
 
-Two standalone native mobile clients are included as git submodules. Enter the site root URL or `/api/provide/app` in the app to sync the library and play with multi-source switching. Third-party subscriptions support three modes in the admin panel: "站点共享" (shared, keyless), "仅账号专属" (account-only `s_` keys; disables `/api/provide/app`), and "关闭" (disabled).
+Two standalone native mobile clients are included as git submodules. Enter the site's main domain in the app to sync the library and play with multi-source switching. Third-party subscriptions support three modes in the admin panel: "站点共享" (shared, keyless), "仅账号专属" (account-only `s_` keys), and "关闭" (disabled).
 
 | Client | Platform & stack | Submodule path | Downloads |
 | --- | --- | --- | --- |

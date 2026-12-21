@@ -71,7 +71,7 @@ const baseQuickEntries: QuickEntryItem[] = [
     key: "subscribe",
     icon: LinkOutlined,
     title: "订阅地址",
-    description: "复制 TVBox、MacCMS 和客户端订阅地址。",
+    description: "复制 TVBox、MacCMS 和直播订阅地址。",
     isAction: true,
   },
 ];
