@@ -108,8 +108,16 @@ export function ViewerSubscription({
               ? { label: "未切至专属模式", color: "default" }
               : { label: "生效中", color: "success" };
 
-  const manageControls = subscription && (
-    <Flex justify="space-between" align="center" gap={8} style={{ marginTop: "auto" }}>
+  const expiryNode = subscription ? (
+    <Text type="secondary" style={{ fontSize: 12 }}>
+      {subscription.expiresAt
+        ? `到期于 ${new Date(subscription.expiresAt).toLocaleString()}`
+        : "长期有效"}
+    </Text>
+  ) : null;
+
+  const footerNode = loading ? null : subscription ? (
+    <Flex justify="space-between" align="center" gap={8}>
       <Popconfirm title="撤销该账号的订阅链接？" okText="撤销" cancelText="取消" onConfirm={() => update("revoke")}>
         <Button type="text" danger disabled={busy} style={{ paddingInline: 4 }}>
           撤销链接
@@ -127,42 +135,33 @@ export function ViewerSubscription({
         </Button>
       )}
     </Flex>
+  ) : (
+    <Space>
+      <Button disabled={busy} onClick={onClose}>
+        取消
+      </Button>
+      {canEdit && !error && (
+        <Button type="primary" loading={busy} onClick={() => void update("issue")}>
+          生成链接
+        </Button>
+      )}
+    </Space>
   );
 
   return (
     <Modal
       open
       centered
-      width={showQR ? 620 : 440}
+      width={460}
       onCancel={() => !busy && onClose()}
       title={
         <Flex align="center" gap={8} wrap="wrap" style={{ paddingRight: 28 }}>
           <span>{user.userName} 的订阅链接</span>
           {!loading && subscription && <Tag color={status.color}>{status.label}</Tag>}
           {!loading && !subscription && disabled && <Tag color="error">订阅已关闭</Tag>}
-          {!loading && subscription && (
-            <Text type="secondary" style={{ fontSize: 12, fontWeight: 400, marginLeft: "auto" }}>
-              {subscription.expiresAt
-                ? `到期于 ${new Date(subscription.expiresAt).toLocaleString()}`
-                : "长期有效"}
-            </Text>
-          )}
         </Flex>
       }
-      footer={
-        !loading && !subscription ? (
-          <Space>
-            <Button disabled={busy} onClick={onClose}>
-              取消
-            </Button>
-            {canEdit && (!error || subscription) && (
-              <Button type="primary" loading={busy} onClick={() => void update("issue")}>
-                生成链接
-              </Button>
-            )}
-          </Space>
-        ) : null
-      }
+      footer={footerNode}
     >
       <Flex vertical gap={14} style={{ paddingTop: 8 }}>
         {error && (
@@ -182,9 +181,11 @@ export function ViewerSubscription({
           </Flex>
         ) : subscription ? (
           showQR ? (
-            <SubscriptionLink subscription={subscription}>{manageControls}</SubscriptionLink>
+            <SubscriptionLink subscription={subscription} qrCaption={expiryNode} />
           ) : (
-            manageControls
+            <Flex justify="center" style={{ padding: "8px 0" }}>
+              {expiryNode}
+            </Flex>
           )
         ) : (
           canEdit && (
