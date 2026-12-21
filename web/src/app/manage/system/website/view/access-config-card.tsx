@@ -252,7 +252,7 @@ const AccessConfigCard = forwardRef<ConfigCardHandle, AccessConfigCardProps>(
               <Flex vertical gap={4}>
                 <Typography.Text strong>前台需登录访问</Typography.Text>
                 <Typography.Text type="secondary">
-                  开启后，未登录访客访问前台页面与业务接口需先登录账号
+                  开启后，Web 与 App 端前台页面均需登录
                 </Typography.Text>
               </Flex>
               <Switch
