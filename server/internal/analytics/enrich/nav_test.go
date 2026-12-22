@@ -140,7 +140,9 @@ func TestTakeClassifyTopsAndEnrichLogHref(t *testing.T) {
 
 	origLoader := loadActiveCategoryTree
 	origPrimaryLoader := loadPrimarySourceID
+	treeLoadCount := 0
 	loadActiveCategoryTree = func() (model.CategoryTree, error) {
+		treeLoadCount++
 		return sampleActiveCategoryTree(), nil
 	}
 	loadPrimarySourceID = func() string {
@@ -164,13 +166,13 @@ func TestTakeClassifyTopsAndEnrichLogHref(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnrichLogEvents 失败: %v", err)
 	}
-	if events[0].ResourceHref != "/category/filter?pid=10&category=101" || events[0].ResourceCat != "现代都市" {
+	if events[0].ResourceHref != "/category/filter?pid=10&category=101" || events[0].ResourceCat != "现代都市" || events[0].ResourceTitle != "现代都市" {
 		t.Fatalf("流水二级分类补全异常: %+v", events[0])
 	}
-	if events[1].ResourceHref != "/category?pid=20" || events[1].ResourceCat != "综艺" {
+	if events[1].ResourceHref != "/category?pid=20" || events[1].ResourceCat != "综艺" || events[1].ResourceTitle != "综艺" {
 		t.Fatalf("流水一级分类补全异常: %+v", events[1])
 	}
-	if events[2].ResourceHref != "/category/filter?pid=10&category=101" || events[2].ResourceCat != "现代都市" {
+	if events[2].ResourceHref != "/category/filter?pid=10&category=101" || events[2].ResourceCat != "现代都市" || events[2].ResourceTitle != "现代都市" {
 		t.Fatalf("流水规则归并分类补全异常: %+v", events[2])
 	}
 	if events[3].ResourceHref != "" {
@@ -182,5 +184,8 @@ func TestTakeClassifyTopsAndEnrichLogHref(t *testing.T) {
 	})
 	if err != nil || len(playEvents) != 1 || playEvents[0].ResourceCat != "现代都市" {
 		t.Fatalf("流水点播分类标签应按主站规则规范化为 现代都市，实际=%+v err=%v", playEvents, err)
+	}
+	if treeLoadCount != 1 {
+		t.Fatalf("expected LoadCategoryNavIndex cached within 30s without Redis, loaded %d times", treeLoadCount)
 	}
 }

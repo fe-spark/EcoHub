@@ -1,7 +1,35 @@
-import { isAnalyticsEnabled } from "@/lib/telemetry";
+import { isAnalyticsEnabled } from "./telemetry";
 
 const DEBOUNCE_MS = 2000;
+const PLAY_DEBOUNCE_MS = 30000;
 const DEVICE_ID_KEY = "eh_device_id";
+const ALLOWED_QUERY_KEYS = new Set(["id", "source", "episode", "pid", "category", "sort", "wd", "tab"]);
+
+/** 保留路径与稳定业务参数，剥离 currentTime / u / token / redirect 等动态或敏感参数 */
+export function sanitizeTrackingUrl(rawUrl: string): string {
+  const input = String(rawUrl || "").trim();
+  if (!input) return "/";
+  const hashIdx = input.indexOf("#");
+  const clean = hashIdx >= 0 ? input.slice(0, hashIdx) : input;
+  const qIdx = clean.indexOf("?");
+  if (qIdx < 0) return clean || "/";
+  const pathname = clean.slice(0, qIdx) || "/";
+  const rawQuery = clean.slice(qIdx + 1);
+  if (!rawQuery) return pathname;
+  try {
+    const src = new URLSearchParams(rawQuery);
+    const kept = new URLSearchParams();
+    src.forEach((value, key) => {
+      if (ALLOWED_QUERY_KEYS.has(key) && value !== "") {
+        kept.append(key, value);
+      }
+    });
+    const encoded = kept.toString();
+    return encoded ? `${pathname}?${encoded}` : pathname;
+  } catch {
+    return pathname;
+  }
+}
 
 function currentScreen(): string {
   if (typeof window === "undefined" || !window.screen) {
@@ -97,11 +125,15 @@ export function trackPageView(
     action = actionOrOptions;
   }
 
-  const key = `eh-pv:${action}:${finalPath}:${finalResource}`;
+  finalPath = sanitizeTrackingUrl(finalPath);
+  finalPage = sanitizeTrackingUrl(finalPage);
+
+  const debounceWindow = action === "play" ? PLAY_DEBOUNCE_MS : DEBOUNCE_MS;
+  const key = `eh-pv:${action}:${finalPath}:${finalResource}:${collectSource}`;
   const now = Date.now();
   try {
     const last = Number(sessionStorage.getItem(key) || 0);
-    if (now - last < DEBOUNCE_MS) {
+    if (now - last < debounceWindow) {
       return;
     }
     sessionStorage.setItem(key, String(now));
@@ -124,9 +156,7 @@ export function trackPageView(
     screen: currentScreen(),
   });
 
-  const url = deviceId
-    ? `/api/stats/view?device_id=${encodeURIComponent(deviceId)}`
-    : "/api/stats/view";
+  const url = "/api/stats/view";
   try {
     if (typeof navigator.sendBeacon === "function") {
       if (navigator.sendBeacon(url, new Blob([body], { type: "application/json" }))) {

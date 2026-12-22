@@ -52,8 +52,8 @@ Two standalone native mobile clients are included as git submodules. Enter the s
 
 | Client | Platform & stack | Submodule path | Downloads |
 | --- | --- | --- | --- |
-| [EcoHub for Android](https://github.com/fe-spark/EcoHub-for-Android) | Android (Flutter 3.x) | `app-for-android/` | [Download APK (v1.3.0)](https://github.com/fe-spark/EcoHub-for-Android/releases/tag/v1.3.0) |
-| [EcoHub for OHOS](https://github.com/fe-spark/EcoHub-for-OHOS) | HarmonyOS / OpenHarmony (API 13+) | `app-for-ohos/` | [Download HAP (v1.6.0)](https://github.com/fe-spark/EcoHub-for-OHOS/releases/tag/v1.6.0) |
+| [EcoHub for Android](https://github.com/fe-spark/EcoHub-for-Android) | Android (Flutter 3.x) | `app-for-android/` | [Download APK (v1.3.1)](https://github.com/fe-spark/EcoHub-for-Android/releases/tag/v1.3.1) |
+| [EcoHub for OHOS](https://github.com/fe-spark/EcoHub-for-OHOS) | HarmonyOS / OpenHarmony (API 13+) | `app-for-ohos/` | [Download HAP (v1.6.1)](https://github.com/fe-spark/EcoHub-for-OHOS/releases/tag/v1.6.1) |
 
 ## Quick start
 

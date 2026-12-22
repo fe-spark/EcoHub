@@ -95,10 +95,7 @@ export default async function SearchPage({
 
   return (
     <>
-      <TrackPageView
-        action={keyword.trim() ? "search" : "browse"}
-        resource={keyword}
-      />
+      {keyword.trim() ? <TrackPageView action="search" resource={keyword} /> : null}
       <SearchPageView
         data={searchResult.data}
         keyword={keyword}

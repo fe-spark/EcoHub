@@ -21,6 +21,7 @@ const MAX_EVENTS_PER_SESSION = 20;
 const DEDUP_WINDOW_MS = 3000;
 
 let analyticsEnabledState: boolean | null = null;
+const analyticsReadyListeners = new Set<() => void>();
 let sentryRuntime: {
   enabled: boolean;
   dsn: ParsedSentryDsn | null;
@@ -60,13 +61,35 @@ export function parseSentryDsn(raw: string): ParsedSentryDsn | null {
 }
 
 export function isAnalyticsEnabled(): boolean {
-  return analyticsEnabledState !== false;
+  return analyticsEnabledState === true;
+}
+
+export function onAnalyticsReady(listener: () => void): () => void {
+  if (analyticsEnabledState === true) {
+    listener();
+    return () => {};
+  }
+  if (analyticsEnabledState === false) {
+    return () => {};
+  }
+  analyticsReadyListeners.add(listener);
+  return () => {
+    analyticsReadyListeners.delete(listener);
+  };
 }
 
 export function syncTelemetryConfig(cfg?: TelemetryPublicConfig | null): void {
   if (!cfg) return;
+  const wasEnabled = analyticsEnabledState === true;
   if (typeof cfg.analyticsEnabled === "boolean") {
     analyticsEnabledState = cfg.analyticsEnabled;
+  }
+  if (analyticsEnabledState === false) {
+    analyticsReadyListeners.clear();
+  } else if (!wasEnabled && analyticsEnabledState === true && analyticsReadyListeners.size > 0) {
+    const callbacks = Array.from(analyticsReadyListeners);
+    analyticsReadyListeners.clear();
+    callbacks.forEach((cb) => cb());
   }
   const sentryCfg = cfg.sentry;
   const parsed = sentryCfg?.enabled && sentryCfg?.dsn ? parseSentryDsn(sentryCfg.dsn) : null;

@@ -1,7 +1,6 @@
 import PlayPageView from "./view";
 import { cookies } from "next/headers";
 import type { CloudHistoryItem } from "@/lib/viewer-account";
-import TrackPageView from "@/components/public/TrackPageView";
 import {
   isServerUnauthorizedError,
   redirectToLogin,
@@ -89,23 +88,14 @@ export default async function PlayPage({
     );
   }
 
-  const filmDetail = playPageData?.detail;
-  const filmPoster =
-    filmDetail?.isCustomPicture && filmDetail?.customPicture
-      ? filmDetail.customPicture
-      : filmDetail?.picture || "";
-
   return (
-    <>
-      <TrackPageView
-        action="browse"
-        resource={filmId}
-        resourceTitle={filmDetail?.name || ""}
-        resourcePoster={filmPoster}
-        resourceCat={filmDetail?.descriptor?.cName || ""}
-      />
-      <PlayPageView key={filmId} data={playPageData} filmId={filmId} initialTime={initialTime} historyRevision={historyRevision}
-        resumeFromLatest={resumeFromLatest} />
-    </>
+    <PlayPageView
+      key={filmId}
+      data={playPageData}
+      filmId={filmId}
+      initialTime={initialTime}
+      historyRevision={historyRevision}
+      resumeFromLatest={resumeFromLatest}
+    />
   );
 }

@@ -90,7 +90,7 @@ func uaFamily(path, ua string) string {
 		return "ecohub-ios"
 	case strings.Contains(ua, "EcoHub-OHOS"):
 		return "ecohub-ohos"
-	case strings.Contains(ua, "EcoHub-Android"):
+	case strings.Contains(ua, "EcoHub-Android") || strings.Contains(ua, "EcoHub-App"):
 		return "ecohub-android"
 	case isProvidePath(path):
 		return "tvbox"
@@ -119,11 +119,11 @@ func detectOS(ua string) string {
 		return "Windows"
 	case strings.Contains(lower, "macintosh") || strings.Contains(lower, "mac os x"):
 		return "macOS"
-	case strings.Contains(lower, "android"):
+	case strings.Contains(lower, "android") || strings.Contains(lower, "ecohub-android") || strings.Contains(lower, "ecohub-app"):
 		return "Android"
-	case strings.Contains(lower, "iphone") || strings.Contains(lower, "ipad") || strings.Contains(lower, "ios"):
+	case strings.Contains(lower, "iphone") || strings.Contains(lower, "ipad") || strings.Contains(lower, "ios") || strings.Contains(lower, "ecohub-ios"):
 		return "iOS"
-	case strings.Contains(lower, "openharmony") || strings.Contains(lower, "harmony"):
+	case strings.Contains(lower, "openharmony") || strings.Contains(lower, "harmony") || strings.Contains(lower, "ecohub-ohos"):
 		return "HarmonyOS"
 	case strings.Contains(lower, "linux"):
 		return "Linux"

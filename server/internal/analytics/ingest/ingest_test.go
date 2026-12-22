@@ -30,18 +30,43 @@ func TestBuildPageEvent_SecurityAndRateLimit(t *testing.T) {
 	if evt := BuildPageEvent(c, types.TrackViewPayload{Action: "browse", Path: "//evil.com"}); evt != nil {
 		t.Fatalf("expected protocol-relative path rejected, got %+v", evt)
 	}
+	if evt := BuildPageEvent(c, types.TrackViewPayload{Action: "browse", Source: "android", Path: "javascript:alert(1)"}); evt != nil {
+		t.Fatalf("expected non-web javascript: path rejected, got %+v", evt)
+	}
 
-	// 2. 合法请求通过
+	// 2. 合法请求通过并裁剪动态/敏感 query（超长外链在前、业务 id 在后时仍能保留 id）
+	longExt := "https%3A%2F%2Fevil.example%2F" + "abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789"
 	evt := BuildPageEvent(c, types.TrackViewPayload{
 		Action:        "play",
 		Resource:      "123",
 		ResourceTitle: "测试电影",
-		Path:          "/play?id=123",
+		Path:          "/play?u=" + longExt + "&currentTime=502&token=secret&id=123#comment",
 		Source:        "web",
 		Screen:        "390x844",
 	})
 	if evt == nil || evt.PlayMember != "123" || evt.ClientType != "web" || evt.Screen != "390x844" || evt.ClientIP != "127.0.0.1" {
 		t.Fatalf("unexpected page event: %+v", evt)
+	}
+	if evt.Path != "/play?id=123" {
+		t.Fatalf("expected sanitized play path /play?id=123, got %q", evt.Path)
+	}
+
+	// 2.1 App 路径归一化与 OS 推断
+	cApp, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cApp.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	cApp.Request.Header.Set("User-Agent", "EcoHub-App/1.3.0")
+	cApp.Request.RemoteAddr = "203.0.113.88:12345"
+	appEvt := BuildPageEvent(cApp, types.TrackViewPayload{Action: "browse", Path: "IndexPage"})
+	if appEvt == nil || appEvt.ClientType != "android" || appEvt.OS != "Android" || appEvt.Path != "/" {
+		t.Fatalf("unexpected android normalized event: %+v", appEvt)
+	}
+	cOhos, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cOhos.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	cOhos.Request.Header.Set("User-Agent", "EcoHub-OHOS/1.5.3")
+	cOhos.Request.RemoteAddr = "203.0.113.89:12345"
+	ohosEvt := BuildPageEvent(cOhos, types.TrackViewPayload{Action: "play", Resource: "777", Path: "PlayPage", Source: "harmony"})
+	if ohosEvt == nil || ohosEvt.ClientType != "harmony" || ohosEvt.OS != "HarmonyOS" || ohosEvt.Path != "/play" {
+		t.Fatalf("unexpected harmony normalized event: %+v", ohosEvt)
 	}
 
 	// 3. 单 IP 窗口防刷限流
@@ -59,9 +84,14 @@ func TestBuildPageEvent_SecurityAndRateLimit(t *testing.T) {
 func TestFromContext_ProvideAndCollectorLifecycle(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	appcfg.AnalyticsIPSalt = []byte("test-salt")
+	mockUmami := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(mockUmami.Close)
+
 	prev := config.CurrentConfig()
 	config.SyncRuntime(model.AnalyticsConfig{
-		Umami: model.UmamiConfig{Enabled: true, WebsiteId: "site-uuid-test"},
+		Umami: model.UmamiConfig{Enabled: true, Host: mockUmami.URL, WebsiteId: "site-uuid-test"},
 	})
 	t.Cleanup(func() { config.SyncRuntime(prev) })
 
@@ -96,8 +126,14 @@ func TestFromContext_ProvideAndCollectorLifecycle(t *testing.T) {
 	cPlay, _ := gin.CreateTestContext(httptest.NewRecorder())
 	cPlay.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ids=99", nil)
 	cPlay.Request.RemoteAddr = "10.0.0.2:9000"
-	if playEvt := FromContext(cPlay, 5*time.Millisecond); playEvt == nil || playEvt.PlayMember != "99" || playEvt.CollectSourceId != "" {
+	if playEvt := FromContext(cPlay, 5*time.Millisecond); playEvt == nil || playEvt.Action != types.ActionPlay || playEvt.PlayMember != "99" || playEvt.CollectSourceId != "" {
 		t.Fatalf("expected ids=99 provide request attributed to play without fake primary collect source, got %+v", playEvt)
+	}
+	cPlayDup, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cPlayDup.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ac=detail&ids=99", nil)
+	cPlayDup.Request.RemoteAddr = "10.0.0.2:9000"
+	if playDup := FromContext(cPlayDup, 5*time.Millisecond); playDup == nil || playDup.Action != types.ActionProvide {
+		t.Fatalf("expected duplicate tvbox play within 30s downgraded to ActionProvide, got %+v", playDup)
 	}
 
 	ResetProvideSearchHitsForTest()

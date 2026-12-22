@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { onAnalyticsReady } from "@/lib/telemetry";
 import { trackPageView } from "@/lib/track-page-view";
 
 export default function TrackPageView({
@@ -23,16 +24,19 @@ export default function TrackPageView({
   resourceCat?: string;
 }) {
   useEffect(() => {
-    trackPageView({
-      action,
-      resource,
-      source,
-      collect_source: collectSource,
-      path,
-      resource_title: resourceTitle,
-      resource_poster: resourcePoster,
-      resource_cat: resourceCat,
-    });
+    const report = () => {
+      trackPageView({
+        action,
+        resource,
+        source,
+        collect_source: collectSource,
+        path,
+        resource_title: resourceTitle,
+        resource_poster: resourcePoster,
+        resource_cat: resourceCat,
+      });
+    };
+    return onAnalyticsReady(report);
   }, [action, resource, source, collectSource, path, resourceTitle, resourcePoster, resourceCat]);
   return null;
 }

@@ -4,12 +4,20 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"server/internal/film/catalog"
 	"server/internal/model"
 	"server/internal/sourcecatalog"
 	"server/internal/taxonomy"
 )
+
+const navIndexCacheTTL = 30 * time.Second
+
+type cachedNavIndex struct {
+	idx      *CategoryNavIndex
+	cachedAt time.Time
+}
 
 // CategoryNavTarget 当前主站激活分类树中的有效前端跳转目标
 type CategoryNavTarget struct {
@@ -37,10 +45,12 @@ var (
 		return ""
 	}
 	activeNavNameSnapshot atomic.Pointer[map[string]int64]
+	cachedCategoryNavIdx  atomic.Pointer[cachedNavIndex]
 )
 
 func resetActiveNavNameSnapshot() {
 	activeNavNameSnapshot.Store(nil)
+	cachedCategoryNavIdx.Store(nil)
 }
 
 func storeActiveNavNameSnapshot(byName map[string]CategoryNavTarget) {
@@ -67,15 +77,25 @@ func lookupActiveNavIDByNameMemoryOnly(name string) (int64, bool) {
 	return id, ok && id > 0
 }
 
-// LoadCategoryNavIndex 加载当前主站激活分类树的导航索引
+// LoadCategoryNavIndex 加载当前主站激活分类树的导航索引（带 30s 进程内缓存，切换主站立即失效）
 func LoadCategoryNavIndex() *CategoryNavIndex {
+	primaryID := strings.TrimSpace(loadPrimarySourceID())
+	if entry := cachedCategoryNavIdx.Load(); entry != nil && entry.idx != nil &&
+		entry.idx.primarySourceID == primaryID &&
+		time.Since(entry.cachedAt) < navIndexCacheTTL {
+		return entry.idx
+	}
 	tree, err := loadActiveCategoryTree()
 	if err != nil {
 		return &CategoryNavIndex{}
 	}
 	idx := BuildCategoryNavIndex(tree)
-	idx.primarySourceID = strings.TrimSpace(loadPrimarySourceID())
+	idx.primarySourceID = primaryID
 	storeActiveNavNameSnapshot(idx.byName)
+	cachedCategoryNavIdx.Store(&cachedNavIndex{
+		idx:      idx,
+		cachedAt: time.Now(),
+	})
 	return idx
 }
 

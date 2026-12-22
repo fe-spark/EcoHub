@@ -67,13 +67,20 @@ func TestEnrichLogEvents(t *testing.T) {
 
 	logs, err := EnrichLogEvents([]types.Event{
 		{Action: types.ActionPlay, Resource: "101"},
+		{Action: types.ActionPlay, Resource: "101", ResourceTitle: "客户端片名"},
 		{Action: types.ActionClassify, Resource: "5"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if logs[0].ResourceTitle != "测试影片" || logs[1].ResourceCat != "动作片" {
-		t.Fatalf("unexpected enriched logs: %+v", logs)
+	if logs[0].ResourceTitle != "测试影片" || logs[0].ResourceCat != "动作片" {
+		t.Fatalf("unexpected enriched play log: %+v", logs[0])
+	}
+	if logs[1].ResourceTitle != "客户端片名" || logs[1].ResourceCat != "动作片" {
+		t.Fatalf("expected missing category filled while keeping client title: %+v", logs[1])
+	}
+	if logs[2].ResourceCat != "动作片" {
+		t.Fatalf("unexpected enriched classify log: %+v", logs[2])
 	}
 }
 

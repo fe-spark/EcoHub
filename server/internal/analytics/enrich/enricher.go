@@ -150,7 +150,8 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 		it := &events[i]
 		res := ExtractSingleResourceToken(it.Resource)
 		if IsPlayEvent(it) {
-			if it.ResourceTitle != "" && !strings.HasPrefix(it.ResourceTitle, "影片 #") {
+			if it.ResourceTitle != "" && !strings.HasPrefix(it.ResourceTitle, "影片 #") &&
+				strings.TrimSpace(it.ResourceCat) != "" {
 				continue
 			}
 			if id, ok := ParseFilmID(res); ok {
@@ -182,15 +183,31 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 		}
 	}
 
+	var sourceNames map[string]string
+	for i := range events {
+		if strings.TrimSpace(events[i].CollectSourceId) != "" {
+			if sourceNames == nil {
+				sourceNames = loadCollectSourceNames()
+			}
+			if name := sourceNames[strings.TrimSpace(events[i].CollectSourceId)]; name != "" {
+				events[i].CollectSourceName = name
+			}
+		}
+	}
+
 	for i := range events {
 		it := &events[i]
 		res := ExtractSingleResourceToken(it.Resource)
 		if IsPlayEvent(it) {
-			if it.ResourceTitle == "" || strings.HasPrefix(it.ResourceTitle, "影片 #") {
-				if id, ok := ParseFilmID(res); ok {
-					if meta, ok := metaMap[id]; ok {
+			if id, ok := ParseFilmID(res); ok {
+				if meta, ok := metaMap[id]; ok {
+					if it.ResourceTitle == "" || strings.HasPrefix(it.ResourceTitle, "影片 #") {
 						it.ResourceTitle = meta.Title
+					}
+					if it.ResourcePoster == "" {
 						it.ResourcePoster = meta.Poster
+					}
+					if strings.TrimSpace(it.ResourceCat) == "" {
 						it.ResourceCat = meta.Category
 					}
 				}
@@ -203,6 +220,9 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 				if target, hit := navIdx.LookupByID(id); hit {
 					if target.Name != "" {
 						it.ResourceCat = target.Name
+						if it.ResourceTitle == "" {
+							it.ResourceTitle = target.Name
+						}
 					}
 					it.ResourceHref = target.Href
 				} else {
@@ -219,10 +239,16 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 						}
 						it.ResourceHref = target.Href
 					}
+					if it.ResourceTitle == "" && it.ResourceCat != "" {
+						it.ResourceTitle = it.ResourceCat
+					}
 				}
 			} else if target, hit := navIdx.LookupByNameWithRules(firstNonEmptyString(it.ResourceCat, res)); hit {
 				it.ResourceCat = target.Name
 				it.ResourceHref = target.Href
+				if it.ResourceTitle == "" && it.ResourceCat != "" {
+					it.ResourceTitle = it.ResourceCat
+				}
 			}
 		} else if it.Action == types.ActionLive {
 			if it.ResourceTitle == "" && res != "" {
@@ -234,6 +260,22 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 		}
 	}
 	return events, nil
+}
+
+func loadCollectSourceNames() map[string]string {
+	list := sourcecatalog.GetCollectSourceList()
+	if len(list) == 0 {
+		return nil
+	}
+	names := make(map[string]string, len(list))
+	for _, src := range list {
+		id := strings.TrimSpace(src.Id)
+		name := strings.TrimSpace(src.Name)
+		if id != "" && name != "" {
+			names[id] = name
+		}
+	}
+	return names
 }
 
 func firstNonEmptyString(vals ...string) string {

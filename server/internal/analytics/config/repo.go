@@ -9,10 +9,12 @@ import (
 
 	appcfg "server/internal/config"
 	"server/internal/infra/db"
+	"server/internal/infra/syslog"
 	"server/internal/model"
 	"server/internal/repobase"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -92,7 +94,7 @@ func GetConfig() (model.AnalyticsConfig, error) {
 				return model.DefaultAnalyticsConfig(), "", false, nil
 			}
 			var rec model.AnalyticsConfigRecord
-			if err := db.Mdb.Order("id DESC").First(&rec).Error; err != nil {
+			if err := db.Mdb.Order("id ASC").First(&rec).Error; err != nil {
 				if repobase.RecordNotFound(err) {
 					return model.DefaultAnalyticsConfig(), "", false, nil
 				}
@@ -117,31 +119,11 @@ func GetConfig() (model.AnalyticsConfig, error) {
 
 // SaveConfig 事务持久化配置至 MySQL，并同步清理配置缓存
 func SaveConfig(cfg model.AnalyticsConfig) error {
-	cfg = NormalizeConfig(cfg)
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	if db.Mdb == nil {
-		return errors.New("数据库未连接")
-	}
-	err = db.Mdb.Transaction(func(tx *gorm.DB) error {
-		var existing model.AnalyticsConfigRecord
-		findErr := tx.Order("id ASC").First(&existing).Error
-		if errors.Is(findErr, gorm.ErrRecordNotFound) {
-			return tx.Create(&model.AnalyticsConfigRecord{Payload: string(raw)}).Error
-		}
-		if findErr != nil {
-			return findErr
-		}
-		return tx.Model(&model.AnalyticsConfigRecord{}).
-			Where("id = ?", existing.ID).
-			Update("payload", string(raw)).Error
+	_, err := persistConfig(func(curr *model.AnalyticsConfig) error {
+		*curr = cfg
+		return nil
 	})
-	if err != nil {
-		return err
-	}
-	return repobase.DropConfigCache(appcfg.AnalyticsConfigKey)
+	return err
 }
 
 // GetAndSync 读取配置并同步内存原子状态
@@ -154,14 +136,66 @@ func GetAndSync() (model.AnalyticsConfig, error) {
 	return cfg, nil
 }
 
-// UpdateAndSync 更新配置并立即热生效
-func UpdateAndSync(cfg model.AnalyticsConfig) error {
-	cfg = NormalizeConfig(cfg)
-	if err := SaveConfig(cfg); err != nil {
-		return err
+// UpdateConfig 在单事务内原子执行 读取-修改-写回，消除多模块并发更新丢失问题
+func UpdateConfig(mutate func(cfg *model.AnalyticsConfig) error) (model.AnalyticsConfig, error) {
+	return persistConfig(mutate)
+}
+
+func persistConfig(mutate func(cfg *model.AnalyticsConfig) error) (model.AnalyticsConfig, error) {
+	if db.Mdb == nil {
+		return model.DefaultAnalyticsConfig(), errors.New("数据库未连接")
 	}
-	SyncRuntime(cfg)
-	return nil
+	var next model.AnalyticsConfig
+	err := db.Mdb.Transaction(func(tx *gorm.DB) error {
+		loadFirstForUpdate := func(dst *model.AnalyticsConfigRecord) error {
+			q := tx.Order("id ASC")
+			if tx.Dialector.Name() != "sqlite" {
+				q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+			}
+			return q.First(dst).Error
+		}
+		var existing model.AnalyticsConfigRecord
+		findErr := loadFirstForUpdate(&existing)
+		if errors.Is(findErr, gorm.ErrRecordNotFound) {
+			// 空表时固定以 ID=1 占位并回查加锁，避免并发首次保存插入多行或丢更新
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+				Create(&model.AnalyticsConfigRecord{Model: gorm.Model{ID: 1}}).Error; err != nil {
+				return err
+			}
+			findErr = loadFirstForUpdate(&existing)
+		}
+		if findErr != nil {
+			return findErr
+		}
+		curr, err := decodeConfig(existing.Payload)
+		if err != nil {
+			return err
+		}
+		if err := mutate(&curr); err != nil {
+			return err
+		}
+		curr = NormalizeConfig(curr)
+		raw, err := json.Marshal(curr)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.AnalyticsConfigRecord{}).
+			Where("id = ?", existing.ID).
+			Update("payload", string(raw)).Error; err != nil {
+			return err
+		}
+		next = curr
+		return nil
+	})
+	if err != nil {
+		return model.DefaultAnalyticsConfig(), err
+	}
+	// 事务已提交，优先刷新本进程原子状态，避免 Redis 抖动导致内存与数据库分裂
+	SyncRuntime(next)
+	if err := repobase.DropConfigCache(appcfg.AnalyticsConfigKey); err != nil {
+		syslog.Warnf("[Analytics] 清理配置缓存失败: %v", err)
+	}
+	return next, nil
 }
 
 func decodeConfig(raw string) (model.AnalyticsConfig, error) {

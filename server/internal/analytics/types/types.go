@@ -46,8 +46,9 @@ type Event struct {
 	DeviceModel     string    `json:"deviceModel,omitempty"`
 	DeviceId        string    `json:"deviceId,omitempty"`
 	OS              string    `json:"os,omitempty"`
-	Query           string    `json:"query,omitempty"`
-	CollectSourceId string    `json:"collectSourceId,omitempty"`
+	Query             string    `json:"query,omitempty"`
+	CollectSourceId   string    `json:"collectSourceId,omitempty"`
+	CollectSourceName string    `json:"-"`
 	Screen          string    `json:"-"`
 	ClientIP        string    `json:"-"`
 	UserAgent       string    `json:"-"`

@@ -175,7 +175,7 @@ func start() {
 	// 2. 停止采集任务与通知轮询，再排空 analytics 内存统计队列并关闭底层连接
 	collect.StopAllCollect("进程退出，停止采集")
 	notify.NotifySvc.StopBotPoller()
-	analytics.Shutdown(1500 * time.Millisecond)
+	analytics.Shutdown(5 * time.Second)
 	if db.Rdb != nil {
 		_ = db.Rdb.Close()
 	}

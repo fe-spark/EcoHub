@@ -28,6 +28,7 @@ const (
 	maxResourceLen           = 32
 	ipHashBytes              = 16
 	provideSearchMinInterval = 5 * time.Second
+	providePlayMinInterval   = 30 * time.Second
 	provideSearchMaxEntries  = 1024
 )
 
@@ -36,40 +37,56 @@ type provideSearchGuard struct {
 	last map[string]time.Time
 }
 
-var provideSearchDedup = provideSearchGuard{
-	last: map[string]time.Time{},
-}
+var (
+	provideSearchDedup = provideSearchGuard{
+		last: map[string]time.Time{},
+	}
+	providePlayDedup = provideSearchGuard{
+		last: map[string]time.Time{},
+	}
+)
 
-// ResetProvideSearchHitsForTest 清空 TVBox 搜索短时去重窗口（仅限测试）
+// ResetProvideSearchHitsForTest 清空 TVBox 搜索与播放短时去重窗口（仅限测试）
 func ResetProvideSearchHitsForTest() {
 	provideSearchDedup.mu.Lock()
 	provideSearchDedup.last = map[string]time.Time{}
 	provideSearchDedup.mu.Unlock()
+	providePlayDedup.mu.Lock()
+	providePlayDedup.last = map[string]time.Time{}
+	providePlayDedup.mu.Unlock()
+}
+
+func provideEventTooFast(guard *provideSearchGuard, minInterval time.Duration, uvMember, target string) bool {
+	keyPart := strings.ToLower(strings.TrimSpace(target))
+	if uvMember == "" || keyPart == "" {
+		return false
+	}
+	key := uvMember + ":" + keyPart
+	now := time.Now()
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	if last, ok := guard.last[key]; ok && now.Sub(last) < minInterval {
+		return true
+	}
+	guard.last[key] = now
+	if len(guard.last) > provideSearchMaxEntries {
+		cutoff := now.Add(-minInterval)
+		for k, t := range guard.last {
+			if t.Before(cutoff) && k != key {
+				delete(guard.last, k)
+			}
+		}
+		evictOverflow(guard.last, key)
+	}
+	return false
 }
 
 func provideSearchTooFast(uvMember, keyword string) bool {
-	kw := strings.ToLower(strings.TrimSpace(keyword))
-	if uvMember == "" || kw == "" {
-		return false
-	}
-	key := uvMember + ":" + kw
-	now := time.Now()
-	provideSearchDedup.mu.Lock()
-	defer provideSearchDedup.mu.Unlock()
-	if last, ok := provideSearchDedup.last[key]; ok && now.Sub(last) < provideSearchMinInterval {
-		return true
-	}
-	provideSearchDedup.last[key] = now
-	if len(provideSearchDedup.last) > provideSearchMaxEntries {
-		cutoff := now.Add(-provideSearchMinInterval)
-		for k, t := range provideSearchDedup.last {
-			if t.Before(cutoff) && k != key {
-				delete(provideSearchDedup.last, k)
-			}
-		}
-		evictOverflow(provideSearchDedup.last, key)
-	}
-	return false
+	return provideEventTooFast(&provideSearchDedup, provideSearchMinInterval, uvMember, keyword)
+}
+
+func providePlayTooFast(uvMember, filmID string) bool {
+	return provideEventTooFast(&providePlayDedup, providePlayMinInterval, uvMember, filmID)
 }
 
 var (
@@ -135,6 +152,8 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 	did := ResolveDeviceID(c, clientType, clientIP, ua)
 	uvMember := HashIP(clientIP + "|" + ua)
 
+	playMember := playRankMember(path, query)
+
 	// TVBox 一次搜索常并发 list/detail 或带翻页 pg>1，仅首屏首次搜索计入搜索榜，其余保留在流水与 PV 中
 	if action == types.ActionSearch {
 		wd := strings.TrimSpace(query.Get("wd"))
@@ -142,6 +161,10 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 		if wd == "" || pg > 1 || provideSearchTooFast(uvMember, wd) {
 			action = types.ActionProvide
 		}
+	}
+	// TVBox 点播常在短时间内重复拉取详情接口，30s 内相同用户+影片去重降级为 ActionProvide
+	if action == types.ActionPlay && playMember != "" && providePlayTooFast(uvMember, playMember) {
+		action = types.ActionProvide
 	}
 
 	return &types.Event{
@@ -166,7 +189,7 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 		ClientIP:        clientIP,
 		UserAgent:       ua,
 		Host:            c.Request.Host,
-		PlayMember:      playRankMember(path, query),
+		PlayMember:      playMember,
 		UVMember:        uvMember,
 	}
 }

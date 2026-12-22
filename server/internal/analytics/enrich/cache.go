@@ -33,6 +33,7 @@ type FilmMeta struct {
 	Poster   string
 	Year     int64
 	CachedAt time.Time
+	NotFound bool
 }
 
 var (
@@ -122,7 +123,7 @@ func GetFilmMetaFromMemory(id int64) (FilmMeta, bool) {
 	filmMetaMu.RLock()
 	defer filmMetaMu.RUnlock()
 	item, ok := filmMetaCache[id]
-	if !ok || time.Since(item.CachedAt) >= filmMetaCacheTTL {
+	if !ok || item.NotFound || time.Since(item.CachedAt) >= filmMetaCacheTTL {
 		return FilmMeta{}, false
 	}
 	return item, true
@@ -190,7 +191,9 @@ func ResolveFilmMetas(filmIDs []int64) (map[int64]FilmMeta, error) {
 	filmMetaMu.RLock()
 	for _, id := range filmIDs {
 		if item, ok := filmMetaCache[id]; ok && now.Sub(item.CachedAt) < filmMetaCacheTTL {
-			result[id] = item
+			if !item.NotFound {
+				result[id] = item
+			}
 		} else {
 			missing = append(missing, id)
 		}
@@ -232,6 +235,9 @@ func ResolveFilmMetas(filmIDs []int64) (map[int64]FilmMeta, error) {
 		if item, ok := foundMap[id]; ok {
 			filmMetaCache[id] = item
 			result[id] = item
+		} else {
+			// 未命中影片写入短时负缓存，防止无效 ids 持续打穿 MySQL
+			filmMetaCache[id] = FilmMeta{CachedAt: now, NotFound: true}
 		}
 	}
 	if len(filmMetaCache) > filmMetaCacheMaxSize {

@@ -156,4 +156,79 @@ func TestBuildUmamiPayloadScreenAndPublicIP(t *testing.T) {
 	if publicClientIP("127.0.0.1") != "" || publicClientIP("::1") != "" || publicClientIP("10.1.2.3") != "" {
 		t.Fatal("loopback and private addresses must not be forwarded")
 	}
+	if _, hasID := buildUmamiPayload("site", &types.Event{Action: types.ActionBrowse, Path: "/", IPPreview: "203.0.113.x"})["payload"].(map[string]any)["id"]; hasID {
+		t.Fatal("IPPreview must not be used as distinct id fallback")
+	}
+}
+
+func TestUmamiFilteringAndValidation(t *testing.T) {
+	if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: "http://169.254.169.254", WebsiteId: "site"}); err == nil {
+		t.Fatal("expected link-local metadata address rejected")
+	}
+	if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: "http://0.0.0.0:3000", WebsiteId: "site"}); err == nil {
+		t.Fatal("expected unspecified address rejected")
+	}
+	if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: "http://10.0.0.5:3000", WebsiteId: "site"}); err != nil {
+		t.Fatalf("expected normal private self-hosted host allowed, got %v", err)
+	}
+
+	dropped := []*types.Event{
+		{Action: types.ActionConfig, Status: 404, Path: "/api/provide/app"},
+		{Action: types.ActionProvide, Status: 200, Path: "/api/provide/vod"},
+		{Action: types.ActionSearch, Status: 200, ClientType: "crawler", Resource: "abc"},
+		{Action: types.ActionBrowse, Status: 200, Host: "127.0.0.1:8080", Path: "/"},
+		{Action: types.ActionBrowse, Status: 200, UserAgent: "EcoHub-SSR", Path: "/"},
+		{Action: types.ActionSearch, Status: 200, ClientType: "tvbox", Resource: "⚠️ 没取到剧集列表(看详情里的自检)"},
+	}
+	for i, evt := range dropped {
+		if shouldForwardUmamiEvent(evt) {
+			t.Fatalf("case %d should be filtered out: %+v", i, evt)
+		}
+	}
+	if !shouldForwardUmamiEvent(&types.Event{Action: types.ActionPlay, Status: 200, ClientType: "web", Host: "eco.fe-spark.cn", Path: "/play"}) {
+		t.Fatal("valid web play event must be forwarded")
+	}
+
+	playPayload := buildUmamiPayload("site", &types.Event{
+		Action:            types.ActionPlay,
+		ClientType:        "web",
+		Path:              "/play?id=101",
+		PageTitle:         "EcoHub",
+		Resource:          "101",
+		ResourceTitle:     "沙丘2",
+		ResourceCat:       "科幻片",
+		CollectSourceId:   "feifan",
+		CollectSourceName: "非凡资源",
+	})["payload"].(map[string]any)
+	playData := playPayload["data"].(map[string]any)
+	if playPayload["title"] != "沙丘2" || playData["collect_source"] != "feifan" || playData["play_source"] != "非凡资源" || playData["resource_cat"] != "科幻片" {
+		t.Fatalf("unexpected play payload metadata: payload=%+v data=%+v", playPayload, playData)
+	}
+
+	classifyPayload := buildUmamiPayload("site", &types.Event{
+		Action:      types.ActionClassify,
+		Resource:    "3",
+		ResourceCat: "动漫",
+	})["payload"].(map[string]any)
+	if classifyPayload["title"] != "动漫" {
+		t.Fatalf("expected classify title 动漫, got %+v", classifyPayload)
+	}
+
+	// 禁止跟随 302 重定向，防止通过跳转绕过受限地址拦截
+	redirectTargetHit := false
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetHit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer targetSrv.Close()
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, targetSrv.URL, http.StatusFound)
+	}))
+	defer redirectSrv.Close()
+	if err := SendUmamiTest(model.UmamiConfig{Enabled: true, Host: redirectSrv.URL, WebsiteId: "site"}); err == nil {
+		t.Fatal("expected 302 redirect rejected by Umami client")
+	}
+	if redirectTargetHit {
+		t.Fatal("Umami client must not follow HTTP redirects")
+	}
 }

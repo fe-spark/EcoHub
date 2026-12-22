@@ -11,6 +11,7 @@ import { useViewerAccount } from "@/lib/viewer-account";
 import { useCloudProgress } from "@/lib/use-cloud-progress";
 import { FavoriteButton } from "@/components/public/FavoriteButton";
 import { buildPlayPath } from "@/lib/playNavigation";
+import { onAnalyticsReady } from "@/lib/telemetry";
 import { trackPageView } from "@/lib/track-page-view";
 import { useContentNavigate } from "@/components/public/PublicContentLoading";
 import RelatedFilmsSection from "./RelatedFilmsSection";
@@ -142,14 +143,17 @@ export default function PlayPageView({
       data?.breadcrumb?.rootName ||
       currentFilm.descriptor?.cName ||
       "";
-    trackPageView({
-      action: "play",
-      resource: String(filmId),
-      collect_source: collectSource,
-      resource_title: currentFilm.name || "",
-      resource_poster: currentFilm.picture || "",
-      resource_cat: resolvedCategory,
-      path: buildPlayPath(String(filmId), playingSourceId, epIdx),
+    onAnalyticsReady(() => {
+      trackPageView({
+        action: "play",
+        resource: String(filmId),
+        collect_source: collectSource,
+        resource_title: currentFilm.name || "",
+        resource_poster: currentFilm.picture || "",
+        resource_cat: resolvedCategory,
+        page_title: currentFilm.name || "",
+        path: buildPlayPath(String(filmId), playingSourceId, epIdx),
+      });
     });
   }, [currentFilm, data?.breadcrumb, playingSource?.sourceId, playingSourceId, filmId, current]);
 

@@ -55,20 +55,19 @@ func (h *AnalyticsHandler) UpdateSentryConfig(c *gin.Context) {
 		dto.Failed("请求参数异常", c)
 		return
 	}
-	stored, err := config.GetConfig()
-	if err != nil {
-		dto.Failed(err.Error(), c)
-		return
-	}
-	stored.Sentry = req
-	next := config.NormalizeConfig(stored)
-	if next.Sentry.Enabled {
-		if _, err := telemetry.ParseSentryDSN(next.Sentry.DSN); err != nil {
+	// 在事务外先完成参数规范化与校验，避免持锁执行外部校验
+	normalizedSentry := config.NormalizeConfig(model.AnalyticsConfig{Sentry: req}).Sentry
+	if normalizedSentry.Enabled {
+		if _, err := telemetry.ParseSentryDSN(normalizedSentry.DSN); err != nil {
 			dto.Failed(err.Error(), c)
 			return
 		}
 	}
-	if err := config.UpdateAndSync(next); err != nil {
+	next, err := config.UpdateConfig(func(stored *model.AnalyticsConfig) error {
+		stored.Sentry = req
+		return nil
+	})
+	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}
@@ -111,20 +110,19 @@ func (h *AnalyticsHandler) UpdateUmamiConfig(c *gin.Context) {
 		dto.Failed("请求参数异常", c)
 		return
 	}
-	stored, err := config.GetConfig()
-	if err != nil {
-		dto.Failed(err.Error(), c)
-		return
-	}
-	stored.Umami = req
-	next := config.NormalizeConfig(stored)
-	if next.Umami.Enabled {
-		if err := telemetry.ValidateUmamiConfig(next.Umami); err != nil {
+	// 在事务外完成规范化与域名/地址校验，避免持有 MySQL FOR UPDATE 行锁期间执行 DNS 解析
+	normalizedUmami := config.NormalizeConfig(model.AnalyticsConfig{Umami: req}).Umami
+	if normalizedUmami.Enabled {
+		if err := telemetry.ValidateUmamiConfig(normalizedUmami); err != nil {
 			dto.Failed(err.Error(), c)
 			return
 		}
 	}
-	if err := config.UpdateAndSync(next); err != nil {
+	next, err := config.UpdateConfig(func(stored *model.AnalyticsConfig) error {
+		stored.Umami = req
+		return nil
+	})
+	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}

@@ -15,13 +15,16 @@ const (
 	channelSize        = 1024
 	workerBatchMaxSize = 64
 	workerBatchMaxWait = 50 * time.Millisecond
+	dropLogInterval    = 30 * time.Second
 )
 
 var (
-	collectorMu sync.RWMutex
-	eventCh     chan *types.Event
-	workerDone  chan struct{}
-	started     atomic.Bool
+	collectorMu   sync.RWMutex
+	eventCh       chan *types.Event
+	workerDone    chan struct{}
+	started       atomic.Bool
+	droppedCount  atomic.Int64
+	lastDropLogNs atomic.Int64
 )
 
 // StartCollector 启动异步埋点批处理协程（幂等）
@@ -81,6 +84,12 @@ func Collect(evt *types.Event) {
 	select {
 	case ch <- evt:
 	default:
+		total := droppedCount.Add(1)
+		nowNs := time.Now().UnixNano()
+		last := lastDropLogNs.Load()
+		if nowNs-last >= int64(dropLogInterval) && lastDropLogNs.CompareAndSwap(last, nowNs) {
+			syslog.Warnf("[Analytics] 转发队列已满，累计丢弃事件 %d 条", total)
+		}
 	}
 	collectorMu.RUnlock()
 }

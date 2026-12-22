@@ -1,3 +1,24 @@
+正式版 **v3.4.1**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.1`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.1/docs/deploy.md)。
+
+### 配套客户端
+
+- Android：[v1.3.1](https://github.com/fe-spark/EcoHub-for-Android/releases/tag/v1.3.1)
+- OHOS：[v1.6.1](https://github.com/fe-spark/EcoHub-for-OHOS/releases/tag/v1.6.1)
+
+### 升级说明
+
+- v3.x：通过 `ecohub` 安装的，执行 `ecohub update` 或将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.1` 后更新。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.1/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.1 更新内容
+
+- **Umami 上报优化与安全加固**：过滤 4xx/5xx、爬虫、SSR、本机回环及 TVBox 异常搜索噪声事件；补充批次与单请求超时、队列满限频告警与 5s 退出排水；直连拨号阶段拦截 link-local/未指定地址并禁止重定向，完善上游错误提示。
+- **埋点归一化与去重**：统一 Web 与 App 页面路径体系并按白名单裁剪 query 及锚点（剥离动态与敏感参数）；播放事件统一 30s 去重窗口，修复 2s/30s 混用淘汰误删问题；补充播放分类、采集站名称与分类导航标题富化。
+- **配置一致性与缓存性能**：`analytics_config_records` 读写统一按 `id ASC` 首行操作并改为事务内原子更新（空表单例占位、校验移出事务）；新增影片元数据 1 分钟负缓存与分类导航 30s 进程内缓存。
+- **前端与客户端遥测对齐**：默认关闭遥测直至配置同步完成，新增 `onAnalyticsReady` 回调避免首屏浏览/播放/直播事件丢失，同时关闭状态下不堆积监听器；放开播放/直播/搜索/分类页标准 PV 上报并同步更新 Android（v1.3.1）与 OHOS（v1.6.1）客户端。
+
+---
+
 正式版 **v3.4.0**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.0`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.0/docs/deploy.md)。
 
 ### 配套客户端

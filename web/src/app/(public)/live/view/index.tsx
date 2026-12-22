@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Empty, Spin, Tag } from "antd";
 import { ReloadOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import VideoPlayer from "@/components/public/VideoPlayer";
+import { onAnalyticsReady } from "@/lib/telemetry";
 import { trackPageView } from "@/lib/track-page-view";
 import { useAppMessage } from "@/lib/useAppMessage";
 import LiveChannelGrid from "./LiveChannelGrid";
@@ -214,15 +215,17 @@ export default function LivePageView() {
     const ch = activeChannelRef.current;
     if (!ch || lastTrackedChannelKeyRef.current === ch.key) return;
     lastTrackedChannelKeyRef.current = ch.key;
-    trackPageView({
-      action: "live",
-      resource: ch.name,
-      resource_title: ch.name,
-      resource_poster: ch.logo || "",
-      resource_cat: ch.groupName || "",
-      path: "/live",
-      page: "/live",
-      page_title: ch.name,
+    onAnalyticsReady(() => {
+      trackPageView({
+        action: "live",
+        resource: ch.name,
+        resource_title: ch.name,
+        resource_poster: ch.logo || "",
+        resource_cat: ch.groupName || "",
+        path: "/live",
+        page: "/live",
+        page_title: ch.name,
+      });
     });
   }, [markPlaying]);
 
