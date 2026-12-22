@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -107,6 +108,37 @@ func start() {
 	db.StartMysqlHealthCheck()
 
 	r := router.SetupRouter()
+	if (config.WebGatewayPort == "") != (config.WebUpstream == "") {
+		log.Fatalf("[Init] WEB_GATEWAY_PORT 与 WEB_UPSTREAM 必须成对配置")
+	}
+	var gatewaySrv *http.Server
+	if config.WebGatewayPort != "" {
+		if config.WebGatewayPort == config.ListenerPort {
+			log.Fatalf("[Init] WEB_GATEWAY_PORT (%s) 不能与 PORT 相同", config.WebGatewayPort)
+		}
+		gwHandler, err := router.NewWebGatewayHandler(r, config.WebUpstream)
+		if err != nil {
+			log.Fatalf("[Init] 统一入口网关初始化失败: %v", err)
+		}
+		gatewaySrv = &http.Server{
+			Addr:              fmt.Sprintf(":%s", config.WebGatewayPort),
+			Handler:           gwHandler,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    1 << 20,
+		}
+		gwLn, err := net.Listen("tcp", gatewaySrv.Addr)
+		if err != nil {
+			log.Fatalf("[Init] 统一入口网关监听失败 (:%s): %v", config.WebGatewayPort, err)
+		}
+		log.Printf("[Init] EcoHub Web gateway listening on :%s -> %s", config.WebGatewayPort, config.WebUpstream)
+		go func() {
+			if err := gatewaySrv.Serve(gwLn); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("[Shutdown] 统一入口网关异常退出: %v", err)
+			}
+		}()
+	}
+
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", config.ListenerPort),
 		Handler:           r,
@@ -164,12 +196,23 @@ func start() {
 	bgCancel()
 	log.Printf("[Shutdown] 收到退出信号，开始快速退出")
 
-	// 1. 先以短超时优雅排空常规请求，超时后强制关闭长连接
+	// 1. 并发以短超时优雅排空两个 HTTP 服务，避免网关上的 SSE 长连接挤占 API 端口排空窗口
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("[Shutdown] HTTP 平滑关闭超时，强制断开残留连接: %v", err)
-		_ = srv.Close()
+	var shutdownWG sync.WaitGroup
+	shutdownHTTP := func(label string, s *http.Server) {
+		defer shutdownWG.Done()
+		if err := s.Shutdown(shutdownCtx); err != nil {
+			log.Printf("[Shutdown] %s平滑关闭超时，强制断开残留连接: %v", label, err)
+			_ = s.Close()
+		}
 	}
+	if gatewaySrv != nil {
+		shutdownWG.Add(1)
+		go shutdownHTTP("统一入口网关", gatewaySrv)
+	}
+	shutdownWG.Add(1)
+	go shutdownHTTP("HTTP ", srv)
+	shutdownWG.Wait()
 	shutdownCancel()
 
 	// 2. 停止采集任务与通知轮询，再排空 analytics 内存统计队列并关闭底层连接

@@ -71,16 +71,5 @@ func isAllowedCORSOrigin(c *gin.Context, origin string) bool {
 	if scheme != reqScheme {
 		return false
 	}
-	var reqHost string
-	if trustedPeer {
-		reqHost = strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
-	}
-	if reqHost == "" {
-		reqHost = c.Request.Host
-	}
-	// X-Forwarded-Host 可能带端口列表，只取第一段
-	if i := strings.IndexByte(reqHost, ','); i >= 0 {
-		reqHost = strings.TrimSpace(reqHost[:i])
-	}
-	return strings.EqualFold(u.Host, reqHost)
+	return strings.EqualFold(u.Host, utils.ResolveRequestHost(c.Request))
 }

@@ -19,6 +19,7 @@ import (
 	"server/internal/analytics/types"
 	appcfg "server/internal/config"
 	"server/internal/sourcecatalog"
+	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -188,7 +189,7 @@ func FromContext(c *gin.Context, elapsed time.Duration) *types.Event {
 		CollectSourceId: "",
 		ClientIP:        clientIP,
 		UserAgent:       ua,
-		Host:            c.Request.Host,
+		Host:            utils.ResolveRequestHost(c.Request),
 		PlayMember:      playMember,
 		UVMember:        uvMember,
 	}

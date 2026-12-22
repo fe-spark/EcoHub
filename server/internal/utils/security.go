@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"strings"
 
@@ -61,6 +62,24 @@ func VerifyPassword(password, salt, hashed string) (matched bool, needsUpgrade b
 // IsTrustedForwardedPeer 仅当直连对端 TCP 地址匹配 config.TrustedProxies（或单测空地址）时才采信 X-Forwarded-* 请求头。
 func IsTrustedForwardedPeer(remoteAddr string) bool {
 	return config.IsTrustedProxyPeer(remoteAddr)
+}
+
+// ResolveRequestHost 仅当直连对端命中可信代理时优先读取 X-Forwarded-Host 首段，否则回退 Request.Host。
+func ResolveRequestHost(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if IsTrustedForwardedPeer(r.RemoteAddr) {
+		if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+			if first, _, ok := strings.Cut(xfh, ","); ok {
+				xfh = strings.TrimSpace(first)
+			}
+			if xfh != "" {
+				return xfh
+			}
+		}
+	}
+	return strings.TrimSpace(r.Host)
 }
 
 // IsPublicOutboundIP 校验 IP 是否为可安全访问的公网地址，拒绝环回、私网、链路本地与 CGNAT（100.64.0.0/10）网段。

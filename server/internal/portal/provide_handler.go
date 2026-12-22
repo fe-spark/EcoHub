@@ -36,16 +36,7 @@ func resolveProvideBaseURL(c *gin.Context) (string, error) {
 		}
 	}
 
-	var host string
-	if trustedPeer {
-		host = strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
-		if host != "" {
-			host = strings.TrimSpace(strings.Split(host, ",")[0])
-		}
-	}
-	if host == "" {
-		host = strings.TrimSpace(c.Request.Host)
-	}
+	host := utils.ResolveRequestHost(c.Request)
 	if host != "" {
 		if strings.ContainsAny(host, " \t\r\n/\\@?#") {
 			return "", errors.New("无法解析当前请求域名，请检查反向代理 Host/X-Forwarded-Host 配置")

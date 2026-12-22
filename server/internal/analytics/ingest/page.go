@@ -191,7 +191,7 @@ func BuildPageEvent(c *gin.Context, p types.TrackViewPayload) *types.Event {
 		Screen:          strings.TrimSpace(p.Screen),
 		ClientIP:        ip,
 		UserAgent:       ua,
-		Host:            c.Request.Host,
+		Host:            utils.ResolveRequestHost(c.Request),
 		PlayMember:      playMember,
 		UVMember:        HashIP(ipKey + "|" + ua),
 	}

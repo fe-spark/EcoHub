@@ -1,15 +1,19 @@
 package ingest
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
 	"server/internal/analytics/config"
+	"server/internal/analytics/telemetry"
 	"server/internal/analytics/types"
 	appcfg "server/internal/config"
 	"server/internal/model"
+	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -343,5 +347,102 @@ func TestBuildPageEvent_NormalizesPlayGroupCollectSource(t *testing.T) {
 		Path:          "PlayPage",
 	}); evtAppDup != nil {
 		t.Fatalf("expected duplicate feifan play within 2s throttled, got %+v", evtAppDup)
+	}
+}
+
+func TestResolveRequestHost_ForwardedHost(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ResetPageHitsForTest()
+	t.Cleanup(ResetPageHitsForTest)
+	appcfg.AnalyticsIPSalt = []byte("test-salt")
+
+	// 1. 可信本地代理（Next.js rewrite）将 Host 改写为 127.0.0.1:8080，应读取 X-Forwarded-Host
+	cPage, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cPage.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	cPage.Request.Host = "127.0.0.1:8080"
+	cPage.Request.RemoteAddr = "127.0.0.1:54321"
+	cPage.Request.Header.Set("X-Forwarded-Host", "148.135.106.141:3000")
+	pageEvt := BuildPageEvent(cPage, types.TrackViewPayload{Action: types.ActionBrowse, Path: "/"})
+	if pageEvt == nil || pageEvt.Host != "148.135.106.141:3000" {
+		t.Fatalf("expected page event host 148.135.106.141:3000, got %+v", pageEvt)
+	}
+
+	// 2. 多级代理取 X-Forwarded-Host 首段（同时覆盖 FromContext）
+	cProvide, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cProvide.Request = httptest.NewRequest(http.MethodGet, "/api/provide/vod?ac=detail&ids=88", nil)
+	cProvide.Request.Host = "127.0.0.1:8080"
+	cProvide.Request.RemoteAddr = "127.0.0.1:54322"
+	cProvide.Request.Header.Set("X-Forwarded-Host", " video.example.com:8080 , 127.0.0.1:3000")
+	provideEvt := FromContext(cProvide, 5*time.Millisecond)
+	if provideEvt == nil || provideEvt.Host != "video.example.com:8080" {
+		t.Fatalf("expected provide event host video.example.com:8080, got %+v", provideEvt)
+	}
+
+	// 3. 不可信公网对端伪造 X-Forwarded-Host 时必须忽略
+	cUntrusted, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cUntrusted.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	cUntrusted.Request.Host = "148.135.106.141:18080"
+	cUntrusted.Request.RemoteAddr = "203.0.113.10:12345"
+	cUntrusted.Request.Header.Set("X-Forwarded-Host", "evil.example.com")
+	if got := utils.ResolveRequestHost(cUntrusted.Request); got != "148.135.106.141:18080" {
+		t.Fatalf("expected untrusted X-Forwarded-Host ignored, got %q", got)
+	}
+
+	// 4. 可信代理未传或传入空值/纯逗号时回退 c.Request.Host
+	cEmpty, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cEmpty.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	cEmpty.Request.Host = "127.0.0.1:8080"
+	cEmpty.Request.RemoteAddr = "127.0.0.1:54323"
+	cEmpty.Request.Header.Set("X-Forwarded-Host", " , 127.0.0.1:3000")
+	if got := utils.ResolveRequestHost(cEmpty.Request); got != "127.0.0.1:8080" {
+		t.Fatalf("expected fallback to Request.Host, got %q", got)
+	}
+}
+
+func TestBuildPageEvent_ForwardUmamiEndToEnd(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ResetPageHitsForTest()
+	t.Cleanup(ResetPageHitsForTest)
+	appcfg.AnalyticsIPSalt = []byte("test-salt")
+
+	var mu sync.Mutex
+	var received []map[string]any
+	umamiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		received = append(received, body)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(umamiSrv.Close)
+
+	cfg := model.UmamiConfig{Enabled: true, Host: umamiSrv.URL, WebsiteId: "site-uuid-e2e"}
+
+	// 公网 Host 经可信本地代理透传应通过回环过滤并剥离端口
+	cPub, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cPub.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	cPub.Request.Host = "127.0.0.1:8080"
+	cPub.Request.RemoteAddr = "127.0.0.1:54321"
+	cPub.Request.Header.Set("X-Forwarded-Host", "148.135.106.141:3000")
+	pubEvt := BuildPageEvent(cPub, types.TrackViewPayload{Action: types.ActionBrowse, Path: "/", DeviceId: "dev-pub"})
+
+	// 真实 localhost 经代理透传仍须被 isLoopbackHost 过滤
+	cLocal, _ := gin.CreateTestContext(httptest.NewRecorder())
+	cLocal.Request = httptest.NewRequest(http.MethodPost, "/api/stats/view", nil)
+	cLocal.Request.Host = "127.0.0.1:8080"
+	cLocal.Request.RemoteAddr = "127.0.0.1:54322"
+	cLocal.Request.Header.Set("X-Forwarded-Host", "localhost:3000")
+	localEvt := BuildPageEvent(cLocal, types.TrackViewPayload{Action: types.ActionBrowse, Path: "/", DeviceId: "dev-local"})
+
+	telemetry.ForwardUmamiBatch(cfg, []*types.Event{pubEvt, localEvt})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 1 {
+		t.Fatalf("expected 1 forwarded event (localhost dropped), got %d: %+v", len(received), received)
+	}
+	payload := received[0]["payload"].(map[string]any)
+	if payload["hostname"] != "148.135.106.141" || payload["website"] != "site-uuid-e2e" {
+		t.Fatalf("unexpected forwarded umami payload: %+v", payload)
 	}
 }

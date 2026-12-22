@@ -1,3 +1,18 @@
+正式版 **v3.4.2**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.2`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.2/docs/deploy.md)。
+
+### 升级说明
+
+- v3.x：通过 `ecohub` 安装的，执行 `ecohub update` 或将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.2` 后更新。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.2/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.2 更新内容
+
+- **统一入口网关**：容器内由 Go 接管 `:3000` 入口，`/api/*` 直达后端、前端页面反代至内部 Next.js，保留真实客户端 IP 与 Host。
+- **Umami 统计修复**：埋点与可信反代统一读取 `X-Forwarded-Host`，修复经 `:3000` 访问时事件被误判为回环地址丢弃的问题。
+- **网关安全与停机**：可信代理白名单统一校验 `X-Forwarded-Proto`，停机时并发排空双端口连接。
+
+---
+
 正式版 **v3.4.1**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.1`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.1/docs/deploy.md)。
 
 ### 配套客户端

@@ -19,6 +19,10 @@ import (
 var (
 	// ListenerPort web服务监听的端口
 	ListenerPort = ""
+	// WebGatewayPort 统一入口网关监听端口（可选，配置后 /api/* 直达 Go、其余反代至 WebUpstream）
+	WebGatewayPort = ""
+	// WebUpstream 前端上游地址（如 http://127.0.0.1:23000）
+	WebUpstream = ""
 	// MysqlDsn mysql服务配置信息
 	MysqlDsn = ""
 
@@ -256,6 +260,8 @@ func InitConfig() {
 	if ListenerPort == "" {
 		ListenerPort = "8080"
 	}
+	WebGatewayPort = strings.TrimSpace(os.Getenv("WEB_GATEWAY_PORT"))
+	WebUpstream = strings.TrimSpace(os.Getenv("WEB_UPSTREAM"))
 
 	fmt.Printf("[Config] 加载端口: %s\n", ListenerPort)
 
