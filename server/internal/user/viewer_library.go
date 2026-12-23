@@ -182,45 +182,36 @@ func (h *UserHandler) WatchHistory(c *gin.Context) {
 	dto.Success(out, "获取成功", c)
 }
 
-var errProgressConflict = errors.New("观看进度已在其他设备更新")
-
-func updateWatchProgress(conn *gorm.DB, progress *model.WatchProgress, base string) error {
-	if base == "" {
-		result := conn.Clauses(clause.OnConflict{DoNothing: true}).Create(progress)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return errProgressConflict
-		}
-		return nil
-	}
+func updateExistingWatchProgress(conn *gorm.DB, progress *model.WatchProgress) (bool, error) {
 	result := conn.Model(&model.WatchProgress{}).
-		Where("user_id = ? AND mid = ? AND revision = ?", progress.UserID, progress.Mid, base).
+		Where("user_id = ? AND mid = ?", progress.UserID, progress.Mid).
 		Updates(map[string]any{
 			"source_id": progress.SourceID, "episode_index": progress.EpisodeIndex,
 			"episode": progress.Episode, "current_time": progress.CurrentTime,
 			"duration": progress.Duration, "revision": progress.Revision, "updated_at": progress.UpdatedAt,
 		})
 	if result.Error != nil {
-		return result.Error
+		return false, result.Error
 	}
-	if result.RowsAffected != 1 {
-		return errProgressConflict
-	}
-	return nil
+	return result.RowsAffected > 0, nil
 }
 
-func saveProgress(conn *gorm.DB, progress *model.WatchProgress, base string) error {
-	if base != "" {
-		return updateWatchProgress(conn, progress, base)
-	}
+func upsertWatchProgress(conn *gorm.DB, progress *model.WatchProgress) error {
+	return conn.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}, {Name: "mid"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"source_id", "episode_index", "episode", "current_time", "duration", "revision", "updated_at",
+		}),
+	}).Create(progress).Error
+}
+
+func insertWatchProgress(conn *gorm.DB, progress *model.WatchProgress) error {
 	return conn.Transaction(func(tx *gorm.DB) error {
 		var user model.User
 		if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, progress.UserID).Error; err != nil {
 			return err
 		}
-		if err := updateWatchProgress(tx, progress, ""); err != nil {
+		if err := upsertWatchProgress(tx, progress); err != nil {
 			return err
 		}
 		_, _, err := trimHistory(tx, progress.UserID, defaultHistoryLimit, time.Time{})
@@ -234,18 +225,14 @@ func (h *UserHandler) SaveWatchProgress(c *gin.Context) {
 		return
 	}
 	mid, valid := positiveID(c.Param("mid"))
-	var req struct {
-		model.WatchProgress
-		BaseRevision string `json:"baseRevision"`
-	}
-	if !valid || c.ShouldBindJSON(&req) != nil || req.EpisodeIndex < 0 || req.EpisodeIndex > 100000 ||
-		len(req.SourceID) > 96 || utf8.RuneCountInString(req.Episode) > 128 || len(req.BaseRevision) > 64 ||
-		req.CurrentTime < 0 || req.Duration < 0 || req.CurrentTime > 864000 || req.Duration > 864000 ||
-		math.IsNaN(req.CurrentTime) || math.IsNaN(req.Duration) {
+	var progress model.WatchProgress
+	if !valid || c.ShouldBindJSON(&progress) != nil || progress.EpisodeIndex < 0 || progress.EpisodeIndex > 100000 ||
+		len(progress.SourceID) > 96 || utf8.RuneCountInString(progress.Episode) > 128 ||
+		progress.CurrentTime < 0 || progress.Duration < 0 || progress.CurrentTime > 864000 || progress.Duration > 864000 ||
+		math.IsNaN(progress.CurrentTime) || math.IsNaN(progress.Duration) {
 		dto.Failed("播放进度参数无效", c)
 		return
 	}
-	progress := req.WatchProgress
 	progress.UserID, progress.Mid, progress.UpdatedAt = uid, mid, time.Now()
 	revision, err := utils.RandomString(32)
 	if err != nil {
@@ -253,20 +240,21 @@ func (h *UserHandler) SaveWatchProgress(c *gin.Context) {
 		return
 	}
 	progress.Revision = revision
-	if req.BaseRevision == "" {
+	updated, err := updateExistingWatchProgress(conn, &progress)
+	if err != nil {
+		dto.Failed("无法保存观看进度", c)
+		return
+	}
+	if !updated {
 		films, err := libraryFilmMetadata(conn, []int64{mid})
 		if err != nil || len(films) == 0 {
 			dto.Failed("无法读取影片信息", c)
 			return
 		}
-	}
-	if err := saveProgress(conn, &progress, req.BaseRevision); err != nil {
-		if errors.Is(err, errProgressConflict) {
-			dto.CustomResult(http.StatusConflict, http.StatusConflict, nil, err.Error(), c)
+		if err := insertWatchProgress(conn, &progress); err != nil {
+			dto.Failed("无法保存观看进度", c)
 			return
 		}
-		dto.Failed("无法保存观看进度", c)
-		return
 	}
 	dto.Success(progress, "已保存", c)
 }

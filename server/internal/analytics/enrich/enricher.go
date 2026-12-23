@@ -212,8 +212,16 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 					}
 				}
 			}
+			rawCat := it.ResourceCat
 			if it.ResourceCat != "" {
 				it.ResourceCat = navIdx.NormalizeDisplayCategory(it.ResourceCat)
+			}
+			if strings.TrimSpace(it.ResourceRootCat) != "" {
+				if resolved := navIdx.ResolveRootCategory(it.ResourceRootCat); resolved != "" {
+					it.ResourceRootCat = resolved
+				}
+			} else if rootCat := firstNonEmptyString(navIdx.ResolveRootCategory(rawCat), navIdx.ResolveRootCategory(it.ResourceCat)); rootCat != "" {
+				it.ResourceRootCat = rootCat
 			}
 		} else if it.Action == types.ActionClassify {
 			if id, ok := ParseFilmID(res); ok {
@@ -224,6 +232,7 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 							it.ResourceTitle = target.Name
 						}
 					}
+					it.ResourceRootCat = firstNonEmptyString(target.RootName, target.Name, it.ResourceRootCat)
 					it.ResourceHref = target.Href
 				} else {
 					if it.ResourceCat == "" || strings.HasPrefix(it.ResourceCat, "分类 #") {
@@ -237,7 +246,10 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 						if target.Name != "" {
 							it.ResourceCat = target.Name
 						}
+						it.ResourceRootCat = firstNonEmptyString(target.RootName, target.Name, it.ResourceRootCat)
 						it.ResourceHref = target.Href
+					} else if rootCat := navIdx.ResolveRootCategory(it.ResourceCat); rootCat != "" {
+						it.ResourceRootCat = rootCat
 					}
 					if it.ResourceTitle == "" && it.ResourceCat != "" {
 						it.ResourceTitle = it.ResourceCat
@@ -245,10 +257,13 @@ func EnrichLogEvents(events []types.Event) ([]types.Event, error) {
 				}
 			} else if target, hit := navIdx.LookupByNameWithRules(firstNonEmptyString(it.ResourceCat, res)); hit {
 				it.ResourceCat = target.Name
+				it.ResourceRootCat = firstNonEmptyString(target.RootName, target.Name, it.ResourceRootCat)
 				it.ResourceHref = target.Href
 				if it.ResourceTitle == "" && it.ResourceCat != "" {
 					it.ResourceTitle = it.ResourceCat
 				}
+			} else if rootCat := navIdx.ResolveRootCategory(firstNonEmptyString(it.ResourceCat, res)); rootCat != "" {
+				it.ResourceRootCat = rootCat
 			}
 		} else if it.Action == types.ActionLive {
 			if it.ResourceTitle == "" && res != "" {

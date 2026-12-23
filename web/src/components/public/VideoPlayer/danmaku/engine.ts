@@ -2,35 +2,28 @@ import {
   danmakuScrollDuration,
   type DanmakuPlayItem,
   type Size,
-} from "./danmakuLayout";
-import {
-  compareDanmakuEmitPriority,
-  danmakuDepthAlpha,
-  danmakuDepthLayer,
-  normalizeFontScale,
-  parallaxSpeedFactor,
-} from "./danmakuParallax";
-import type { DanmakuMode } from "./danmakuPlacement";
+} from "./layout";
+import { resolveCascadingLayerPlacement, type DanmakuMode } from "./placement";
 import {
   advanceActiveDanmakus,
   applyEmittedDanmaku,
   buildVisibleMetrics,
   collectWindowDanmakus,
-  countActiveLayers,
+  compareDanmakuEmitPriority,
   createActiveDanmaku,
+  danmakuLayerAlpha,
   drawSortedDanmakus,
   insertDanmakuByTime,
   pickStalledRefillCandidate,
-  placeDanmakuInViewport,
   rebalanceActiveDanmakus,
   resolveViewportBounds,
   shiftScrollBoundsOnResize,
   toVisibleDanmakuMetric,
   type ActiveDanmaku,
-} from "./danmakuQueue";
-import { DanmakuSpritePool, measureDanmakuText } from "./danmakuSprite";
+} from "./queue";
+import { DanmakuSpritePool, measureDanmakuText } from "./sprite";
 
-export type { DanmakuMode } from "./danmakuPlacement";
+export type { DanmakuMode } from "./placement";
 
 export interface DanmakuEngineConfig {
   visible: boolean;
@@ -52,14 +45,14 @@ export interface DanmakuCanvasEngineOptions {
 
 const MAX_DPR = 2;
 const LARGE_VIEWPORT_MAX_DPR = 1.5;
-const MAX_EMITS_PER_FRAME = 4;
-const MAX_READY_QUEUE = 24;
+const MAX_EMITS_PER_FRAME = 12;
+const MAX_READY_QUEUE = 64;
 
 /**
  * 纯 Canvas 弹幕渲染引擎：
  * - 单 HiDPI `<canvas>` + 离屏位图精灵池（每条弹幕入场仅光栅化一次）
- * - 分层视差：大字前景快且实、小字远景慢且柔，同层避让而跨层交错
- * - 绘制序：白色 < 彩色 < 自己发送的带边框弹幕，同层内字号升序
+ * - 逐层溢出排布：最里层(0)先铺满，铺满后再依次向外层(1..3)溢出，字体逐层放大、速度逐层加快
+ * - 绘制序：由里向外（layer 0 -> 3），同层白色 < 彩色，本人带边框弹幕始终最顶层
  */
 export class DanmakuCanvasEngine {
   private container: HTMLElement;
@@ -129,7 +122,6 @@ export class DanmakuCanvasEngine {
     const marginChanged =
       patch.margin !== undefined &&
       (patch.margin[0] !== prevMargin[0] || patch.margin[1] !== prevMargin[1]);
-    // 关闭弹幕时停止 rAF 并清空在途精灵；重新开启时恢复调度
     if (!this.cfg.visible) {
       this.cancelTick();
       if (prevVisible) this.reset();
@@ -279,20 +271,17 @@ export class DanmakuCanvasEngine {
       this.lastScanTime = currentTime;
 
       let bounds: ReturnType<typeof resolveViewportBounds> | null = null;
-      let layerCounts: [number, number, number, number] | null = null;
       if (candidates.length === 0 && this.stalledSec >= 0.6) {
         this.stalledCooldown -= dt;
         if (this.stalledCooldown <= 0) {
           bounds = resolveViewportBounds(this.cw, this.ch, this.cfg.margin);
-          layerCounts = countActiveLayers(this.emitList);
           const refill = pickStalledRefillCandidate({
             waitList: this.waitList,
             emitList: this.emitList,
             currentTime,
             cursor: this.stalledCursor,
             enabledModes: this.cfg.modes,
-            layerCounts,
-            layerCaps: bounds.layerCaps,
+            maxVisible: bounds.maxVisible,
           });
           if (refill) {
             this.stalledCursor = refill.nextCursor;
@@ -304,7 +293,7 @@ export class DanmakuCanvasEngine {
         }
       }
       if (candidates.length > 0) {
-        const { scrollOnly, marginTop, marginBottom, layerCaps } =
+        const { scrollOnly, marginTop, marginBottom, maxVisible } =
           bounds ?? resolveViewportBounds(this.cw, this.ch, this.cfg.margin);
         const rate = this.getPlaybackRate();
         const scrollDuration = danmakuScrollDuration(
@@ -318,9 +307,7 @@ export class DanmakuCanvasEngine {
           5,
         );
 
-        // 同帧内按前景/彩色优先排序，并按各景深层独立配额限流，防止大字挤占小字空间
         if (candidates.length > 1) candidates.sort(compareDanmakuEmitPriority);
-        if (!layerCounts) layerCounts = countActiveLayers(this.emitList);
         const baseVelocity = (this.cw + this.cfg.fontSize * 8) / Math.max(0.5, scrollDuration);
         const visibles = buildVisibleMetrics(this.emitList, this.cw);
 
@@ -332,7 +319,7 @@ export class DanmakuCanvasEngine {
             continue;
           }
           if (!d.border && emittedThisFrame >= MAX_EMITS_PER_FRAME) {
-            if (Math.abs(currentTime - d.time) <= 0.5 && this.readyList.length < MAX_READY_QUEUE) {
+            if (Math.abs(currentTime - d.time) <= 0.8 && this.readyList.length < MAX_READY_QUEUE) {
               d.$state = "ready";
               this.readyList.push(d);
             } else {
@@ -340,67 +327,60 @@ export class DanmakuCanvasEngine {
             }
             continue;
           }
-          d.renderMode = scrollOnly && d.mode !== 0 ? 0 : d.mode;
-          const scale = normalizeFontScale(d.fontScale);
-          const layer = danmakuDepthLayer(scale);
-          if (!d.border && layerCounts[layer] >= layerCaps[layer]) {
+          if (!d.border && this.emitList.length >= maxVisible) {
             d.$state = "done";
             continue;
           }
-          const fontPx = Math.max(14, Math.round(this.cfg.fontSize * scale));
+          d.renderMode = scrollOnly && d.mode !== 0 ? 0 : d.mode;
           if (!this.measureCtx) {
             this.measureCtx = document.createElement("canvas").getContext("2d");
           }
-          const box = measureDanmakuText(this.measureCtx, d.text, fontPx, d.border);
-          if (box.width <= 0) {
-            d.$state = "done";
-            continue;
-          }
-          const distance = this.cw + box.width;
-          const velocity = baseVelocity * parallaxSpeedFactor(scale);
-          const restTime =
-            d.renderMode === 0 ? distance / Math.max(1, velocity) : Math.max(0.5, fixedDuration);
-          const top = placeDanmakuInViewport({
-            danmu: d,
-            layer,
-            height: box.height,
-            speed: distance / Math.max(0.001, restTime),
+
+          const placement = resolveCascadingLayerPlacement({
+            renderMode: d.renderMode,
+            text: d.text,
+            border: d.border,
+            baseFontSize: this.cfg.fontSize,
+            baseVelocity,
+            fixedDuration,
             visibles,
             cw: this.cw,
             ch: this.ch,
-            baseFontSize: this.cfg.fontSize,
             marginTop,
             marginBottom,
             antiOverlap: this.cfg.antiOverlap,
+            measureText: (txt, px, bdr) => measureDanmakuText(this.measureCtx, txt, px, bdr),
           });
+          if (!placement) {
+            d.$state = "done";
+            continue;
+          }
 
-          if (top !== undefined) {
+          if (placement.top !== undefined) {
             const painted = this.spritePool.paint({
               text: d.text,
               color: d.color,
-              fontPx,
-              boxW: box.width,
-              boxH: box.height,
+              fontPx: placement.fontPx,
+              boxW: placement.box.width,
+              boxH: placement.box.height,
               dpr: this.dpr || 1,
               border: d.border,
             });
             applyEmittedDanmaku({
               danmu: d,
               cw: this.cw,
-              boxW: box.width,
-              boxH: box.height,
-              restTime,
-              top,
-              fontPx,
-              layer,
-              alpha: danmakuDepthAlpha({ border: d.border, color: d.color, fontScale: scale }),
+              boxW: placement.box.width,
+              boxH: placement.box.height,
+              restTime: placement.restTime,
+              top: placement.top,
+              layer: placement.layer,
+              alpha: danmakuLayerAlpha(placement.layer, d),
               painted,
             });
             this.emitList.push(d);
             emittedThisFrame += 1;
-            layerCounts[layer] += 1;
             visibles.push(toVisibleDanmakuMetric(d, this.cw));
-          } else if (Math.abs(currentTime - d.time) > 0.3 || this.readyList.length >= MAX_READY_QUEUE) {
+          } else if (Math.abs(currentTime - d.time) > 0.6 || this.readyList.length >= MAX_READY_QUEUE) {
             d.$state = "done";
           } else {
             d.$state = "ready";

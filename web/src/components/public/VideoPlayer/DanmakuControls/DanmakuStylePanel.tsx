@@ -3,7 +3,7 @@
 import React, { useRef } from "react";
 import { createPortal } from "react-dom";
 import { CloseOutlined } from "@ant-design/icons";
-import type { DanmakuMode } from "../danmakuEngine";
+import type { DanmakuMode } from "../danmaku/engine";
 import { usePlayerPopover } from "../usePlayerPopover";
 import styles from "./index.module.less";
 

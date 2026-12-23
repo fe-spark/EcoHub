@@ -149,8 +149,8 @@ export default function InvitesPageView() {
           showIcon
           title="当前未开启邀请码注册"
           action={
-            <Button type="link" size="small" href="/manage/system/website">
-              前往网站配置
+            <Button type="link" size="small" href="/manage/system/website?tab=access">
+              前往访问控制
             </Button>
           }
         />

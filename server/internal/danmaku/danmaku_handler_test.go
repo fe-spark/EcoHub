@@ -337,3 +337,70 @@ func TestDanmakuHandler_RefreshBypassesEmptyCache(t *testing.T) {
 		t.Fatalf("refresh req got status=%s count=%d cached=%v", st, cnt, cached)
 	}
 }
+
+func TestDanmakuHandler_TotalEpisodesFiltersCandidatesAndSeparatesCache(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupDanmakuProxyDB(t, nil)
+	if err := db.Mdb.AutoMigrate(&model.SiteConfigRecord{}, &model.DanmakuRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mr.Close)
+	origRdb := db.Rdb
+	db.Rdb = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() {
+		_ = db.Rdb.Close()
+		db.Rdb = origRdb
+	})
+
+	searchBody := `{"success":true,"animes":[
+		{"animeId":10,"animeTitle":"初恋【电影】from qq","episodes":[{"episodeId":1001,"episodeTitle":"正片"}]},
+		{"animeId":20,"animeTitle":"初恋【电视剧】from youku","episodes":[
+			{"episodeId":2001,"episodeTitle":"第1集"},{"episodeId":2002,"episodeTitle":"第2集"},
+			{"episodeId":2003,"episodeTitle":"第3集"},{"episodeId":2004,"episodeTitle":"第4集"},
+			{"episodeId":2005,"episodeTitle":"第5集"},{"episodeId":2006,"episodeTitle":"第6集"}
+		]}
+	]}`
+	srv := newFakeDanmuAPI(t,
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(searchBody))
+		},
+		func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"count":1,"comments":[{"p":"1,1,16777215,u","m":"弹幕"}]}`))
+		},
+	)
+	if err := repobase.SaveSiteBasic(model.BasicConfig{Danmaku: sniffCfg(srv)}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.GET("/api/film/danmaku", DanmakuHd.GetDanmaku)
+
+	doReq := func(rawURL string) danmakuMeta {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, rawURL, nil)
+		r.ServeHTTP(w, req)
+		var resp struct {
+			Meta danmakuMeta `json:"meta"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode %s: %v", rawURL, err)
+		}
+		return resp.Meta
+	}
+
+	movieMeta := doReq("/api/film/danmaku?mid=0&episode=1&totalEpisodes=1&title=%E5%88%9D%E6%81%8B")
+	if movieMeta.NetworkStatus != networkOK || movieMeta.MatchedAnimeID != 10 || len(movieMeta.Candidates) != 1 {
+		t.Fatalf("movie request mismatch: %+v", movieMeta)
+	}
+
+	seriesMeta := doReq("/api/film/danmaku?mid=0&episode=1&totalEpisodes=6&title=%E5%88%9D%E6%81%8B")
+	if seriesMeta.NetworkStatus != networkOK || seriesMeta.MatchedAnimeID != 20 || len(seriesMeta.Candidates) != 1 || seriesMeta.Candidates[0].AnimeID != 20 {
+		t.Fatalf("series request should not hit movie cache and should filter out movie candidate: %+v", seriesMeta)
+	}
+}

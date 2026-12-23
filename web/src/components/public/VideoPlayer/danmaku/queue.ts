@@ -1,17 +1,16 @@
-import { isScrollOnlyWidth, type DanmakuPlayItem, type Size } from "./danmakuLayout";
 import {
-  compareDanmakuDrawOrder,
-  computeLayerCaps,
-  computeMaxVisibleDanmakus,
-  danmakuDepthLayer,
-  parallaxLayerOffset,
-} from "./danmakuParallax";
+  danmakuLayerOffset,
+  danmakuLayerSpec,
+  isScrollOnlyWidth,
+  type DanmakuPlayItem,
+  type Size,
+} from "./layout";
 import {
   computeDanmakuTop,
   resolveMarginPx,
   type DanmakuMode,
   type VisibleDanmuMetric,
-} from "./danmakuPlacement";
+} from "./placement";
 
 export interface ActiveDanmaku {
   text: string;
@@ -19,7 +18,6 @@ export interface ActiveDanmaku {
   color: string;
   mode: DanmakuMode;
   renderMode: DanmakuMode;
-  fontScale?: number;
   border?: boolean;
   $state: "wait" | "ready" | "emit" | "stop" | "done";
   $width: number;
@@ -30,7 +28,6 @@ export interface ActiveDanmaku {
   $fromLeft: number;
   $toLeft: number;
   $styleLeft: number;
-  $fontPx: number;
   $layer: number;
   $alpha: number;
   $pad: number;
@@ -39,6 +36,63 @@ export interface ActiveDanmaku {
   $srcW: number;
   $srcH: number;
   $sprite: HTMLCanvasElement | null;
+}
+
+/** 判断弹幕是否为彩色弹幕（默认白色归入底层白色系） */
+export function isColoredDanmaku(color?: string): boolean {
+  const normalized = (color || "").trim().toLowerCase();
+  if (!normalized) return false;
+  if (
+    normalized === "#ffffff" ||
+    normalized === "#fff" ||
+    normalized === "#ffffffff" ||
+    normalized === "white"
+  ) {
+    return false;
+  }
+  return !/^rgba?\(\s*255\s*,\s*255\s*,\s*255(?:\s*,\s*1(?:\.0+)?)?\s*\)$/.test(normalized);
+}
+
+/** 权重：白色(0) < 彩色(1) < 自己发送的带边框弹幕(2) */
+function danmakuPriorityRank(item: Pick<ActiveDanmaku, "border" | "color">): number {
+  if (item.border) return 2;
+  return isColoredDanmaku(item.color) ? 1 : 0;
+}
+
+/** 绘制序（升序）：先画里层再画外层，同层内白色 < 彩色，本人带边框弹幕始终最顶层 */
+export function compareDanmakuDrawOrder(
+  a: Pick<ActiveDanmaku, "border" | "color" | "$layer">,
+  b: Pick<ActiveDanmaku, "border" | "color" | "$layer">,
+): number {
+  const borderDiff = (a.border ? 1 : 0) - (b.border ? 1 : 0);
+  if (borderDiff !== 0) return borderDiff;
+  const layerDiff = a.$layer - b.$layer;
+  if (layerDiff !== 0) return layerDiff;
+  return (isColoredDanmaku(a.color) ? 1 : 0) - (isColoredDanmaku(b.color) ? 1 : 0);
+}
+
+/** 计算指定景深层的绘制透明度（由里向外由柔到实，彩色与本人弹幕保持高亮） */
+export function danmakuLayerAlpha(
+  layer: number,
+  item: Pick<ActiveDanmaku, "border" | "color">,
+): number {
+  if (item.border) return 1;
+  const base = danmakuLayerSpec(layer).alpha;
+  return isColoredDanmaku(item.color) ? Math.min(1, base + 0.08) : base;
+}
+
+/** 入场优先级（降序）：高密度触发门限时优先放行本人与彩色弹幕 */
+export function compareDanmakuEmitPriority(
+  a: Pick<ActiveDanmaku, "border" | "color">,
+  b: Pick<ActiveDanmaku, "border" | "color">,
+): number {
+  return danmakuPriorityRank(b) - danmakuPriorityRank(a);
+}
+
+/** 按有效渲染面积计算多层总同屏弹幕上限（兼顾 4 层层次感与画面通透度） */
+export function computeMaxVisibleDanmakus(clientWidth: number, availHeight: number): number {
+  if (!(clientWidth > 0) || !(availHeight > 0)) return 40;
+  return Math.min(120, Math.max(24, Math.round((clientWidth * availHeight) / 3600)));
 }
 
 /** 创建待调度弹幕运行态记录 */
@@ -55,7 +109,6 @@ export function createActiveDanmaku(
     color: item.color || "#ffffff",
     mode,
     renderMode: mode,
-    fontScale: item.fontScale,
     border: item.border,
     $state: "wait",
     $width: 0,
@@ -66,8 +119,7 @@ export function createActiveDanmaku(
     $fromLeft: 0,
     $toLeft: 0,
     $styleLeft: 0,
-    $fontPx: 0,
-    $layer: 1,
+    $layer: 0,
     $alpha: 1,
     $pad: 0,
     $spriteW: 0,
@@ -128,10 +180,10 @@ export interface ViewportBounds {
   scrollOnly: boolean;
   marginTop: number;
   marginBottom: number;
-  layerCaps: [number, number, number, number];
+  maxVisible: number;
 }
 
-/** 计算当前播放器尺寸与显示区配置下的边距及各景深层配额 */
+/** 计算当前播放器尺寸与显示区配置下的边距及同屏条数上限 */
 export function resolveViewportBounds(
   cw: number,
   ch: number,
@@ -141,8 +193,8 @@ export function resolveViewportBounds(
   const marginTop = resolveMarginPx(margin[0], ch, 10);
   const marginBottom = resolveMarginPx(margin[1], ch, ch * 0.5);
   const availHeight = Math.max(1, ch - marginTop - marginBottom);
-  const layerCaps = computeLayerCaps(computeMaxVisibleDanmakus(cw, availHeight));
-  return { scrollOnly, marginTop, marginBottom, layerCaps };
+  const maxVisible = computeMaxVisibleDanmakus(cw, availHeight);
+  return { scrollOnly, marginTop, marginBottom, maxVisible };
 }
 
 /** 计算滚动弹幕当前横坐标 */
@@ -170,38 +222,7 @@ export function toVisibleDanmakuMetric(d: ActiveDanmaku, cw: number): VisibleDan
   };
 }
 
-/** 结合当前视差层计算弹幕可用纵坐标 */
-export function placeDanmakuInViewport(params: {
-  danmu: Pick<ActiveDanmaku, "renderMode" | "border">;
-  layer: number;
-  height: number;
-  speed: number;
-  visibles: VisibleDanmuMetric[];
-  cw: number;
-  ch: number;
-  baseFontSize: number;
-  marginTop: number;
-  marginBottom: number;
-  antiOverlap: boolean;
-}): number | undefined {
-  const { danmu, layer, height, speed, visibles, cw, ch, baseFontSize, marginTop, marginBottom, antiOverlap } = params;
-  return computeDanmakuTop({
-    mode: danmu.renderMode,
-    layer,
-    layerOffset: parallaxLayerOffset(layer, baseFontSize),
-    rowGap: Math.max(4, Math.round(height * 0.16)),
-    height,
-    speed,
-    visibles,
-    clientWidth: cw,
-    clientHeight: ch,
-    marginTop,
-    marginBottom,
-    antiOverlap: danmu.border ? false : antiOverlap,
-  });
-}
-
-/** 显示区或视口高度变化时重排已在屏弹幕，并释放被裁剪条目的精灵回调 */
+/** 显示区或视口高度变化时重排已在屏弹幕，并释放被裁剪条目的精灵 */
 export function rebalanceActiveDanmakus(params: {
   list: ActiveDanmaku[];
   cw: number;
@@ -212,15 +233,13 @@ export function rebalanceActiveDanmakus(params: {
   onDrop: (d: ActiveDanmaku) => void;
 }): ActiveDanmaku[] {
   const { list, cw, ch, baseFontSize, margin, antiOverlap, onDrop } = params;
-  const { scrollOnly, marginTop, marginBottom, layerCaps } = resolveViewportBounds(cw, ch, margin);
-  const layerCounts: [number, number, number, number] = [0, 0, 0, 0];
+  const { scrollOnly, marginTop, marginBottom, maxVisible } = resolveViewportBounds(cw, ch, margin);
   const visibles: VisibleDanmuMetric[] = [];
   const kept: ActiveDanmaku[] = [];
   for (let i = 0; i < list.length; i++) {
     const d = list[i];
     d.renderMode = scrollOnly && d.mode !== 0 ? 0 : d.mode;
-    const layer = d.$layer;
-    if (!d.border && layerCounts[layer] >= layerCaps[layer]) {
+    if (!d.border && kept.length >= maxVisible) {
       onDrop(d);
       continue;
     }
@@ -228,39 +247,29 @@ export function rebalanceActiveDanmakus(params: {
       d.renderMode === 0
         ? (visualDanmakuLeft(d) + d.$width) / Math.max(0.001, d.$restTime)
         : 0;
-    const top = placeDanmakuInViewport({
-      danmu: d,
-      layer,
+    const top = computeDanmakuTop({
+      mode: d.renderMode,
+      layer: d.$layer,
+      layerOffset: danmakuLayerOffset(d.$layer, baseFontSize),
+      rowGap: Math.max(4, Math.round(d.$height * 0.16)),
       height: d.$height,
       speed,
       visibles,
-      cw,
-      ch,
-      baseFontSize,
+      clientWidth: cw,
+      clientHeight: ch,
       marginTop,
       marginBottom,
-      antiOverlap,
+      antiOverlap: d.border ? false : antiOverlap,
     });
     if (top === undefined) {
       onDrop(d);
       continue;
     }
     d.$top = top;
-    layerCounts[layer] += 1;
     kept.push(d);
     visibles.push(toVisibleDanmakuMetric(d, cw));
   }
   return kept;
-}
-
-/** 统计当前各景深平面的在屏弹幕数量 */
-export function countActiveLayers(list: ActiveDanmaku[]): [number, number, number, number] {
-  const counts: [number, number, number, number] = [0, 0, 0, 0];
-  for (let i = 0; i < list.length; i++) {
-    const idx = list[i].$layer;
-    if (idx >= 0 && idx < 4) counts[idx] += 1;
-  }
-  return counts;
 }
 
 /** 视口宽度变更时平移在途滚动弹幕的起止横坐标 */
@@ -324,7 +333,7 @@ export function buildVisibleMetrics(list: ActiveDanmaku[], cw: number): VisibleD
 
 /**
  * 在视频暂停/缓冲/加载中时间轴停滞时，从当前时刻附近窗口轮流挑选一条弹幕克隆补发，
- * 跳过当前配额已满的景深层，且不修改 waitList 原始状态，避免后续恢复播放时漏发或错乱。
+ * 不修改 waitList 原始状态，避免恢复播放时漏发或错乱。
  */
 export function pickStalledRefillCandidate(params: {
   waitList: ActiveDanmaku[];
@@ -332,11 +341,11 @@ export function pickStalledRefillCandidate(params: {
   currentTime: number;
   cursor: number;
   enabledModes: DanmakuMode[];
-  layerCounts?: [number, number, number, number];
-  layerCaps?: [number, number, number, number];
+  maxVisible?: number;
 }): StalledRefillResult | null {
-  const { waitList, emitList, currentTime, cursor, enabledModes, layerCounts, layerCaps } = params;
+  const { waitList, emitList, currentTime, cursor, enabledModes, maxVisible } = params;
   if (waitList.length === 0 || enabledModes.length === 0) return null;
+  if (maxVisible !== undefined && emitList.length >= maxVisible) return null;
 
   const findRange = (loT: number, hiT: number): { start: number; end: number } => {
     let lo = 0;
@@ -369,10 +378,6 @@ export function pickStalledRefillCandidate(params: {
     const offset = (startOffset + k) % spanCount;
     const cand = waitList[range.start + offset];
     if (!enabledModes.includes(cand.mode)) continue;
-    if (layerCounts && layerCaps) {
-      const layer = danmakuDepthLayer(cand.fontScale);
-      if (layerCounts[layer] >= layerCaps[layer]) continue;
-    }
     if (fallbackIdx === -1) fallbackIdx = offset;
     if (activeTexts.has(cand.text)) continue;
     return {
@@ -390,7 +395,7 @@ export function pickStalledRefillCandidate(params: {
   };
 }
 
-/** 按视差层级排序并绘制当前可见弹幕精灵 */
+/** 按由里向外景深层级（0 -> N，本人弹幕置顶）排序并绘制当前可见弹幕精灵 */
 export function drawSortedDanmakus(
   ctx: CanvasRenderingContext2D,
   drawList: ActiveDanmaku[],
@@ -432,12 +437,11 @@ export function applyEmittedDanmaku(params: {
   boxH: number;
   restTime: number;
   top: number;
-  fontPx: number;
   layer: number;
   alpha: number;
   painted: { canvas: HTMLCanvasElement; pad: number; spriteW: number; spriteH: number; srcW: number; srcH: number };
 }): void {
-  const { danmu: d, cw, boxW, boxH, restTime, top, fontPx, layer, alpha, painted } = params;
+  const { danmu: d, cw, boxW, boxH, restTime, top, layer, alpha, painted } = params;
   d.$width = boxW;
   d.$height = boxH;
   d.$restTime = restTime;
@@ -448,11 +452,10 @@ export function applyEmittedDanmaku(params: {
     d.$toLeft = -boxW;
     d.$span = Math.max(0.001, restTime);
   }
-  d.$sprite = painted.canvas;
-  d.$pad = painted.pad;
-  d.$fontPx = fontPx;
   d.$layer = layer;
   d.$alpha = alpha;
+  d.$sprite = painted.canvas;
+  d.$pad = painted.pad;
   d.$spriteW = painted.spriteW;
   d.$spriteH = painted.spriteH;
   d.$srcW = painted.srcW;

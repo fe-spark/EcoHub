@@ -2,6 +2,7 @@ package danmaku
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -403,7 +404,7 @@ func TestFetchSniffedDanmaku_Issue123EndToEnd(t *testing.T) {
 			_, _ = w.Write([]byte(`{"count":1,"comments":[{"p":"1,1,16777215,u","m":"狄大人"}]}`))
 		},
 	)
-	res := fetchSniffedDanmaku(sniffCfg(srv), "神探狄仁杰2", 1, false)
+	res := FetchSniffedDanmaku(sniffCfg(srv), "神探狄仁杰2", 1, false)
 	if res.Status != networkOK || res.AnimeTitle != "神探狄仁杰第二部（2006）" || len(res.Items) != 1 {
 		t.Fatalf("unexpected res: %+v", res)
 	}
@@ -480,9 +481,152 @@ func TestSelectDandanplayEpisode_HintAndCandidateChoice(t *testing.T) {
 func TestBuildSniffCacheKey_SeparatesChoiceAndHint(t *testing.T) {
 	kAuto := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{})
 	kHint := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{Hint: sniffQueryHint{Year: 2006}})
+	kSingle := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{Hint: sniffQueryHint{TotalEpisodes: 1}})
+	kMulti172 := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{Hint: sniffQueryHint{TotalEpisodes: 172}})
+	kMulti173 := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{Hint: sniffQueryHint{TotalEpisodes: 173}})
 	kSel1 := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{AnimeID: 1001, AnimeTitle: "神雕侠侣（1995）"})
 	kSel2 := buildSniffCacheKey("https://api.example.com", "神雕侠侣", 1, danmakuSniffOptions{AnimeID: 1002, AnimeTitle: "神雕侠侣（2006）"})
-	if kAuto == kHint || kAuto == kSel1 || kSel1 == kSel2 || kHint == kSel2 {
-		t.Fatalf("cache keys collided: auto=%q hint=%q sel1=%q sel2=%q", kAuto, kHint, kSel1, kSel2)
+	if kAuto == kHint || kAuto == kSingle || kAuto == kMulti172 || kSingle == kMulti172 || kAuto == kSel1 || kSel1 == kSel2 || kHint == kSel2 {
+		t.Fatalf("cache keys collided: auto=%q hint=%q single=%q multi=%q sel1=%q sel2=%q", kAuto, kHint, kSingle, kMulti172, kSel1, kSel2)
+	}
+	if kMulti172 != kMulti173 {
+		t.Fatalf("ongoing series episode updates must share cache key: %q vs %q", kMulti172, kMulti173)
+	}
+}
+
+func TestSplitTrailingBareYear(t *testing.T) {
+	cases := []struct {
+		raw      string
+		wantBase string
+		wantYear int
+		wantOK   bool
+	}{
+		{"神话2010", "神话", 2010, true},
+		{"平凡的世界2015", "平凡的世界", 2015, true},
+		{"神话 2010", "神话", 2010, true},
+		{"神话2010 [1080P]", "神话", 2010, true},
+		{"神话(2010)", "", 0, false},
+		{"2012", "", 0, false},
+		{"银翼杀手2049", "", 0, false},
+		{"测试12010", "", 0, false},
+	}
+	for _, tc := range cases {
+		base, year, ok := splitTrailingBareYear(tc.raw)
+		if ok != tc.wantOK || base != tc.wantBase || year != tc.wantYear {
+			t.Fatalf("splitTrailingBareYear(%q) = (%q, %d, %v), want (%q, %d, %v)", tc.raw, base, year, ok, tc.wantBase, tc.wantYear, tc.wantOK)
+		}
+	}
+}
+
+func TestFetchSniffedDanmaku_Issue147TrailingBareYear(t *testing.T) {
+	setupDanmakuProxyDB(t, nil)
+
+	var queries []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/secret-token/api/v2/search/episodes", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("anime")
+		queries = append(queries, q)
+		w.Header().Set("Content-Type", "application/json")
+		switch q {
+		case "神话":
+			_, _ = w.Write([]byte(`{"success":true,"animes":[
+				{"animeId":10,"animeTitle":"神话(2005)【电影】from qq","episodes":[{"episodeId":1001,"episodeTitle":"正片"}]},
+				{"animeId":20,"animeTitle":"神话(2010)【国产剧】from youku","episodes":[{"episodeId":2001,"episodeTitle":"第1集"}]},
+				{"animeId":21,"animeTitle":"神话(2010)【电视剧】from 360","episodes":[{"episodeId":2101,"episodeTitle":"第1集"}]}
+			]}`))
+		case "平凡的世界":
+			_, _ = w.Write([]byte(`{"success":true,"animes":[
+				{"animeId":30,"animeTitle":"平凡的世界(2015)【国产剧】from iqiyi","episodes":[{"episodeId":3001,"episodeTitle":"第1集"}]}
+			]}`))
+		case "唐探1900":
+			_, _ = w.Write([]byte(`{"success":true,"animes":[
+				{"animeId":40,"animeTitle":"唐探1900(2025)【电影】from qq","episodes":[{"episodeId":4001,"episodeTitle":"正片"}]}
+			]}`))
+		case "潜伏2009":
+			_, _ = w.Write([]byte(`{"success":true,"animes":[
+				{"animeId":50,"animeTitle":"潜伏(2009)【国产剧】from youku","episodes":[{"episodeId":5001,"episodeTitle":"第1集"}]}
+			]}`))
+		case "初恋2010":
+			_, _ = w.Write([]byte(`{"success":true,"animes":[
+				{"animeId":60,"animeTitle":"初恋2010花絮","episodes":[{"episodeId":6001,"episodeTitle":"第1集"}]}
+			]}`))
+		case "初恋":
+			_, _ = w.Write([]byte(`{"success":true,"animes":[
+				{"animeId":61,"animeTitle":"初恋(2010)【电影】from qq","episodes":[{"episodeId":6101,"episodeTitle":"正片"}]},
+				{"animeId":62,"animeTitle":"初恋(2010)【电视剧】from youku","episodes":[{"episodeId":6201,"episodeTitle":"第1集"}]}
+			]}`))
+		default:
+			_, _ = w.Write([]byte(`{"success":true,"animes":[]}`))
+		}
+	})
+	mux.HandleFunc("/secret-token/api/v2/comment/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1,"comments":[{"p":"1,1,16777215,u","m":"经典好剧"}]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	cfg := sniffCfg(srv)
+
+	// 1. 「神话2010」原词搜不到 -> 去尾年重搜「神话」并按 2010 精确过滤掉 2005 版，且将 国产剧/电视剧 识别为同作品镜像
+	res1 := FetchSniffedDanmaku(cfg, "神话2010", 1, false)
+	if res1.Status != networkOK || res1.AnimeID != 20 || len(res1.Items) != 1 {
+		t.Fatalf("神话2010 match failed: %+v queries=%v", res1, queries)
+	}
+
+	// 2. 「平凡的世界2015」自动去尾年重搜并命中
+	res2 := FetchSniffedDanmaku(cfg, "平凡的世界2015", 1, false)
+	if res2.Status != networkOK || res2.AnimeID != 30 || len(res2.Items) != 1 {
+		t.Fatalf("平凡的世界2015 match failed: %+v", res2)
+	}
+
+	// 3. 固有年份片名「唐探1900」第一轮直接命中，不触发降级重搜
+	queries = nil
+	res3 := FetchSniffedDanmaku(cfg, "唐探1900", 1, false)
+	if res3.Status != networkOK || res3.AnimeID != 40 || len(queries) != 1 || queries[0] != "唐探1900" {
+		t.Fatalf("唐探1900 should hit directly without fallback: res=%+v queries=%v", res3, queries)
+	}
+
+	// 4. 模糊上游首轮已返回目标作品时，先在本地候选集按去尾年重算命中，避免发起多余二次搜索
+	queries = nil
+	res4 := FetchSniffedDanmaku(cfg, "潜伏2009", 1, false)
+	if res4.Status != networkOK || res4.AnimeID != 50 || len(queries) != 1 || queries[0] != "潜伏2009" {
+		t.Fatalf("潜伏2009 should match within first-round candidates without second search: res=%+v queries=%v", res4, queries)
+	}
+
+	// 5. 首轮仅返回无关花絮、二次搜索命中同年多品类歧义时，应保留二次搜索的歧义候选列表供手动切换
+	queries = nil
+	res5 := FetchSniffedDanmaku(cfg, "初恋2010", 1, false)
+	if res5.Status != networkEmpty || !strings.Contains(res5.Reason, "多个同名候选") || len(res5.CandidateList) != 2 {
+		t.Fatalf("初恋2010 should preserve fallback ambiguity candidates: res=%+v queries=%v", res5, queries)
+	}
+}
+
+func TestFilterCandidatesByTotalEpisodes(t *testing.T) {
+	list := []DanmakuCandidate{
+		{AnimeID: 1, AnimeTitle: "仙逆(2023)【动漫】from 360", EpisodeCount: 129},
+		{AnimeID: 2, AnimeTitle: "仙逆 第一季(2023)【国漫】from tencent", EpisodeCount: 172},
+		{AnimeID: 3, AnimeTitle: "仙逆剧场版 弑仙之战(2026)", EpisodeCount: 1},
+		{AnimeID: 4, AnimeTitle: "仙逆合集篇(2025)", EpisodeCount: 12},
+		{AnimeID: 5, AnimeTitle: "仙逆速览版(2023)", EpisodeCount: 6},
+	}
+
+	// 172 集年番应过滤 1/6/12 集剧场版/速览版/合集篇，仅保留 129 与 172 集正片
+	gotSeries := filterCandidatesByTotalEpisodes(list, 172, 2, "")
+	if len(gotSeries) != 2 || gotSeries[0].AnimeID != 1 || gotSeries[1].AnimeID != 2 {
+		t.Fatalf("172-ep series filter mismatch: %+v", gotSeries)
+	}
+
+	// 1 集电影应过滤 6/12/129/172 集多集条目，仅保留 1 集电影
+	gotMovie := filterCandidatesByTotalEpisodes(list, 1, 0, "")
+	if len(gotMovie) != 1 || gotMovie[0].AnimeID != 3 {
+		t.Fatalf("1-ep movie filter mismatch: %+v", gotMovie)
+	}
+
+	// 全部不满足阈值时兜底保留原列表，避免面板空白
+	shortOnly := []DanmakuCandidate{{AnimeID: 4, AnimeTitle: "仙逆合集篇(2025)", EpisodeCount: 12}}
+	gotFallback := filterCandidatesByTotalEpisodes(shortOnly, 172, 0, "")
+	if len(gotFallback) != 1 {
+		t.Fatalf("expected fallback to keep original list when all filtered out, got %+v", gotFallback)
 	}
 }

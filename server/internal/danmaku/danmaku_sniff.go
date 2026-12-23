@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -78,11 +76,6 @@ type SniffResult = sniffResult
 
 // FetchSniffedDanmaku 从公开弹幕库嗅探对应剧集弹幕。useCache=false 时跳过读写缓存（后台测试用）。
 func FetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, useCache bool) SniffResult {
-	return fetchSniffedDanmaku(cfg, title, episode, useCache)
-}
-
-// fetchSniffedDanmaku 从公开弹幕库嗅探对应剧集弹幕。useCache=false 时跳过读写缓存（后台测试用）。
-func fetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, useCache bool) sniffResult {
 	return fetchSniffedDanmakuWithOptions(cfg, title, episode, danmakuSniffOptions{UseCache: useCache})
 }
 
@@ -99,13 +92,20 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 		)
 	}
 	hintCat := normalizeHintCategory(opts.Hint.Category)
-	if opts.Hint.Year > 0 || hintCat != "" {
-		return fmt.Sprintf("%s:Danmaku:v6:%s:%s:h:%d:%s:%d",
+	epShape := ""
+	if opts.Hint.TotalEpisodes == 1 {
+		epShape = "s"
+	} else if opts.Hint.TotalEpisodes > 1 {
+		epShape = "m"
+	}
+	if opts.Hint.Year > 0 || hintCat != "" || epShape != "" {
+		return fmt.Sprintf("%s:Danmaku:v6:%s:%s:h:%d:%s:%s:%d",
 			config.RedisKeyPrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
 			opts.Hint.Year,
 			url.QueryEscape(hintCat),
+			epShape,
 			episode,
 		)
 	}
@@ -261,99 +261,58 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 	}
 }
 
-func searchDandanplayEpisode(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int) (dandanMatch, error) {
-	return searchDandanplayEpisodeWithOptions(cfg, baseURL, title, targetEpisode, danmakuSniffOptions{})
-}
-
-func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int, opts danmakuSniffOptions) (dandanMatch, error) {
-	searchTitle := cleanSearchTitle(title)
-	if searchTitle == "" {
-		searchTitle = strings.TrimSpace(title)
-	}
-
-	var animes []dandanAnime
+func fetchDandanplaySearchAnimes(cfg model.DanmakuConfig, baseURL, searchTitle string, opts danmakuSniffOptions) ([]dandanAnime, error) {
 	searchCacheKey := fmt.Sprintf("%s:DanmakuSearch:v1:%s:%s", config.RedisKeyPrefix, url.QueryEscape(baseURL), url.QueryEscape(searchTitle))
 	if opts.UseCache && !opts.Refresh && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, searchCacheKey).Result(); err == nil && data != "" {
 			var cached []dandanAnime
 			if json.Unmarshal([]byte(data), &cached) == nil {
 				if cached == nil {
-					animes = []dandanAnime{}
-				} else {
-					animes = cached
+					return []dandanAnime{}, nil
 				}
+				return cached, nil
 			}
 		}
 	}
 
+	apiPath := "/api/v2/search/episodes"
+	apiURL := fmt.Sprintf("%s/search/episodes?anime=%s", baseURL, url.QueryEscape(searchTitle))
+	body, err := doDandanplayGET(opts.Ctx, cfg, apiURL, apiPath, danmakuSearchTimeout(cfg), fmt.Sprintf("请求弹幕搜索 title=%s", searchTitle))
+	if err != nil {
+		return nil, err
+	}
+
+	var res struct {
+		Success      bool          `json:"success"`
+		ErrorMessage string        `json:"errorMessage"`
+		Animes       []dandanAnime `json:"animes"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, &danmakuUpstreamError{reason: "弹幕接口返回的内容无法解析"}
+	}
+	if !res.Success && strings.TrimSpace(res.ErrorMessage) != "" {
+		return nil, &danmakuUpstreamError{reason: "弹幕接口报错：" + truncateRunes(res.ErrorMessage, 60)}
+	}
+	animes := res.Animes
 	if animes == nil {
-		searchCtx := opts.Ctx
-		if searchCtx == nil {
-			searchCtx = context.Background()
-		}
-		apiPath := "/api/v2/search/episodes"
-		apiURL := fmt.Sprintf("%s/search/episodes?anime=%s", baseURL, url.QueryEscape(searchTitle))
-		req, err := http.NewRequestWithContext(searchCtx, "GET", apiURL, nil)
-		if err != nil {
-			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口地址无效"}
-		}
-		req.Header.Set("User-Agent", "EcoHub-Client/3.0")
-		req.Header.Set("Accept", "application/json")
-		signDandanplayRequest(req, cfg.AppID, cfg.AppSecret, apiPath)
-
-		client, err := danmakuHTTPClient(danmakuSearchTimeout(cfg), apiURL)
-		if err != nil {
-			log.Printf("[Danmaku] 读取网络代理配置失败 err=%v", err)
-			return dandanMatch{}, errProxyConfig
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			log.Printf("[Danmaku] 请求弹幕搜索失败 title=%s err=%v", searchTitle, err)
-			return dandanMatch{}, requestFailure(err)
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			log.Printf("[Danmaku] 弹幕源返回状态码 status=%d (若使用官方接口请在后台配置 AppId 与 AppSecret，或使用自建免鉴权 danmu-api)", resp.StatusCode)
-			return dandanMatch{}, statusFailure(resp.StatusCode, strings.TrimSpace(cfg.ApiURL) == "")
-		}
-
-		body, err := readLimitedDanmakuBody(resp.Body)
-		if err != nil {
-			return dandanMatch{}, requestFailure(err)
-		}
-
-		var res struct {
-			Success      bool          `json:"success"`
-			ErrorMessage string        `json:"errorMessage"`
-			Animes       []dandanAnime `json:"animes"`
-		}
-		if err := json.Unmarshal(body, &res); err != nil {
-			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口返回的内容无法解析"}
-		}
-		if !res.Success && strings.TrimSpace(res.ErrorMessage) != "" {
-			return dandanMatch{}, &danmakuUpstreamError{reason: "弹幕接口报错：" + truncateRunes(res.ErrorMessage, 60)}
-		}
-		if res.Animes == nil {
-			animes = []dandanAnime{}
-		} else {
-			animes = res.Animes
-		}
-		if opts.UseCache && db.Rdb != nil {
-			if data, err := json.Marshal(animes); err == nil {
-				if len(animes) > 0 {
-					db.Rdb.Set(db.Cxt, searchCacheKey, string(data), searchPositiveCacheTTL)
-				} else {
-					db.Rdb.SetNX(db.Cxt, searchCacheKey, string(data), searchNegativeCacheTTL)
-				}
+		animes = []dandanAnime{}
+	}
+	if opts.UseCache && db.Rdb != nil {
+		if data, err := json.Marshal(animes); err == nil {
+			if len(animes) > 0 {
+				db.Rdb.Set(db.Cxt, searchCacheKey, string(data), searchPositiveCacheTTL)
+			} else {
+				db.Rdb.SetNX(db.Cxt, searchCacheKey, string(data), searchNegativeCacheTTL)
 			}
 		}
 	}
+	return animes, nil
+}
 
+func matchDandanplayAnimes(title string, targetEpisode int, animes []dandanAnime, opts danmakuSniffOptions) dandanMatch {
 	if len(animes) == 0 {
-		return dandanMatch{Candidates: []string{}}, nil
+		return dandanMatch{Candidates: []string{}}
 	}
-
 	candidates := make([]string, 0, min(len(animes), 20))
 	for i, anime := range animes {
 		if i >= 20 {
@@ -373,6 +332,53 @@ func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title 
 	}
 	match.Reason = reason
 	match.Candidates = candidates
+	return match
+}
+
+func searchDandanplayEpisodeWithOptions(cfg model.DanmakuConfig, baseURL, title string, targetEpisode int, opts danmakuSniffOptions) (dandanMatch, error) {
+	searchTitle := cleanSearchTitle(title)
+	if searchTitle == "" {
+		searchTitle = strings.TrimSpace(title)
+	}
+
+	animes, err := fetchDandanplaySearchAnimes(cfg, baseURL, searchTitle, opts)
+	if err != nil {
+		return dandanMatch{}, err
+	}
+	match := matchDandanplayAnimes(title, targetEpisode, animes, opts)
+	if match.EpisodeID > 0 || match.AnimeID > 0 || strings.Contains(match.Reason, "多个同名候选") {
+		return match, nil
+	}
+
+	// 采集站片名末尾紧贴 4 位发行年份（如「神话2010」）时，先在首轮已有候选集内按去尾年重算，未命中再发起去尾年二次搜索。
+	baseTitle, bareYear, hasBareYear := splitTrailingBareYear(title)
+	if !hasBareYear {
+		return match, nil
+	}
+	fallbackTitle := fmt.Sprintf("%s (%d)", baseTitle, bareYear)
+	if len(animes) > 0 {
+		retryMatch := matchDandanplayAnimes(fallbackTitle, targetEpisode, animes, opts)
+		if retryMatch.EpisodeID > 0 || retryMatch.AnimeID > 0 || strings.Contains(retryMatch.Reason, "多个同名候选") {
+			return retryMatch, nil
+		}
+	}
+	fallbackSearch := cleanSearchTitle(baseTitle)
+	if fallbackSearch == "" || fallbackSearch == searchTitle {
+		return match, nil
+	}
+	fallbackAnimes, err := fetchDandanplaySearchAnimes(cfg, baseURL, fallbackSearch, opts)
+	if err != nil {
+		if len(animes) > 0 {
+			return match, nil
+		}
+		return dandanMatch{}, err
+	}
+	if len(fallbackAnimes) > 0 {
+		fallbackMatch := matchDandanplayAnimes(fallbackTitle, targetEpisode, fallbackAnimes, opts)
+		if fallbackMatch.EpisodeID > 0 || fallbackMatch.AnimeID > 0 || strings.Contains(fallbackMatch.Reason, "多个同名候选") || len(animes) == 0 {
+			return fallbackMatch, nil
+		}
+	}
 	return match, nil
 }
 

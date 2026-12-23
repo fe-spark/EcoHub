@@ -58,7 +58,7 @@ func TestDanmakuFetch_UsesAdminProxyWhenModuleOn(t *testing.T) {
 
 	setupDanmakuProxyDB(t, &model.ProxyConfig{Enabled: true, ProxyURL: proxy.URL, Modules: model.ProxyModuleScope{Danmaku: true}})
 
-	got, err := searchDandanplayEpisode(model.DanmakuConfig{}, "http://danmaku.example.invalid/api/v2", "测试剧", 1)
+	got, err := searchDandanplayEpisodeWithOptions(model.DanmakuConfig{}, "http://danmaku.example.invalid/api/v2", "测试剧", 1, danmakuSniffOptions{})
 	if err != nil || got.EpisodeID != 4242 {
 		t.Fatalf("episode = %+v err=%v, want 4242", got, err)
 	}
@@ -124,7 +124,7 @@ func TestFetchSniffedDanmaku_AllowsPrivateRedirect(t *testing.T) {
 	}))
 	defer redir.Close()
 
-	res := fetchSniffedDanmaku(sniffCfg(redir), "测试动画", 1, false)
+	res := FetchSniffedDanmaku(sniffCfg(redir), "测试动画", 1, false)
 	if res.Status != networkOK || len(res.Items) != 1 {
 		t.Fatalf("status=%s count=%d reason=%q, want ok with 1 item", res.Status, len(res.Items), res.Reason)
 	}
@@ -149,7 +149,7 @@ func TestFetchSniffedDanmaku_AllowsPrivateRedirect(t *testing.T) {
 	}
 }
 
-// 后台「测试」走 fetchSniffedDanmaku(useCache=false)，同样经过后台代理。
+// 后台「测试」走 FetchSniffedDanmaku(useCache=false)，同样经过后台代理。
 func TestDanmakuAdminTestPath_UsesAdminProxy(t *testing.T) {
 	var (
 		mu   sync.Mutex
@@ -170,7 +170,7 @@ func TestDanmakuAdminTestPath_UsesAdminProxy(t *testing.T) {
 
 	setupDanmakuProxyDB(t, &model.ProxyConfig{Enabled: true, ProxyURL: proxy.URL, Modules: model.ProxyModuleScope{Danmaku: true}})
 	cfg := model.DanmakuConfig{Enabled: true, AutoSniff: true, ApiURL: "http://danmaku.example.invalid/api/v2"}
-	res := fetchSniffedDanmaku(cfg, "测试动画", 1, false)
+	res := FetchSniffedDanmaku(cfg, "测试动画", 1, false)
 	if res.Status != networkOK || len(res.Items) != 1 {
 		t.Fatalf("status=%s count=%d reason=%q", res.Status, len(res.Items), res.Reason)
 	}
@@ -190,7 +190,7 @@ func TestFetchSniffedDanmaku_ProxyConfigUnreadable(t *testing.T) {
 	hit := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = true }))
 	defer srv.Close()
-	res := fetchSniffedDanmaku(model.DanmakuConfig{Enabled: true, AutoSniff: true, ApiURL: srv.URL + "/api/v2"}, "测试动画", 1, false)
+	res := FetchSniffedDanmaku(model.DanmakuConfig{Enabled: true, AutoSniff: true, ApiURL: srv.URL + "/api/v2"}, "测试动画", 1, false)
 	if res.Status != networkError || res.Reason != "读取网络代理配置失败" || hit {
 		t.Fatalf("status=%s reason=%q hit=%v", res.Status, res.Reason, hit)
 	}

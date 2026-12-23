@@ -1,5 +1,9 @@
-const FONT_FAMILY = 'SimHei, "Microsoft JhengHei", Arial, Helvetica, sans-serif';
-const MAX_SPRITE_POOL = 80;
+const FONT_FAMILY = '"PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif';
+const MAX_SPRITE_POOL = 160;
+
+function danmakuCanvasFont(fontPx: number): string {
+  return `500 ${fontPx}px ${FONT_FAMILY}`;
+}
 
 export interface PaintedDanmakuSprite {
   canvas: HTMLCanvasElement;
@@ -18,11 +22,11 @@ export function measureDanmakuText(
   border?: boolean,
 ): { width: number; height: number } {
   if (!ctx) return { width: 0, height: 0 };
-  const font = `${fontPx}px ${FONT_FAMILY}`;
+  const font = danmakuCanvasFont(fontPx);
   if (ctx.font !== font) ctx.font = font;
   return {
     width: Math.ceil(ctx.measureText(text).width) + (border ? 2 : 0),
-    height: Math.ceil(fontPx * 1.125),
+    height: Math.ceil(fontPx * 1.15),
   };
 }
 
@@ -40,7 +44,8 @@ export class DanmakuSpritePool {
     border?: boolean;
   }): PaintedDanmakuSprite {
     const { text, color, fontPx, boxW, boxH, dpr, border } = params;
-    const pad = Math.ceil(Math.max(2, fontPx * 0.12)) + (border ? 2 : 0);
+    const strokeWidth = Math.max(1.5, Math.min(2.5, Math.round(fontPx * 0.085 * 2) / 2));
+    const pad = Math.ceil(strokeWidth / 2) + 3 + (border ? 2 : 0);
     const spriteW = Math.ceil(boxW + pad * 2);
     const spriteH = Math.ceil(boxH + pad * 2);
     const pxW = Math.max(1, Math.ceil(spriteW * dpr));
@@ -67,21 +72,28 @@ export class DanmakuSpritePool {
     if (sctx) {
       sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (border) {
-        sctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+        sctx.fillStyle = "rgba(0, 0, 0, 0.45)";
         sctx.fillRect(1, 1, spriteW - 2, spriteH - 2);
         sctx.strokeStyle = color;
         sctx.lineWidth = 1;
         sctx.strokeRect(1.5, 1.5, spriteW - 3, spriteH - 3);
       }
-      sctx.font = `${fontPx}px ${FONT_FAMILY}`;
+      sctx.font = danmakuCanvasFont(fontPx);
       sctx.textBaseline = "middle";
       sctx.lineJoin = "round";
       sctx.miterLimit = 2;
-      sctx.lineWidth = Math.max(2, Math.round(fontPx * 0.1));
-      sctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+      sctx.lineWidth = strokeWidth;
+      sctx.strokeStyle = "rgba(0, 0, 0, 0.72)";
+      sctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+      sctx.shadowBlur = 2;
+      sctx.shadowOffsetX = 0;
+      sctx.shadowOffsetY = 1;
       const textX = pad + (border ? 1 : 0);
       const textY = pad + boxH / 2;
       sctx.strokeText(text, textX, textY);
+      sctx.shadowColor = "transparent";
+      sctx.shadowBlur = 0;
+      sctx.shadowOffsetY = 0;
       sctx.fillStyle = color;
       sctx.fillText(text, textX, textY);
     }

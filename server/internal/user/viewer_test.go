@@ -125,28 +125,21 @@ func TestCleanupViewerInvites(t *testing.T) {
 	}
 }
 
-func TestWatchProgressRejectsStaleReportsAcrossDevices(t *testing.T) {
+func TestWatchProgressUpsertsLatestAndIsolatesUsers(t *testing.T) {
 	conn := setupUserHandlerTestDB(t)
 	if err := conn.AutoMigrate(&model.WatchProgress{}); err != nil {
 		t.Fatal(err)
 	}
 	a := model.WatchProgress{UserID: 1, Mid: 20, Revision: "a", CurrentTime: 10}
-	if err := updateWatchProgress(conn, &a, ""); err != nil {
+	if err := upsertWatchProgress(conn, &a); err != nil {
 		t.Fatal(err)
 	}
 	b := model.WatchProgress{UserID: 1, Mid: 20, Revision: "b", CurrentTime: 70}
-	if err := updateWatchProgress(conn, &b, "a"); err != nil {
+	if err := upsertWatchProgress(conn, &b); err != nil {
 		t.Fatal(err)
 	}
-	a.CurrentTime = 20
-	if err := updateWatchProgress(conn, &a, "a"); !errors.Is(err, errProgressConflict) {
-		t.Fatalf("stale update = %v", err)
-	}
-	if err := updateWatchProgress(conn, &a, ""); !errors.Is(err, errProgressConflict) {
-		t.Fatalf("late first update = %v", err)
-	}
 	c := model.WatchProgress{UserID: 2, Mid: 20, Revision: "c", CurrentTime: 4}
-	if err := updateWatchProgress(conn, &c, ""); err != nil {
+	if err := upsertWatchProgress(conn, &c); err != nil {
 		t.Fatal(err)
 	}
 	var stored model.WatchProgress
@@ -155,5 +148,12 @@ func TestWatchProgressRejectsStaleReportsAcrossDevices(t *testing.T) {
 	}
 	if stored.Revision != "b" || stored.CurrentTime != 70 {
 		t.Fatalf("stored progress = %+v", stored)
+	}
+	var other model.WatchProgress
+	if err := conn.Where("user_id = ? AND mid = ?", 2, 20).First(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	if other.Revision != "c" || other.CurrentTime != 4 {
+		t.Fatalf("other user progress = %+v", other)
 	}
 }

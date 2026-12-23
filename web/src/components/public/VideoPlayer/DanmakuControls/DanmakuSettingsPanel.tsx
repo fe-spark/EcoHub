@@ -3,9 +3,9 @@
 import React, { useRef } from "react";
 import { createPortal } from "react-dom";
 import { CloseOutlined } from "@ant-design/icons";
-import type { DanmakuMode } from "../danmakuEngine";
-import type { Size } from "../danmakuLayout";
-import type { DanmakuSettings, ResolvedDanmakuSettings } from "../danmakuSettings";
+import type { DanmakuMode } from "../danmaku/engine";
+import type { Size } from "../danmaku/layout";
+import type { DanmakuSettings, ResolvedDanmakuSettings } from "../danmaku/config";
 import { usePlayerPopover } from "../usePlayerPopover";
 import styles from "./index.module.less";
 

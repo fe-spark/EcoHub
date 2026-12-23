@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"server/internal/utils"
@@ -130,6 +131,50 @@ func cleanSearchTitle(title string) string {
 		return strings.TrimSpace(title)
 	}
 	return s
+}
+
+// splitTrailingBareYear 拆出紧贴片名末尾的 4 位发行年份（如「神话2010」「平凡的世界2015」）。
+// 仅在原片名不含括号年份、年份处于合理发行区间且剥离后正文非空时生效，避免误伤「2012」「银翼杀手2049」等固有数字片名。
+func splitTrailingBareYear(raw string) (string, int, bool) {
+	info := parseDanmakuTitle(raw)
+	if info.Year > 0 {
+		return "", 0, false
+	}
+	norm := normalizeDanmakuText(raw)
+	if norm == "" {
+		return "", 0, false
+	}
+	cur, editions := peelTrailingDecorations(norm, &danmakuTitleInfo{})
+	if cur == "" {
+		return "", 0, false
+	}
+	runes := []rune(strings.TrimRight(cur, ".!?！。？…~～"))
+	if len(runes) < 5 {
+		return "", 0, false
+	}
+	tail := runes[len(runes)-4:]
+	for _, r := range tail {
+		if !isASCIIDigit(r) {
+			return "", 0, false
+		}
+	}
+	headRunes := runes[:len(runes)-4]
+	if isASCIIDigit(headRunes[len(headRunes)-1]) {
+		return "", 0, false
+	}
+	year, err := strconv.Atoi(string(tail))
+	maxYear := time.Now().Year() + 1
+	if err != nil || year < 1900 || year > maxYear {
+		return "", 0, false
+	}
+	base := strings.TrimSpace(strings.TrimRight(string(headRunes), titleSeparators))
+	if base == "" {
+		return "", 0, false
+	}
+	if len(editions) > 0 {
+		base = joinEditions(base, editions)
+	}
+	return base, year, true
 }
 
 func cacheTitleKey(title string) string {

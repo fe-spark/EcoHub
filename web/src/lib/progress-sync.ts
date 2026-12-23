@@ -1,11 +1,11 @@
-import { accountRequest, AccountRequestError, type CloudHistoryItem } from "./account-api";
+import { accountRequest, AccountRequestError } from "./account-api";
 import { readProgressDraft, removeProgressDraft, writeProgressDraft, type Position } from "./cloud-progress-draft";
-export const SYNC_INTERVAL_MS = 30000;
-type SyncPhase = "ready" | "writing" | "reviewing" | "review-pending" | "stopped";
 
-export type SyncIssue =
-  | { kind: "retrying" | "session" | "forbidden" }
-  | { kind: "conflict"; remote: CloudHistoryItem | null };
+export const SYNC_INTERVAL_MS = 30000;
+const MAX_RETRY_DELAY_MS = 60000;
+type SyncPhase = "ready" | "writing" | "stopped";
+
+export type SyncIssue = { kind: "retrying" | "session" | "forbidden" };
 
 export function createProgressSync(
   accountID: number | undefined,
@@ -17,7 +17,7 @@ export function createProgressSync(
     accountID,
     mid,
     draftKey: `ecohub:watch-draft:${accountID ?? ""}`,
-    revision: initialRevision,
+    revision: initialRevision ?? "",
     latest: null as Position | null,
     phase: "ready" as SyncPhase,
     attemptedAt: 0,
@@ -25,6 +25,7 @@ export function createProgressSync(
     last: null as Position | null,
     saved: null as Position | null,
     queued: false,
+    failCount: 0,
     retryAt: 0,
     retryDelay: SYNC_INTERVAL_MS,
   };
@@ -47,29 +48,15 @@ export function createProgressSync(
       return;
     }
     if (!force && Date.now() < state.retryAt) {
-      if (state.latest && state.revision !== undefined) preserveDraft(state.latest, state.revision);
+      if (state.latest) preserveDraft(state.latest, state.revision);
       return;
     }
-    if (!state.accountID || !state.latest || (state.phase !== "ready" && state.phase !== "review-pending")) return;
+    if (!state.accountID || !state.latest || state.phase !== "ready") return;
     const account = { id: state.accountID };
     const film = encodeURIComponent(state.mid);
-    const readLatest = async (hadConflict: boolean) => {
-      const [remote] = await accountRequest<CloudHistoryItem[]>(account, `/history?mid=${film}`);
-      if (hadConflict || remote) {
-        state.phase = "stopped";
-        state.latest = null;
-        discardDraft();
-        report({ kind: "conflict", remote: remote ?? null });
-      } else {
-        state.revision = "";
-      }
-    };
-    const hadConflict = state.phase === "review-pending";
-    state.phase = hadConflict ? "reviewing" : "writing";
+    state.phase = "writing";
     state.attemptedAt = Date.now();
     try {
-      if (hadConflict || state.revision === undefined) await readLatest(hadConflict);
-      if (!state.latest || state.revision === undefined) return;
       const item = state.latest;
       state.latest = null;
       preserveDraft(item, state.revision);
@@ -78,23 +65,19 @@ export function createProgressSync(
         const data = await accountRequest<{ revision: string }>(account, `/history/${film}`, {
           method: "PUT",
           keepalive: true,
-          body: JSON.stringify({
-            baseRevision: state.revision,
-            ...item,
-          }),
+          body: JSON.stringify(item),
         });
-        state.revision = data.revision;
+        state.revision = data.revision ?? state.revision;
         state.saved = item;
+        state.failCount = 0;
         state.retryAt = 0;
         state.retryDelay = SYNC_INTERVAL_MS;
         if (writtenAt === state.storedAt) discardDraft();
-        else if (state.latest) preserveDraft(state.latest, data.revision);
+        else if (state.latest) preserveDraft(state.latest, state.revision);
         report(null);
       } catch (err) {
         state.latest ??= item;
-        if (!(err instanceof AccountRequestError) || err.status !== 409 || err.recovery) throw err;
-        state.phase = "reviewing";
-        await readLatest(true);
+        throw err;
       }
     } catch (err) {
       const kind =
@@ -103,15 +86,17 @@ export function createProgressSync(
           : err instanceof AccountRequestError && err.status === 403
             ? "forbidden"
             : "retrying";
-      if (kind !== "retrying") state.phase = "stopped";
-      else {
+      if (kind !== "retrying") {
+        state.phase = "stopped";
+        report({ kind });
+      } else {
+        state.failCount += 1;
         state.retryAt = Date.now() + state.retryDelay;
-        state.retryDelay = Math.min(300000, state.retryDelay * 2);
-        if (state.latest && state.revision !== undefined) preserveDraft(state.latest, state.revision);
+        state.retryDelay = Math.min(MAX_RETRY_DELAY_MS, state.retryDelay * 2);
+        if (state.latest) preserveDraft(state.latest, state.revision);
+        if (state.failCount >= 2) report({ kind });
       }
-      report({ kind });
     } finally {
-      if (state.phase === "reviewing") state.phase = "review-pending";
       if (state.phase === "writing") state.phase = "ready";
       if (state.queued) {
         state.queued = false;
@@ -137,8 +122,9 @@ export function createProgressSync(
   }
 
   function leave() {
-    if (state.phase !== "stopped" && state.latest && state.revision !== undefined)
+    if (state.phase !== "stopped" && state.latest) {
       preserveDraft(state.latest, state.revision);
+    }
     void flush(true);
   }
 
@@ -167,7 +153,7 @@ export function createProgressSync(
     if (prev && !changed && prev.currentTime === currentTime && prev.duration === duration) return;
     state.last = state.latest = { sourceId, episodeIndex, episode, currentTime, duration };
     if (changed) {
-      if (state.revision !== undefined) preserveDraft(state.latest, state.revision);
+      preserveDraft(state.latest, state.revision);
       void flush(true);
       return;
     }

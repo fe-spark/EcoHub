@@ -39,6 +39,7 @@ type Event struct {
 	ResourceTitle   string    `json:"resourceTitle,omitempty"`
 	ResourcePoster  string    `json:"resourcePoster,omitempty"`
 	ResourceCat     string    `json:"resourceCat,omitempty"`
+	ResourceRootCat string    `json:"resourceRootCat,omitempty"`
 	ResourceHref    string    `json:"resourceHref,omitempty"`
 	Page            string    `json:"page,omitempty"`
 	PageTitle       string    `json:"pageTitle,omitempty"`
@@ -62,9 +63,10 @@ type TrackViewPayload struct {
 	Action         string `json:"action"`
 	Resource       string `json:"resource"`
 	ResourceTitle  string `json:"resource_title"`
-	ResourcePoster string `json:"resource_poster"`
-	ResourceCat    string `json:"resource_cat"`
-	Source         string `json:"source"`
+	ResourcePoster  string `json:"resource_poster"`
+	ResourceCat     string `json:"resource_cat"`
+	ResourceRootCat string `json:"resource_root_cat"`
+	Source          string `json:"source"`
 	CollectSource  string `json:"collect_source"`
 	Path           string `json:"path"`
 	Page           string `json:"page"`

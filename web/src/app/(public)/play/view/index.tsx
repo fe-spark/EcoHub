@@ -52,7 +52,7 @@ export default function PlayPageView({
   const { navigate } = useContentNavigate();
   const { message } = useAppMessage();
   const account = useViewerAccount();
-  const { save: saveCloudProgress, issue: syncIssue, useCloudRecord, resumePosition, restoring } =
+  const { save: saveCloudProgress, retry: retryCloudProgress, issue: syncIssue, resumePosition, restoring } =
     useCloudProgress(filmId, historyRevision, resumeFromLatest);
   const initialPlaybackState = buildInitialPlaybackState(data, initialTime);
 
@@ -151,6 +151,7 @@ export default function PlayPageView({
         resource_title: currentFilm.name || "",
         resource_poster: currentFilm.picture || "",
         resource_cat: resolvedCategory,
+        resource_root_cat: data?.breadcrumb?.rootName || "",
         page_title: currentFilm.name || "",
         path: buildPlayPath(String(filmId), playingSourceId, epIdx),
       });
@@ -367,10 +368,13 @@ export default function PlayPageView({
       {/* 首屏核心剧场区：左播放器 + 右选集 */}
       <div className={`${styles.mainContent} ${theaterMode ? styles.theaterLayout : ""}`}>
         <div className={styles.leftColumn}>
-          {syncIssue?.kind === "conflict" && <Alert type="info" showIcon
-            title={syncIssue.remote ? "其他设备已更新进度" : "记录已在其他设备移除"}
-            action={<Button size="small" onClick={useCloudRecord}>{syncIssue.remote ? "继续观看" : "观看历史"}</Button>} />}
-          {syncIssue?.kind === "retrying" && <Alert type="info" title="观看进度未同步" />}
+          {syncIssue?.kind === "retrying" && (
+            <Alert
+              type="info"
+              title="观看进度未同步"
+              action={<Button size="small" onClick={retryCloudProgress}>重试</Button>}
+            />
+          )}
           {syncIssue?.kind === "session" && <Alert type="warning" title="登录状态已变化" />}
           {syncIssue?.kind === "forbidden" && <Alert type="warning" title="无法同步观看进度" />}
           <div
@@ -403,6 +407,7 @@ export default function PlayPageView({
                   filmId={currentFilm?.id}
                   filmTitle={currentFilm?.name}
                   episode={typeof current.index === "number" ? current.index + 1 : 1}
+                  totalEpisodes={playingSource?.linkList?.length || 0}
                   initialTime={playInitialTime}
                   autoplay={autoplay}
                   onEnded={() => autoplay && handlePlayNext()}

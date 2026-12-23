@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DanmakuCanvasEngine } from "./danmakuEngine";
+import { DanmakuCanvasEngine } from "./engine";
 import {
   collectWindowDanmakus,
   createActiveDanmaku,
   pickStalledRefillCandidate,
-} from "./danmakuQueue";
-import { DanmakuSpritePool } from "./danmakuSprite";
+} from "./queue";
+import { DanmakuSpritePool } from "./sprite";
 
 function withMockDom<T>(fn: (env: {
   rafQueue: Map<number, FrameRequestCallback>;
   advanceTime: (ms: number) => void;
   cancelCount: () => number;
   clearRectCalls: Array<{ w: number; h: number }>;
-  containerReadCount: () => number;
   paintedCount: () => number;
 }) => T): T {
   const prevDoc = globalThis.document;
@@ -25,7 +24,6 @@ function withMockDom<T>(fn: (env: {
 
   let nextId = 1;
   let cancels = 0;
-  let containerReads = 0;
   let paints = 0;
   const rafQueue = new Map<number, FrameRequestCallback>();
   const clearRectCalls: Array<{ w: number; h: number }> = [];
@@ -77,20 +75,6 @@ function withMockDom<T>(fn: (env: {
     };
   };
 
-  const container = {
-    style: { contain: "" },
-    textContent: "",
-    appendChild() {},
-    get clientWidth() {
-      containerReads += 1;
-      return 960;
-    },
-    get clientHeight() {
-      containerReads += 1;
-      return 540;
-    },
-  };
-
   (globalThis as unknown as { document: unknown }).document = {
     createElement: (tag: string) => (tag === "canvas" ? makeCanvas() : {}),
   };
@@ -114,14 +98,12 @@ function withMockDom<T>(fn: (env: {
       },
       cancelCount: () => cancels,
       clearRectCalls,
-      containerReadCount: () => containerReads,
       paintedCount: () => paints,
     });
   } finally {
     globalThis.performance.now = prevPerfNow;
     (globalThis as unknown as { document: unknown }).document = prevDoc;
     (globalThis as unknown as { window: unknown }).window = prevWin;
-    void container;
   }
 }
 
@@ -155,22 +137,12 @@ test("DanmakuSpritePool 复用更大离屏画布时清空整张画布避免边�
 });
 
 test("DanmakuCanvasEngine 在关闭弹幕时不调度 rAF，空白时不重复 clearRect 且帧内不轮询 DOM 尺寸", () => {
-  withMockDom(({ rafQueue, clearRectCalls, containerReadCount }) => {
-    const container = {
+  withMockDom(({ rafQueue, clearRectCalls }) => {
+    let reads = 0;
+    const trackedContainer = {
       style: { contain: "" },
       textContent: "",
       appendChild() {},
-      get clientWidth() {
-        return 960;
-      },
-      get clientHeight() {
-        return 540;
-      },
-    } as unknown as HTMLElement;
-
-    let reads = 0;
-    const trackedContainer = {
-      ...container,
       get clientWidth() {
         reads += 1;
         return 960;
@@ -205,7 +177,6 @@ test("DanmakuCanvasEngine 在关闭弹幕时不调度 rAF，空白时不重复 c
     assert.equal(rafQueue.size, 1, "开启弹幕后应恢复 requestAnimationFrame 调度");
     const readsAfterInit = reads;
 
-    // 连续触发 3 帧空帧（无弹幕），不应再触发 container.clientWidth/Height 读取，也不应重复 clearRect
     for (let i = 0; i < 3; i++) {
       const entry = rafQueue.entries().next().value;
       assert.ok(entry);
@@ -216,11 +187,10 @@ test("DanmakuCanvasEngine 在关闭弹幕时不调度 rAF，空白时不重复 c
     assert.equal(clearRectCalls.length, 0, "空画布帧不应反复执行 clearRect");
 
     engine.destroy();
-    void containerReadCount;
   });
 });
 
-test("被屏蔽的弹幕模式不会触发光栅化也不会抢占可见滚动弹幕的景深配额", () => {
+test("被屏蔽的弹幕模式不会触发光栅化也不会抢占可见滚动弹幕的同屏配额", () => {
   withMockDom(({ rafQueue, paintedCount }) => {
     const container = {
       style: { contain: "" },
@@ -244,18 +214,18 @@ test("被屏蔽的弹幕模式不会触发光栅化也不会抢占可见滚动�
         fontSize: 25,
         speed: 5,
         margin: [10, "50%"],
-        modes: [0], // 仅允许滚动弹幕，屏蔽顶部/底部
+        modes: [0],
         antiOverlap: false,
         synchronousPlayback: true,
       },
     });
 
     engine.setDanmakus([
-      { text: "顶部屏蔽1", time: 5, color: "#fe0302", mode: 1, fontScale: 1.2 },
-      { text: "顶部屏蔽2", time: 5, color: "#fe0302", mode: 1, fontScale: 1.2 },
-      { text: "底部屏蔽3", time: 5, color: "#fe0302", mode: 2, fontScale: 1.2 },
-      { text: "底部屏蔽4", time: 5, color: "#fe0302", mode: 2, fontScale: 1.2 },
-      { text: "可见滚动", time: 5, color: "#ffffff", mode: 0, fontScale: 1.2 },
+      { text: "顶部屏蔽1", time: 5, color: "#fe0302", mode: 1 },
+      { text: "顶部屏蔽2", time: 5, color: "#fe0302", mode: 1 },
+      { text: "底部屏蔽3", time: 5, color: "#fe0302", mode: 2 },
+      { text: "底部屏蔽4", time: 5, color: "#fe0302", mode: 2 },
+      { text: "可见滚动", time: 5, color: "#ffffff", mode: 0 },
     ]);
     engine.start();
 
@@ -264,7 +234,6 @@ test("被屏蔽的弹幕模式不会触发光栅化也不会抢占可见滚动�
     rafQueue.delete(first[0]);
     first[1](100);
 
-    // 仅“可见滚动”1 条被光栅化，4 条被屏蔽模式的彩色大字弹幕不光栅化且不抢占配额
     assert.equal(paintedCount(), 1);
     engine.destroy();
   });
@@ -309,7 +278,6 @@ test("视频暂停/缓冲导致时间轴停滞时，持续补发同时刻附近�
     ]);
     engine.start();
 
-    // 模拟时间停在 100s 持续 ~1.5 秒（每帧推进 50ms -> 30 帧）
     for (let i = 0; i < 30; i++) {
       advanceTime(50);
       const next = rafQueue.entries().next().value;
@@ -318,10 +286,8 @@ test("视频暂停/缓冲导致时间轴停滞时，持续补发同时刻附近�
       next[1](1000 + (i + 1) * 50);
     }
 
-    // 不仅首帧的“同时刻”1 条被绘制，停滞超过 0.6s 后也补发了 98/99 附近的弹幕
     assert.ok(paintedCount() >= 3, `期望停滞后持续补发，实际光栅化次数 ${paintedCount()}`);
 
-    // 恢复播放推进到 103s 时，“后续未来”仍未提前消耗，可正常按时间点出现
     const beforeResume = paintedCount();
     videoTime = 103;
     advanceTime(50);
@@ -341,34 +307,35 @@ test("高倍速或跳帧导致时间步进超过 0.22s 时，collectWindowDanmak
     createActiveDanmaku({ text: "B", time: 10.14, color: "#ffffff", mode: 0 }, 0)!,
     createActiveDanmaku({ text: "C", time: 10.35, color: "#ffffff", mode: 0 }, 0)!,
   ];
-  // 模拟上一帧停在 10.00（A 已发射），下一帧在 3x 倍速抖动下直接跳到 10.30
   waitList[0].$state = "emit";
   const picked = collectWindowDanmakus(waitList, [], 10.3, 10.0).map((d) => d.text);
   assert.deepEqual(picked, ["B", "C"]);
 });
 
-test("pickStalledRefillCandidate 跳过配额已满的景深层，优先补入仍有空位的图层", () => {
-  const mk = (text: string, time: number, fontScale: number) =>
-    createActiveDanmaku({ text, time, color: "#ffffff", mode: 0, fontScale }, 0)!;
-  const waitList = [
-    mk("大字1", 99, 1.2),
-    mk("大字2", 99.5, 1.2),
-    mk("小字1", 100, 0.88),
-  ];
-  const emitList = [mk("在屏大字1", 98, 1.2), mk("在屏大字2", 98.5, 1.2)];
-  emitList[0].$layer = 3;
-  emitList[1].$layer = 3;
+test("pickStalledRefillCandidate 在达到同屏上限时停止补发", () => {
+  const mk = (text: string, time: number) =>
+    createActiveDanmaku({ text, time, color: "#ffffff", mode: 0 }, 0)!;
+  const waitList = [mk("待补1", 99), mk("待补2", 100)];
+  const emitList = [mk("在屏1", 98), mk("在屏2", 98.5)];
 
-  // layer 3 配额已满（2/2），游标从 0 开始也应跳过两条大字直接命中 layer 0 的“小字1”
-  const res = pickStalledRefillCandidate({
+  const blocked = pickStalledRefillCandidate({
     waitList,
     emitList,
     currentTime: 100,
     cursor: 0,
     enabledModes: [0],
-    layerCounts: [0, 0, 0, 2],
-    layerCaps: [10, 8, 4, 2],
+    maxVisible: 2,
   });
-  assert.ok(res);
-  assert.equal(res.item.text, "小字1");
+  assert.equal(blocked, null);
+
+  const allowed = pickStalledRefillCandidate({
+    waitList,
+    emitList,
+    currentTime: 100,
+    cursor: 0,
+    enabledModes: [0],
+    maxVisible: 10,
+  });
+  assert.ok(allowed);
+  assert.equal(allowed.item.text, "待补1");
 });

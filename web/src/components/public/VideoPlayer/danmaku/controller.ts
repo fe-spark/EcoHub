@@ -1,20 +1,20 @@
 import type Artplayer from "artplayer";
 import { ApiGet, ApiPost } from "@/lib/client-api";
-import { DanmakuCanvasEngine, type DanmakuMode } from "./danmakuEngine";
+import { DanmakuCanvasEngine, type DanmakuMode } from "./engine";
 import {
   DEFAULT_FONT_SIZE,
   DEFAULT_MARGIN,
   effectiveFontSize,
   toDanmakuPlayItems,
   type DanmakuBase,
-} from "./danmakuLayout";
-import { loadDanmakuSelection } from "./danmakuSelection";
+} from "./layout";
 import {
+  loadDanmakuSelection,
   resolveDanmakuSettings,
   saveDanmakuSettings,
   type DanmakuSettings,
   type ResolvedDanmakuSettings,
-} from "./danmakuSettings";
+} from "./config";
 import {
   DANMAKU_LOADING_STATUS,
   danmakuLoadedStatus,
@@ -22,13 +22,14 @@ import {
   type DanmakuAnimeRef,
   type DanmakuMeta,
   type DanmakuStatus,
-} from "./danmakuStatus";
-import { currentPlayerWidthClass } from "./playerLayout";
+} from "./status";
+import { currentPlayerWidthClass } from "../playerLayout";
 
 export interface DanmakuFilmMeta {
   filmId?: string | number;
   filmTitle?: string;
   episode?: number;
+  totalEpisodes?: number;
 }
 
 export interface DanmakuControllerState {
@@ -124,7 +125,6 @@ export function createDanmakuController(opts: CreateDanmakuControllerOptions): D
   const onSeeking = () => engine.reset();
   const onResize = () => syncLayout();
 
-  // 视频暂停、缓冲、加载期间均不停止弹幕渲染循环，仅在用户拖动进度条时重置时间轴快照
   art.on("video:seeking", onSeeking);
   for (const ev of ["ready", "resize", "fullscreen", "fullscreenWeb"]) {
     art.on(ev, onResize);
@@ -195,6 +195,9 @@ export function createDanmakuController(opts: CreateDanmakuControllerOptions): D
           episode: meta.episode || 1,
           title: meta.filmTitle || "",
         };
+        if (meta.totalEpisodes && meta.totalEpisodes > 0) {
+          params.totalEpisodes = meta.totalEpisodes;
+        }
         if (selection?.animeId) params.animeId = selection.animeId;
         if (selection?.animeTitle) params.animeTitle = selection.animeTitle;
         if (refresh) params.refresh = 1;
@@ -332,7 +335,6 @@ export function createDanmakuController(opts: CreateDanmakuControllerOptions): D
     engine.destroy();
   };
 
-  // 立即初始化一次 UI 状态并开始首轮拉取
   onStateChange(state);
   void load();
 

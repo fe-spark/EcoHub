@@ -6,14 +6,19 @@ import { Button, Result } from "antd";
 import { CloseCircleFilled, ReloadOutlined } from "@ant-design/icons";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { bindMiniPlayer, bindPlayerWidthClass, type PlayerWidthClass } from "./playerLayout";
-import { type DanmakuCandidate } from "./danmakuStatus";
+import { type DanmakuCandidate } from "./danmaku/status";
 import {
   createDanmakuController,
   type DanmakuController,
   type DanmakuControllerState,
-} from "./danmakuController";
-import { clearDanmakuSelection, loadDanmakuSelection, saveDanmakuSelection } from "./danmakuSelection";
-import { resolveDanmakuSettings, type DanmakuSettings } from "./danmakuSettings";
+} from "./danmaku/controller";
+import {
+  clearDanmakuSelection,
+  loadDanmakuSelection,
+  resolveDanmakuSettings,
+  saveDanmakuSelection,
+  type DanmakuSettings,
+} from "./danmaku/config";
 import DanmakuControls, { type DanmakuPopoverKind } from "./DanmakuControls";
 import DanmakuCandidatePanel from "./DanmakuCandidatePanel";
 import { readAdFilterEnabled } from "@/lib/playAdFilterSettings";
@@ -28,6 +33,7 @@ interface VideoPlayerProps {
   filmId?: string | number;
   filmTitle?: string;
   episode?: number;
+  totalEpisodes?: number;
   poster?: string;
   autoplay?: boolean;
   initialTime?: number;
@@ -59,6 +65,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   filmId,
   filmTitle,
   episode = 1,
+  totalEpisodes = 0,
   poster,
   autoplay = true,
   initialTime = 0,
@@ -74,10 +81,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const hasManagedHistory = filmId != null && filmId !== "";
   const danmakuEnabled = !isLive && Boolean(siteConfig?.danmaku?.enabled);
   const autoSniffEnabled = danmakuEnabled && Boolean(siteConfig?.danmaku?.autoSniff);
-  const danmakuMetaRef = useRef({ filmId, filmTitle, episode });
+  const danmakuMetaRef = useRef({ filmId, filmTitle, episode, totalEpisodes });
   useEffect(() => {
-    danmakuMetaRef.current = { filmId, filmTitle, episode };
-  }, [filmId, filmTitle, episode]);
+    danmakuMetaRef.current = { filmId, filmTitle, episode, totalEpisodes };
+  }, [filmId, filmTitle, episode, totalEpisodes]);
 
   const artRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<Artplayer | null>(null);
@@ -425,6 +432,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
           loading={danmakuState.loading}
           loadingTarget={danmakuState.loadingTarget}
           episode={episode}
+          totalEpisodes={totalEpisodes}
           meta={danmakuState.meta}
           hasManualSelection={danmakuState.hasManualSelection}
           container={playerRoot}

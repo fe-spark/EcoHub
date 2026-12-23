@@ -9,9 +9,7 @@ import (
 var (
 	epNumRe        = regexp.MustCompile(`\d{1,4}`)
 	explicitEnEpRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:ep?|episode)\s*0*([0-9]{1,4})(?:$|[^a-z0-9])`)
-	previewEpRe    = regexp.MustCompile(`(?i)(?:^|[\s_\-【\[(\d集话期回])(?:pv|trailer|预告片?|花絮|片花|先导片?|彩蛋|幕后)(?:$|[\s_\-0-9】\]):：])`)
-	nonMainEpRe    = regexp.MustCompile(`(?i)(?:^|[\s_\-【\[(\d集话期回])(?:sp|ova|oad|番外)(?:$|[\s_\-0-9】\]):：])`)
-	extraMarkRe    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:sp|ova|oad)(?:[^a-z0-9]|$)|预告|花絮|片花|先导片|彩蛋|幕后|番外|特别篇`)
+	nonMainEpRe    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:pv|trailer|sp|ova|oad)(?:$|[^a-z])|预告片?|花絮|片花|先导片?|彩蛋|幕后|番外|特别篇`)
 	epNoiseStripRe = regexp.MustCompile(`(?i)(?:[\[【(]\s*(?:19|20)\d{2}\s*[\]】)]|\b(?:2160|1080|720|480)[pi]?\b|\b[48]k\b|[hx]26[45])`)
 )
 
@@ -43,18 +41,12 @@ func findEpisodeInAnime(anime dandanAnime, targetEpisode int) (dandanEpisode, bo
 
 func isNonFeatureEpisode(raw string) bool {
 	norm := normalizeDanmakuText(raw)
-	if norm == "" {
-		return false
-	}
-	return previewEpRe.MatchString(norm) || nonMainEpRe.MatchString(norm)
+	return norm != "" && nonMainEpRe.MatchString(norm)
 }
 
 func parseEpisodeNumber(raw string) int {
 	norm := normalizeDanmakuText(raw)
-	if norm == "" {
-		return 0
-	}
-	if extraMarkRe.MatchString(norm) || previewEpRe.MatchString(norm) || nonMainEpRe.MatchString(norm) {
+	if norm == "" || nonMainEpRe.MatchString(norm) {
 		return 0
 	}
 	// 「第」+ 数字 + 集/话/期/回。数字解析复用续作编号的同一套，中文数字不必另写一张表。

@@ -11,7 +11,7 @@ var (
 	trailingBracketSourceRe = regexp.MustCompile(`(?i)([\])】])\s*(?:from|来源[:：]?)\s*([a-z0-9_\-\x{4e00}-\x{9fa5}]+)\s*$`)
 	trailingKnownSourceRe   = regexp.MustCompile(`(?i)[\s\-_·]+(?:来源[:：]?\s*([a-z0-9_\-\x{4e00}-\x{9fa5}]+)|from\s+(360|qq|tencent|iqiyi|qiyi|youku|mgtv|mango|bilibili|bili|acfun|sohu|letv|leshi|pptv|migu|xigua|1905|cctv|cntv|hanju|renren|rr|douban))\s*$`)
 	trailingBracketYrRe     = regexp.MustCompile(`[\s\-_·/]*[\[【(]\s*((?:19|20)\d{2})\s*[\]】)]\s*$`)
-	trailingCategoryRe      = regexp.MustCompile(`(?i)[\s\-_·/]*[\[【(]\s*(电视剧|电影|动漫|动画|番剧|剧集|综艺|纪录片|短剧|网剧|国漫|日漫|美剧|韩剧|港剧|台剧|陆剧)\s*[\]】)]\s*$`)
+	trailingCategoryRe      = regexp.MustCompile(`(?i)[\s\-_·/]*[\[【(]\s*(电视剧|电影|动漫|动画|番剧|剧集|综艺|纪录片|短剧|网剧|国漫|日漫|美剧|韩剧|港剧|台剧|陆剧|国产剧|内地剧|大陆剧|欧美剧|日剧|泰剧|海外剧|国产动漫|日本动漫|欧美动漫)\s*[\]】)]\s*$`)
 	trailingTechLangRe      = regexp.MustCompile(`(?i)[\s\-_·/]*(?:[\[【(]\s*(?:4k|8k|2160p|1080p|720p|480p|hd|bd|bdrip|bluray|web-?dl|uhd|国语|国漫|中字|双字|中英双字|双语|普通话|粤语|英语|日语|韩语|原声|高清|超清|蓝光)\s*[\]】)]|\b(?:4k|8k|2160p|1080p|720p|480p|h264|h265|x264|x265|hevc|hd|bd)\b|(?:国语|中字|双字|普通话|粤语))\s*$`)
 	trailingEditionRe       = regexp.MustCompile(`(?i)[\s\-_·/]*(?:[\[【(]\s*(dvd版|tv版|网络版|未删减版|无删减版|完整版|加长版|修复版|重制版|重置版|蓝光版|抢先版|先行版|公映版|导演剪辑版)\s*[\]】)]|(dvd版|tv版|网络版|未删减版|无删减版|完整版|加长版|修复版|重制版|重置版|蓝光版|抢先版|先行版|公映版|导演剪辑版))\s*$`)
 )

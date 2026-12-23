@@ -272,6 +272,7 @@ func buildUmamiPayload(websiteID string, evt *types.Event) map[string]any {
 		setOptionalStr(data, "resource", evt.Resource)
 		setOptionalStr(data, "resource_title", evt.ResourceTitle)
 		setOptionalStr(data, "resource_cat", evt.ResourceCat)
+		setOptionalStr(data, "resource_root_cat", evt.ResourceRootCat)
 		setOptionalStr(data, "collect_source", evt.CollectSourceId)
 		setOptionalStr(data, "play_source", firstNonEmptyStr(evt.CollectSourceName, evt.CollectSourceId))
 		setOptionalStr(data, "query", evt.Query)

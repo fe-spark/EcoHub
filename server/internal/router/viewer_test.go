@@ -269,8 +269,11 @@ func TestViewerAccountAndSubscriptionBoundaries(t *testing.T) {
 	if got := request(http.MethodGet, "/api/account/history", other, "", ""); !strings.Contains(got.Body.String(), `"data":[]`) {
 		t.Fatalf("another account received history: %s", got.Body)
 	}
-	if got := request(http.MethodPut, "/api/account/history/23", secondSession, "", `{"currentTime":10,"baseRevision":""}`); got.Code != 409 {
-		t.Fatalf("stale progress should conflict: %d %s", got.Code, got.Body)
+	if got := request(http.MethodPut, "/api/account/history/23", secondSession, "", `{"currentTime":10,"duration":900,"episodeIndex":1,"baseRevision":""}`); got.Code != 200 || !strings.Contains(got.Body.String(), `"code":0`) {
+		t.Fatalf("subsequent progress write should overwrite cleanly: %d %s", got.Code, got.Body)
+	}
+	if got := request(http.MethodGet, "/api/account/history", viewer, "", ""); !strings.Contains(got.Body.String(), `"currentTime":10`) {
+		t.Fatalf("latest progress was not persisted: %s", got.Body)
 	}
 	t.Run("paged history reaches older records and isolates batch deletes", func(t *testing.T) {
 		var rows []model.WatchProgress

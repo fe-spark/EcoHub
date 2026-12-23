@@ -21,10 +21,11 @@ type cachedNavIndex struct {
 
 // CategoryNavTarget 当前主站激活分类树中的有效前端跳转目标
 type CategoryNavTarget struct {
-	ID   int64
-	Pid  int64
-	Name string
-	Href string
+	ID       int64
+	Pid      int64
+	Name     string
+	RootName string
+	Href     string
 }
 
 // CategoryNavIndex 当前主站可见分类导航索引（按 ID 与名称快速定位）
@@ -142,11 +143,13 @@ func BuildCategoryNavIndex(tree model.CategoryTree) *CategoryNavIndex {
 		if root == nil || !root.Show || root.Id <= 0 {
 			continue
 		}
+		rootName := strings.TrimSpace(root.Name)
 		rootTarget := CategoryNavTarget{
-			ID:   root.Id,
-			Pid:  0,
-			Name: strings.TrimSpace(root.Name),
-			Href: fmt.Sprintf("/category?pid=%d", root.Id),
+			ID:       root.Id,
+			Pid:      0,
+			Name:     rootName,
+			RootName: rootName,
+			Href:     fmt.Sprintf("/category?pid=%d", root.Id),
 		}
 		register(rootTarget, root.MemberIds, true)
 	}
@@ -156,15 +159,17 @@ func BuildCategoryNavIndex(tree model.CategoryTree) *CategoryNavIndex {
 		if root == nil || !root.Show || root.Id <= 0 {
 			continue
 		}
+		rootName := strings.TrimSpace(root.Name)
 		for _, sub := range root.Children {
 			if sub == nil || !sub.Show || sub.Id <= 0 {
 				continue
 			}
 			subTarget := CategoryNavTarget{
-				ID:   sub.Id,
-				Pid:  root.Id,
-				Name: strings.TrimSpace(sub.Name),
-				Href: fmt.Sprintf("/category/filter?pid=%d&category=%d", root.Id, sub.Id),
+				ID:       sub.Id,
+				Pid:      root.Id,
+				Name:     strings.TrimSpace(sub.Name),
+				RootName: rootName,
+				Href:     fmt.Sprintf("/category/filter?pid=%d&category=%d", root.Id, sub.Id),
 			}
 			register(subTarget, sub.MemberIds, false)
 		}
@@ -235,4 +240,32 @@ func (idx *CategoryNavIndex) NormalizeDisplayCategory(name string) string {
 		return normRoot
 	}
 	return trimmed
+}
+
+// ResolveRootCategory 按当前主站可见分类树与分类规则解析分类所属的一级大类名称
+func (idx *CategoryNavIndex) ResolveRootCategory(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || idx == nil {
+		return ""
+	}
+	if target, ok := idx.LookupByNameWithRules(trimmed); ok {
+		if rootName := strings.TrimSpace(target.RootName); rootName != "" {
+			return rootName
+		}
+		if rootName := strings.TrimSpace(target.Name); rootName != "" {
+			return rootName
+		}
+	}
+	if idx.primarySourceID == "" {
+		return ""
+	}
+	if normRoot := strings.TrimSpace(taxonomy.NormalizeRootCategoryName(idx.primarySourceID, trimmed)); normRoot != "" && normRoot != trimmed {
+		return normRoot
+	}
+	if normSub := strings.TrimSpace(taxonomy.NormalizeSubCategoryName(idx.primarySourceID, trimmed)); normSub != "" && normSub != trimmed {
+		if normRoot := strings.TrimSpace(taxonomy.NormalizeRootCategoryName(idx.primarySourceID, normSub)); normRoot != "" && normRoot != normSub {
+			return normRoot
+		}
+	}
+	return ""
 }

@@ -101,8 +101,8 @@ export default function SubscribeModal({ open, onClose }: SubscribeModalProps) {
           ? waiting || failed || !isAdmin
             ? null
             : (
-              <Button type="primary" href={usePersonalLink ? "/manage/system/users" : "/manage/system/website"}>
-                {usePersonalLink ? "前往用户管理" : "前往网站配置"}
+              <Button type="primary" href={usePersonalLink ? "/manage/system/users" : "/manage/system/website?tab=access"}>
+                {usePersonalLink ? "前往用户管理" : "前往访问控制"}
               </Button>
             )
           : null

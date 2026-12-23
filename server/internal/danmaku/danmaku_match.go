@@ -38,8 +38,9 @@ type DanmakuCandidate struct {
 
 // sniffQueryHint 来自站点片库的辅助信息，仅用于并列候选消歧，不做硬过滤。
 type sniffQueryHint struct {
-	Year     int
-	Category string
+	Year          int
+	Category      string
+	TotalEpisodes int
 }
 
 type dandanEpisode struct {
@@ -133,7 +134,7 @@ func evaluateCandidate(query, cand danmakuTitleInfo) (matchTier, bool) {
 	if query.Year > 0 && cand.Year > 0 && query.Year != cand.Year {
 		return tierNone, false
 	}
-	if query.Category != "" && cand.Category != "" && query.Category != cand.Category {
+	if query.Category != "" && cand.Category != "" && canonicalDanmakuCategory(query.Category) != canonicalDanmakuCategory(cand.Category) {
 		return tierNone, false
 	}
 	// 紧凑串相同只说明表面一致。「Love 2」和「Love2」会收成同一个串，续作结构不同就不能当精确命中。
@@ -273,6 +274,9 @@ func scoreCandidates(query danmakuTitleInfo, candidates []dandanAnime, hintCat s
 		if query.Category == "" && hintCat != "" && normalizeHintCategory(candInfo.Category) == hintCat {
 			hintScore++
 		}
+		if hint.TotalEpisodes > 0 && candidateEpisodeCountCompatible(len(anime.Episodes), hint.TotalEpisodes) {
+			hintScore++
+		}
 		out = append(out, danmakuCandidateScore{
 			Anime:     anime,
 			Info:      candInfo,
@@ -380,6 +384,13 @@ func selectDandanplayCandidateByChoice(rawTitle string, candidates []dandanAnime
 		Basis:         "manual",
 		CandidateList: ordered,
 	}, fmt.Sprintf("已选《%s》，未找到第%d集", matched[0].AnimeTitle, targetEpisode)
+}
+
+func canonicalDanmakuCategory(raw string) string {
+	if norm := normalizeHintCategory(raw); norm != "" {
+		return norm
+	}
+	return strings.ToLower(strings.TrimSpace(raw))
 }
 
 func normalizeHintCategory(raw string) string {

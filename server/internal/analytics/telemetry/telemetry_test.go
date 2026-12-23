@@ -197,11 +197,12 @@ func TestUmamiFilteringAndValidation(t *testing.T) {
 		Resource:          "101",
 		ResourceTitle:     "沙丘2",
 		ResourceCat:       "科幻片",
+		ResourceRootCat:   "电影",
 		CollectSourceId:   "feifan",
 		CollectSourceName: "非凡资源",
 	})["payload"].(map[string]any)
 	playData := playPayload["data"].(map[string]any)
-	if playPayload["title"] != "沙丘2" || playData["collect_source"] != "feifan" || playData["play_source"] != "非凡资源" || playData["resource_cat"] != "科幻片" {
+	if playPayload["title"] != "沙丘2" || playData["collect_source"] != "feifan" || playData["play_source"] != "非凡资源" || playData["resource_cat"] != "科幻片" || playData["resource_root_cat"] != "电影" {
 		t.Fatalf("unexpected play payload metadata: payload=%+v data=%+v", playPayload, playData)
 	}
 

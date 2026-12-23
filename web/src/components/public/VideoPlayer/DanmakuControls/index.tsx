@@ -3,9 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { BgColorsOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
-import type { DanmakuMode } from "../danmakuEngine";
-import type { DanmakuSettings, ResolvedDanmakuSettings } from "../danmakuSettings";
-import { DEFAULT_DANMAKU_PLACEHOLDER, type DanmakuStatus } from "../danmakuStatus";
+import type { DanmakuMode } from "../danmaku/engine";
+import type { DanmakuSettings, ResolvedDanmakuSettings } from "../danmaku/config";
+import { DEFAULT_DANMAKU_PLACEHOLDER, type DanmakuStatus } from "../danmaku/status";
 import type { PlayerWidthClass } from "../playerLayout";
 import DanmakuSettingsPanel from "./DanmakuSettingsPanel";
 import DanmakuStylePanel from "./DanmakuStylePanel";

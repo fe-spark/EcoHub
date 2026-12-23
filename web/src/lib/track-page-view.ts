@@ -70,6 +70,7 @@ export interface TrackPageViewOptions {
   resource_title?: string;
   resource_poster?: string;
   resource_cat?: string;
+  resource_root_cat?: string;
   source?: "web" | "android" | "harmony" | "ios" | string;
   collect_source?: string;
   path?: string;
@@ -98,6 +99,7 @@ export function trackPageView(
   let finalResourceTitle = resourceTitle || "";
   let finalResourcePoster = resourcePoster || "";
   let finalResourceCat = resourceCat || "";
+  let finalResourceRootCat = "";
   let finalSource = source || "web";
   let collectSource = "";
   let finalPath = path || (window.location.pathname + window.location.search);
@@ -111,6 +113,7 @@ export function trackPageView(
     finalResourceTitle = actionOrOptions.resource_title || finalResourceTitle;
     finalResourcePoster = actionOrOptions.resource_poster || finalResourcePoster;
     finalResourceCat = actionOrOptions.resource_cat || finalResourceCat;
+    finalResourceRootCat = actionOrOptions.resource_root_cat || finalResourceRootCat;
     finalSource = actionOrOptions.source || "web";
     collectSource = actionOrOptions.collect_source || "";
     finalPath = actionOrOptions.path || (window.location.pathname + window.location.search);
@@ -147,6 +150,7 @@ export function trackPageView(
     resource_title: finalResourceTitle,
     resource_poster: finalResourcePoster,
     resource_cat: finalResourceCat,
+    ...(finalResourceRootCat ? { resource_root_cat: finalResourceRootCat } : {}),
     source: finalSource,
     ...(collectSource ? { collect_source: collectSource } : {}),
     path: finalPath,

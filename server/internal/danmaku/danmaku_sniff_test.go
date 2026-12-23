@@ -70,7 +70,7 @@ func TestFetchSniffedDanmaku_Statuses(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newFakeDanmuAPI(t, tc.search, tc.comment)
-			res := fetchSniffedDanmaku(sniffCfg(srv), "测试动画", 2, false)
+			res := FetchSniffedDanmaku(sniffCfg(srv), "测试动画", 2, false)
 			if res.Status != tc.wantStatus || len(res.Items) != tc.wantCount {
 				t.Fatalf("status=%s count=%d reason=%q, want %s/%d", res.Status, len(res.Items), res.Reason, tc.wantStatus, tc.wantCount)
 			}
@@ -90,7 +90,7 @@ func TestFetchSniffedDanmaku_Unreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	cfg := sniffCfg(srv)
 	srv.Close()
-	res := fetchSniffedDanmaku(cfg, "测试动画", 1, false)
+	res := FetchSniffedDanmaku(cfg, "测试动画", 1, false)
 	if res.Status != networkError || res.Reason != "无法连接弹幕接口" {
 		t.Fatalf("got %s %q", res.Status, res.Reason)
 	}
@@ -98,7 +98,7 @@ func TestFetchSniffedDanmaku_Unreachable(t *testing.T) {
 }
 
 func TestFetchSniffedDanmaku_NotConfigured(t *testing.T) {
-	res := fetchSniffedDanmaku(model.DanmakuConfig{Enabled: true, AutoSniff: true}, "测试动画", 1, false)
+	res := FetchSniffedDanmaku(model.DanmakuConfig{Enabled: true, AutoSniff: true}, "测试动画", 1, false)
 	if res.Status != networkError || !strings.Contains(res.Reason, "AppId") {
 		t.Fatalf("got %s %q", res.Status, res.Reason)
 	}
@@ -216,11 +216,11 @@ func TestFetchSniffedDanmaku_NegativeCache(t *testing.T) {
 	cfg := sniffCfg(srv)
 
 	// 1. 确定性空结果应写入负缓存，二次请求命中缓存不再打上游
-	res1 := fetchSniffedDanmaku(cfg, "冷门无匹配剧集", 1, true)
+	res1 := FetchSniffedDanmaku(cfg, "冷门无匹配剧集", 1, true)
 	if res1.Status != networkEmpty || res1.Cached {
 		t.Fatalf("res1 = %+v, want status=empty cached=false", res1)
 	}
-	res2 := fetchSniffedDanmaku(cfg, "冷门无匹配剧集", 1, true)
+	res2 := FetchSniffedDanmaku(cfg, "冷门无匹配剧集", 1, true)
 	if res2.Status != networkEmpty || !res2.Cached {
 		t.Fatalf("res2 = %+v, want status=empty cached=true", res2)
 	}
@@ -230,11 +230,11 @@ func TestFetchSniffedDanmaku_NegativeCache(t *testing.T) {
 
 	// 2. 上游瞬态 502 错误绝不能入缓存，下一次仍需重新请求上游
 	returnError = true
-	err1 := fetchSniffedDanmaku(cfg, "瞬态故障片名", 1, true)
+	err1 := FetchSniffedDanmaku(cfg, "瞬态故障片名", 1, true)
 	if err1.Status != networkError {
 		t.Fatalf("err1 = %+v, want error", err1)
 	}
-	err2 := fetchSniffedDanmaku(cfg, "瞬态故障片名", 1, true)
+	err2 := FetchSniffedDanmaku(cfg, "瞬态故障片名", 1, true)
 	if err2.Status != networkError {
 		t.Fatalf("err2 = %+v, want error", err2)
 	}

@@ -32,6 +32,10 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 	if episode <= 0 {
 		episode = 1
 	}
+	totalEpisodes, _ := strconv.Atoi(c.Query("totalEpisodes"))
+	if totalEpisodes < 0 || totalEpisodes > 10000 {
+		totalEpisodes = 0
+	}
 	title := strings.TrimSpace(c.Query("title"))
 	animeID, _ := strconv.ParseInt(c.Query("animeId"), 10, 64)
 	if animeID < 0 {
@@ -89,6 +93,7 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 		if mid > 0 && db.Mdb != nil && animeID == 0 && animeTitle == "" {
 			hint = loadFilmDanmakuHint(mid)
 		}
+		hint.TotalEpisodes = totalEpisodes
 		res := fetchSniffedDanmakuWithOptions(basic.Danmaku, title, episode, danmakuSniffOptions{
 			Ctx:        c.Request.Context(),
 			UseCache:   true,
@@ -104,7 +109,11 @@ func (h *DanmakuHandler) GetDanmaku(c *gin.Context) {
 		meta.NetworkCached = res.Cached
 		meta.MatchedAnimeID = res.AnimeID
 		meta.MatchedAnime = res.AnimeTitle
-		meta.Candidates = res.CandidateList
+		keepID, keepTitle := res.AnimeID, res.AnimeTitle
+		if animeID > 0 || animeTitle != "" {
+			keepID, keepTitle = animeID, animeTitle
+		}
+		meta.Candidates = filterCandidatesByTotalEpisodes(res.CandidateList, totalEpisodes, keepID, keepTitle)
 	}
 
 	// 按出现时间升序排序

@@ -56,7 +56,7 @@ func TestFetchSniffedDanmaku_FallbackMirror(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	res := fetchSniffedDanmaku(sniffCfg(srv), "庆余年2", 1, false)
+	res := FetchSniffedDanmaku(sniffCfg(srv), "庆余年2", 1, false)
 	if res.Status != networkOK || len(res.Items) != 1 || res.Items[0].Text != "范闲来了" {
 		t.Fatalf("expected mirror fallback ok, got %+v", res)
 	}
@@ -66,14 +66,14 @@ func TestFetchSniffedDanmaku_FallbackMirror(t *testing.T) {
 
 	// 主源 502 报错时可降级到备源并成功
 	mode = "error_then_ok"
-	resErrFallback := fetchSniffedDanmaku(sniffCfg(srv), "庆余年2", 1, false)
+	resErrFallback := FetchSniffedDanmaku(sniffCfg(srv), "庆余年2", 1, false)
 	if resErrFallback.Status != networkOK || len(resErrFallback.Items) != 1 || resErrFallback.Items[0].Text != "备源成功" {
 		t.Fatalf("expected error_then_ok fallback success, got %+v", resErrFallback)
 	}
 
 	// 主源 502 且备源为空时不得掩盖为 networkEmpty
 	mode = "error_then_empty"
-	resErrMasked := fetchSniffedDanmaku(sniffCfg(srv), "庆余年2", 1, false)
+	resErrMasked := FetchSniffedDanmaku(sniffCfg(srv), "庆余年2", 1, false)
 	if resErrMasked.Status != networkError || !strings.Contains(resErrMasked.Reason, "502") {
 		t.Fatalf("expected error preserved when primary failed and secondary empty, got %+v", resErrMasked)
 	}

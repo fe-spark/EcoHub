@@ -1,9 +1,12 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   BellOutlined,
+  CloudSyncOutlined,
+  CommentOutlined,
   HeartOutlined,
+  SafetyCertificateOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -21,111 +24,81 @@ import MediaProxyConfigCard from "./media-proxy-config-card";
 import type { ConfigCardHandle } from "./types";
 import styles from "./index.module.less";
 
-type WebsiteTab = "basic" | "tip" | "notice";
-type BasicModuleKey = "basic" | "access" | "mediaProxy" | "danmaku";
+type WebsiteTab = "basic" | "access" | "danmaku" | "media-proxy" | "tip" | "notice";
+type SingleCardTab = "basic" | "access" | "danmaku" | "media-proxy";
 
 const WEBSITE_TABS: { key: WebsiteTab; label: string; icon: React.ReactNode }[] = [
   { key: "basic", label: "基本信息", icon: <SettingOutlined /> },
+  { key: "access", label: "访问控制", icon: <SafetyCertificateOutlined /> },
+  { key: "danmaku", label: "弹幕系统", icon: <CommentOutlined /> },
+  { key: "media-proxy", label: "边缘加速", icon: <CloudSyncOutlined /> },
   { key: "tip", label: "赞赏支持", icon: <HeartOutlined /> },
   { key: "notice", label: "站点公告", icon: <BellOutlined /> },
 ];
 
+type SingleConfigCardComponent = React.ForwardRefExoticComponent<
+  { canWrite: boolean; onDirtyChange?: (dirty: boolean) => void } & React.RefAttributes<ConfigCardHandle>
+>;
+
+const SINGLE_CARD_MAP: Record<SingleCardTab, SingleConfigCardComponent> = {
+  basic: BasicConfigCard,
+  access: AccessConfigCard,
+  danmaku: DanmakuConfigCard,
+  "media-proxy": MediaProxyConfigCard,
+};
+
 function normalizeWebsiteTab(raw: string | null): WebsiteTab {
-  if (raw === "tip") return "tip";
-  if (raw === "notice") return "notice";
-  return "basic";
+  switch (raw) {
+    case "access":
+      return "access";
+    case "danmaku":
+      return "danmaku";
+    case "media-proxy":
+    case "mediaProxy":
+      return "media-proxy";
+    case "tip":
+      return "tip";
+    case "notice":
+      return "notice";
+    default:
+      return "basic";
+  }
 }
 
-function BasicConfigTab({
+function SingleConfigTab({
+  tab,
   canWrite,
   onDirtyChange,
 }: {
+  tab: SingleCardTab;
   canWrite: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const basicRef = useRef<ConfigCardHandle>(null);
-  const accessRef = useRef<ConfigCardHandle>(null);
-  const mediaProxyRef = useRef<ConfigCardHandle>(null);
-  const danmakuRef = useRef<ConfigCardHandle>(null);
-
-  const [dirtyMap, setDirtyMap] = useState<Record<BasicModuleKey, boolean>>({
-    basic: false,
-    access: false,
-    mediaProxy: false,
-    danmaku: false,
-  });
+  const cardRef = useRef<ConfigCardHandle>(null);
+  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const { message } = useAppMessage();
   const { refresh: refreshSiteConfig } = useSiteConfig();
 
-  const updateDirty = useCallback((key: BasicModuleKey, dirty: boolean) => {
-    setDirtyMap((prev) => (prev[key] === dirty ? prev : { ...prev, [key]: dirty }));
-  }, []);
-
-  const handleBasicDirty = useCallback(
-    (dirty: boolean) => updateDirty("basic", dirty),
-    [updateDirty],
-  );
-  const handleAccessDirty = useCallback(
-    (dirty: boolean) => updateDirty("access", dirty),
-    [updateDirty],
-  );
-  const handleMediaProxyDirty = useCallback(
-    (dirty: boolean) => updateDirty("mediaProxy", dirty),
-    [updateDirty],
-  );
-  const handleDanmakuDirty = useCallback(
-    (dirty: boolean) => updateDirty("danmaku", dirty),
-    [updateDirty],
-  );
-
-  const dirtyCount = useMemo(
-    () => Object.values(dirtyMap).filter(Boolean).length,
-    [dirtyMap],
-  );
-
   useEffect(() => {
-    onDirtyChange?.(dirtyCount > 0);
-  }, [dirtyCount, onDirtyChange]);
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
-  const handleDiscardAll = useCallback(() => {
-    basicRef.current?.discard();
-    accessRef.current?.discard();
-    mediaProxyRef.current?.discard();
-    danmakuRef.current?.discard();
+  const handleDiscard = useCallback(() => {
+    cardRef.current?.discard();
   }, []);
 
-  const handleSaveAll = useCallback(async () => {
+  const handleSave = useCallback(async () => {
     if (!canWrite) return;
-    const handles = [
-      basicRef.current,
-      accessRef.current,
-      mediaProxyRef.current,
-      danmakuRef.current,
-    ].filter((h): h is ConfigCardHandle => Boolean(h?.isDirty()));
-
-    if (handles.length === 0) return;
-
-    for (const handle of handles) {
-      if (!handle.validate()) {
-        return;
-      }
-    }
+    const handle = cardRef.current;
+    if (!handle || !handle.isDirty()) return;
+    if (!handle.validate()) return;
 
     setSaving(true);
-    let successCount = 0;
     try {
-      // 顺序保存各子模块，避免多实例场景下同时覆写单行 site_config_records。
-      for (const handle of handles) {
-        if (await handle.save()) {
-          successCount++;
-        }
-      }
-      if (successCount > 0) {
+      if (await handle.save()) {
         await refreshSiteConfig();
-      }
-      if (successCount === handles.length) {
         message.success("配置已保存");
       }
     } finally {
@@ -133,41 +106,24 @@ function BasicConfigTab({
     }
   }, [canWrite, message, refreshSiteConfig]);
 
+  const CardComponent = SINGLE_CARD_MAP[tab];
+
   return (
     <>
       <div className={styles.tabPaneScrollable}>
-        <BasicConfigCard
-          ref={basicRef}
+        <CardComponent
+          ref={cardRef}
           canWrite={canWrite}
-          onDirtyChange={handleBasicDirty}
-        />
-        <AccessConfigCard
-          ref={accessRef}
-          canWrite={canWrite}
-          onDirtyChange={handleAccessDirty}
-        />
-        <MediaProxyConfigCard
-          ref={mediaProxyRef}
-          canWrite={canWrite}
-          onDirtyChange={handleMediaProxyDirty}
-        />
-        <DanmakuConfigCard
-          ref={danmakuRef}
-          canWrite={canWrite}
-          onDirtyChange={handleDanmakuDirty}
+          onDirtyChange={setDirty}
         />
       </div>
 
       <UnsavedChangesBar
-        visible={dirtyCount > 0}
+        visible={dirty}
         saving={saving}
-        message={
-          dirtyCount > 1
-            ? `有 ${dirtyCount} 个模块存在未保存的更改`
-            : "有未保存的更改"
-        }
-        onDiscard={handleDiscardAll}
-        onSave={() => void handleSaveAll()}
+        message="有未保存的更改"
+        onDiscard={handleDiscard}
+        onSave={() => void handleSave()}
       />
     </>
   );
@@ -228,8 +184,18 @@ function SiteConfigBody({ embedded = false }: SiteConfigPageViewProps) {
           </div>
         );
       case "basic":
+      case "access":
+      case "danmaku":
+      case "media-proxy":
       default:
-        return <BasicConfigTab canWrite={canOperate} onDirtyChange={setTabDirty} />;
+        return (
+          <SingleConfigTab
+            key={currentTab}
+            tab={currentTab}
+            canWrite={canOperate}
+            onDirtyChange={setTabDirty}
+          />
+        );
     }
   };
 

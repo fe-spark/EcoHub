@@ -23,6 +23,27 @@ export function matchesDanmakuAnime(
   return Boolean(target.animeTitle) && candidate.animeTitle === target.animeTitle;
 }
 
+/** 按当前影片总集数过滤量级明显不符的候选（如年番中的 1 集剧场版/速览版，或单集电影中的长篇剧集） */
+export function filterDanmakuCandidatesByEpisodes(
+  candidates: DanmakuCandidate[],
+  totalEpisodes?: number,
+  keepTarget?: DanmakuAnimeRef | null,
+): DanmakuCandidate[] {
+  if (!totalEpisodes || totalEpisodes <= 0 || candidates.length === 0) {
+    return candidates;
+  }
+  const minForSeries = totalEpisodes >= 6 ? Math.max(2, Math.ceil(totalEpisodes * 0.4)) : 2;
+  const filtered = candidates.filter((item) => {
+    if (matchesDanmakuAnime(item, keepTarget)) return true;
+    const count = item.episodeCount;
+    if (!(count > 0)) return true;
+    if (totalEpisodes === 1) return count <= 3;
+    if (count <= 1) return false;
+    return count >= minForSeries;
+  });
+  return filtered.length > 0 ? filtered : candidates;
+}
+
 /** GET /film/danmaku 响应顶层的 meta：本站和全网弹幕各多少条，全网弹幕拉取结果 */
 export interface DanmakuMeta {
   local: number;
@@ -35,20 +56,14 @@ export interface DanmakuMeta {
   candidates?: DanmakuCandidate[];
 }
 
-/** 状态点颜色：加载中 / 正常 / 没有全网弹幕 / 失败；none 不显示状态点 */
 export type DanmakuStatusTone = "loading" | "ok" | "warn" | "error" | "none";
 
-/**
- * 弹幕加载状态，显示在弹幕输入框上：
- * placeholder 是输入框里的灰字，title 是鼠标悬停时的完整说明（含失败原因），tone 决定输入框左侧状态点的颜色。
- */
 export interface DanmakuStatus {
   placeholder: string;
   title: string;
   tone: DanmakuStatusTone;
 }
 
-/** 插件自带的输入框占位文字，没有任何弹幕时沿用 */
 export const DEFAULT_DANMAKU_PLACEHOLDER = "发个友善的弹幕见证当下";
 
 export const DANMAKU_LOADING_STATUS: DanmakuStatus = {
@@ -78,30 +93,11 @@ export function compactDanmakuReason(raw?: string): string {
   return s.replace(/^(弹幕接口|全网弹幕)/, "").trim() || s;
 }
 
-/** 接口本身失败（非 0 返回码或网络错误） */
 export function danmakuRequestFailedStatus(msg?: string): DanmakuStatus {
   const reason = msg || "未知原因";
   return { placeholder: `加载失败：${compactDanmakuReason(reason)}`, title: `弹幕加载失败：${reason}`, tone: "error" };
 }
 
-/** 构造请求失败时的弹幕元信息，保留既有候选列表以便用户在候选面板中切换或重试 */
-export function buildDanmakuErrorMeta(
-  reason: string | undefined,
-  prevMeta: DanmakuMeta | null,
-  loadingTarget: DanmakuAnimeRef | null,
-): DanmakuMeta {
-  return {
-    local: prevMeta?.local ?? 0,
-    network: 0,
-    networkStatus: "error",
-    networkReason: reason || "未知原因",
-    matchedAnimeId: loadingTarget?.animeId ?? prevMeta?.matchedAnimeId,
-    matchedAnime: loadingTarget?.animeTitle ?? prevMeta?.matchedAnime,
-    candidates: prevMeta?.candidates,
-  };
-}
-
-/** 弹幕列表装载完成后的状态。total 是本站和全网合计条数 */
 export function danmakuLoadedStatus(total: number, meta?: DanmakuMeta | null): DanmakuStatus {
   const say = total > 0 ? `共 ${total} 条弹幕，说点什么吧` : DEFAULT_DANMAKU_PLACEHOLDER;
   switch (meta?.networkStatus) {
@@ -142,7 +138,6 @@ export function danmakuLoadedStatus(total: number, meta?: DanmakuMeta | null): D
       };
     }
     default:
-      // 没开全网弹幕（或老接口没有 meta）：只报本站条数，不显示状态点
       return { placeholder: say, title: total > 0 ? `已加载 ${total} 条弹幕` : "", tone: "none" };
   }
 }

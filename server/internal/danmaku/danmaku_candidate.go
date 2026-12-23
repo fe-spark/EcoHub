@@ -2,6 +2,7 @@ package danmaku
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -58,6 +59,47 @@ func buildOrderedCandidates(raw []dandanAnime, preferred []danmakuCandidateScore
 	return out
 }
 
+// candidateEpisodeCountCompatible 判断弹幕候选总集数与当前影片总集数是否量级兼容。
+// 避免多集剧/年番混入 1 集剧场版、6 集速览版、12 集合集篇等无关条目，也避免单集电影混入长篇剧集。
+func candidateEpisodeCountCompatible(candCount, totalEpisodes int) bool {
+	if totalEpisodes <= 0 || candCount <= 0 {
+		return true
+	}
+	if totalEpisodes == 1 {
+		return candCount <= 3
+	}
+	if candCount <= 1 {
+		return false
+	}
+	if totalEpisodes >= 6 {
+		minCount := int(math.Ceil(float64(totalEpisodes) * 0.4))
+		if minCount < 2 {
+			minCount = 2
+		}
+		return candCount >= minCount
+	}
+	return true
+}
+
+// filterCandidatesByTotalEpisodes 按当前影片总集数过滤量级悬殊的弹幕候选，保留当前已选/已匹配项并在全被滤空时安全兜底。
+func filterCandidatesByTotalEpisodes(candidates []DanmakuCandidate, totalEpisodes int, keepAnimeID int64, keepAnimeTitle string) []DanmakuCandidate {
+	if totalEpisodes <= 0 || len(candidates) == 0 {
+		return candidates
+	}
+	keepTitle := strings.TrimSpace(keepAnimeTitle)
+	filtered := make([]DanmakuCandidate, 0, len(candidates))
+	for _, c := range candidates {
+		isKept := (keepAnimeID > 0 && c.AnimeID == keepAnimeID) || (keepTitle != "" && strings.TrimSpace(c.AnimeTitle) == keepTitle)
+		if isKept || candidateEpisodeCountCompatible(c.EpisodeCount, totalEpisodes) {
+			filtered = append(filtered, c)
+		}
+	}
+	if len(filtered) == 0 {
+		return candidates
+	}
+	return filtered
+}
+
 func bestRanked(scored []danmakuCandidateScore) []danmakuCandidateScore {
 	if len(scored) <= 1 {
 		return scored
@@ -106,9 +148,10 @@ func allSameWorkMirrors(scored []danmakuCandidateScore) bool {
 	if first.SourceTag == "" {
 		return false
 	}
+	firstCat := canonicalDanmakuCategory(first.Category)
 	seenSources := map[string]struct{}{first.SourceTag: {}}
 	for _, s := range scored[1:] {
-		if s.Info.SourceTag == "" || s.Info.NoMetaNorm != first.NoMetaNorm || s.Info.Year != first.Year || s.Info.Category != first.Category {
+		if s.Info.SourceTag == "" || s.Info.NoMetaNorm != first.NoMetaNorm || s.Info.Year != first.Year || canonicalDanmakuCategory(s.Info.Category) != firstCat {
 			return false
 		}
 		if _, dup := seenSources[s.Info.SourceTag]; dup {

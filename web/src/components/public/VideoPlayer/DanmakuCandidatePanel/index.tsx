@@ -5,11 +5,12 @@ import { createPortal } from "react-dom";
 import { CheckOutlined, CloseOutlined, LoadingOutlined, ReloadOutlined } from "@ant-design/icons";
 import {
   compactDanmakuReason,
+  filterDanmakuCandidatesByEpisodes,
   matchesDanmakuAnime,
   type DanmakuAnimeRef,
   type DanmakuCandidate,
   type DanmakuMeta,
-} from "../danmakuStatus";
+} from "../danmaku/status";
 import { usePlayerPopover } from "../usePlayerPopover";
 import styles from "./index.module.less";
 
@@ -18,6 +19,7 @@ interface DanmakuCandidatePanelProps {
   loading: boolean;
   loadingTarget?: DanmakuAnimeRef | null;
   episode: number;
+  totalEpisodes?: number;
   meta: DanmakuMeta | null;
   hasManualSelection: boolean;
   container: HTMLElement | null;
@@ -34,6 +36,7 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
   loading,
   loadingTarget,
   episode,
+  totalEpisodes,
   meta,
   hasManualSelection,
   container,
@@ -56,12 +59,17 @@ const DanmakuCandidatePanel: React.FC<DanmakuCandidatePanelProps> = ({
 
   if (!open || !container) return null;
 
-  const candidates = (meta?.candidates ?? []).filter(
-    (item) => Boolean(item.episodeId && item.episodeId > 0),
-  );
   const metaAnime: DanmakuAnimeRef | null = meta
     ? { animeId: meta.matchedAnimeId, animeTitle: meta.matchedAnime }
     : null;
+  const validCandidates = (meta?.candidates ?? []).filter(
+    (item) => Boolean(item.episodeId && item.episodeId > 0),
+  );
+  const candidates = filterDanmakuCandidatesByEpisodes(
+    validCandidates,
+    totalEpisodes,
+    loadingTarget ?? metaAnime,
+  );
   const isError = meta?.networkStatus === "error";
   const hasAttemptedCandidate = candidates.some(
     (item) => meta?.networkStatus !== "ok" && matchesDanmakuAnime(item, metaAnime),

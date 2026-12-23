@@ -3,15 +3,12 @@
 import { useEffect, useState } from "react";
 import { useViewerAccount } from "@/lib/viewer-account";
 
-import { buildPlayPath } from "@/lib/playNavigation";
 import { createProgressSync, SYNC_INTERVAL_MS, type SyncIssue } from "./progress-sync";
 import { type Position } from "@/lib/cloud-progress-draft";
 
 export function useCloudProgress(mid: string, initialRevision?: string, resume = false) {
   const accountID = useViewerAccount()?.id;
   const [report, setReport] = useState<{ scope: object; issue: SyncIssue | null } | null>(null);
-  // Only a different account or film starts a new writer. Same-film RSC
-  // navigations may carry a revision older than an in-flight client write.
   function createWriter() {
     const sync = createProgressSync(accountID, mid, initialRevision, (issue) => setReport({ scope: sync, issue }));
     return { accountID, mid, sync, restore: Boolean(accountID && resume) };
@@ -48,15 +45,10 @@ export function useCloudProgress(mid: string, initialRevision?: string, resume =
     };
   }, [accountID, restore, sync]);
 
-  function useCloudRecord() {
-    if (issue?.kind !== "conflict") return;
-    window.location.replace(issue.remote ? buildPlayPath(mid) : "/history");
-  }
-
   return {
     save: sync.save,
+    retry: () => void sync.flush(true),
     issue,
-    useCloudRecord,
     restoring: restore && resumeDraft?.scope !== sync,
     resumePosition: resume && resumeDraft?.scope === sync ? resumeDraft.position : null,
   };
