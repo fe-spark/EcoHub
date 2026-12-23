@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-func buildOrderedCandidates(raw []dandanAnime, preferred []danmakuCandidateScore, targetEpisode int) []DanmakuCandidate {
+func buildOrderedCandidates(query danmakuTitleInfo, raw []dandanAnime, preferred []danmakuCandidateScore, targetEpisode int, forceInclude ...dandanAnime) []DanmakuCandidate {
 	const maxCandidates = 20
 	out := make([]DanmakuCandidate, 0, min(len(raw), maxCandidates))
 	addedIdx := make(map[int]struct{}, len(raw))
@@ -35,17 +35,38 @@ func buildOrderedCandidates(raw []dandanAnime, preferred []danmakuCandidateScore
 		})
 	}
 
-	for _, s := range preferred {
-		k := fmt.Sprintf("%d\x00%s", s.Anime.AnimeID, strings.TrimSpace(s.Anime.AnimeTitle))
+	appendByRawKey := func(a dandanAnime) {
+		k := fmt.Sprintf("%d\x00%s", a.AnimeID, strings.TrimSpace(a.AnimeTitle))
 		for _, idx := range rawIdxByKey[k] {
 			if _, seen := addedIdx[idx]; seen {
 				continue
 			}
 			addedIdx[idx] = struct{}{}
 			appendAnime(raw[idx])
-			break
+			return
 		}
 	}
+
+	hasExactBase := false
+	for _, a := range forceInclude {
+		if query.BaseNorm != "" && parseDanmakuTitle(a.AnimeTitle).BaseNorm == query.BaseNorm {
+			hasExactBase = true
+		}
+		appendByRawKey(a)
+	}
+	for _, s := range preferred {
+		appendByRawKey(s.Anime)
+	}
+	// 已有明确匹配候选时不再追加上游模糊搜索的无关噪声条目（如拆字/别名搜出的无关片名）。
+	if len(out) > len(forceInclude) {
+		return out
+	}
+
+	// 未命中或手动选片时，优先补充同片名主体的候选；若不存在精确主体，再补充标题包含关系的候选。
+	if query.BaseNorm == "" {
+		return out
+	}
+	var partialIdx []int
 	for i, a := range raw {
 		if len(out) >= maxCandidates {
 			break
@@ -53,8 +74,31 @@ func buildOrderedCandidates(raw []dandanAnime, preferred []danmakuCandidateScore
 		if _, seen := addedIdx[i]; seen {
 			continue
 		}
-		addedIdx[i] = struct{}{}
-		appendAnime(a)
+		candBase := parseDanmakuTitle(a.AnimeTitle).BaseNorm
+		if candBase == "" {
+			continue
+		}
+		if candBase == query.BaseNorm {
+			addedIdx[i] = struct{}{}
+			before := len(out)
+			appendAnime(a)
+			if len(out) > before {
+				hasExactBase = true
+			}
+			continue
+		}
+		if strings.Contains(candBase, query.BaseNorm) || strings.Contains(query.BaseNorm, candBase) {
+			partialIdx = append(partialIdx, i)
+		}
+	}
+	if !hasExactBase {
+		for _, idx := range partialIdx {
+			if len(out) >= maxCandidates {
+				break
+			}
+			addedIdx[idx] = struct{}{}
+			appendAnime(raw[idx])
+		}
 	}
 	return out
 }

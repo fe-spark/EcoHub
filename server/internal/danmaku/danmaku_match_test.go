@@ -644,9 +644,12 @@ func TestSelectDandanplayEpisode_RegionalMovieCategoryAndHardConflict(t *testing
 		{AnimeID: 499375, AnimeTitle: "神话(2005)【华语电影】from migu", Episodes: []dandanEpisode{ep(462573, "【migu】 神话")}},
 		{AnimeID: 8627489, AnimeTitle: "神话(2005)【华语电影】from iqiyi", Episodes: []dandanEpisode{ep(462575, "【qiyi】 第1集 正片")}},
 		{AnimeID: 1324030, AnimeTitle: "神话(2005)【华语电影】from youku", Episodes: []dandanEpisode{ep(462576, "【youku】 神话")}},
+		{AnimeID: 19870, AnimeTitle: "要听神明的话(2014)【电影】from renren", Episodes: []dandanEpisode{ep(462574, "【renren】 正片")}},
+		{AnimeID: 47379, AnimeTitle: "神话的森林(2009)【纪录片】from renren", Episodes: []dandanEpisode{ep(462152, "【renren】 第01集")}},
+		{AnimeID: 15267, AnimeTitle: "时尚大帝(2007)【纪录片】from renren", Episodes: []dandanEpisode{ep(464778, "【renren】 第01集")}},
 	}
 
-	// 1. 2005 电影《神话》应识别「【华语电影】」后缀与跨平台镜像，精准命中 2005 电影而非 2010 50 集电视剧
+	// 1. 2005 电影《神话》应识别「【华语电影】」后缀与跨平台镜像，精准命中 2005 电影且不混入「时尚大帝」等模糊噪声候选
 	got, reason := selectDandanplayEpisodeWithHint("神话", 1, candidates, sniffQueryHint{
 		Year:          2005,
 		Category:      "爱情片",
@@ -657,6 +660,19 @@ func TestSelectDandanplayEpisode_RegionalMovieCategoryAndHardConflict(t *testing
 	}
 	if len(got.Fallbacks) != 2 {
 		t.Fatalf("expected 2 cross-platform mirror fallbacks, got %+v", got.Fallbacks)
+	}
+	if len(got.CandidateList) != 4 {
+		t.Fatalf("expected only 4 exact 神话(2005) candidates without unrelated noise, got %+v", got.CandidateList)
+	}
+	// 手动切换源时同样不得混入「时尚大帝」「要听神明的话」「神话的森林」等无关候选
+	manualGot, manualReason := selectDandanplayCandidateByChoice("神话", candidates, 1, 8627489, "神话(2005)【华语电影】from iqiyi")
+	if manualReason != "" || manualGot.AnimeID != 8627489 {
+		t.Fatalf("manual choice failed: %+v reason=%q", manualGot, manualReason)
+	}
+	for _, c := range manualGot.CandidateList {
+		if c.AnimeID == 19870 || c.AnimeID == 47379 || c.AnimeID == 15267 {
+			t.Fatalf("manual candidate list should exclude unrelated noise %+v", c)
+		}
 	}
 
 	// 2. 即使搜索结果中只有 50 集电视剧，单集电影也不得自动错配为电视剧弹幕

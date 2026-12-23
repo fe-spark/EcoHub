@@ -187,7 +187,7 @@ func selectDandanplayEpisodeWithHint(rawTitle string, targetEpisode int, candida
 	if len(allScored) == 0 {
 		if len(s1Scored) > 0 {
 			s1Best := bestRanked(s1Scored)
-			ordered := buildOrderedCandidates(candidates, s1Scored, targetEpisode)
+			ordered := buildOrderedCandidates(query, candidates, s1Scored, targetEpisode)
 			if len(s1Best) > 1 && !allSameWorkMirrors(s1Best) {
 				return dandanMatch{CandidateList: ordered}, "存在多个同名候选，未能确定作品"
 			}
@@ -202,7 +202,7 @@ func selectDandanplayEpisodeWithHint(rawTitle string, targetEpisode int, candida
 			}, fmt.Sprintf("已匹配《%s》，未找到第%d集", s1Best[0].Anime.AnimeTitle, targetEpisode)
 		}
 		return dandanMatch{
-			CandidateList: buildOrderedCandidates(candidates, nil, targetEpisode),
+			CandidateList: buildOrderedCandidates(query, candidates, nil, targetEpisode),
 		}, "没有匹配到这部片"
 	}
 
@@ -212,7 +212,7 @@ func selectDandanplayEpisodeWithHint(rawTitle string, targetEpisode int, candida
 	preferred = append(preferred, scored...)
 	preferred = append(preferred, allScored...)
 	preferred = append(preferred, s1Scored...)
-	ordered := buildOrderedCandidates(candidates, preferred, targetEpisode)
+	ordered := buildOrderedCandidates(query, candidates, preferred, targetEpisode)
 
 	// 判断是否存在跨作品歧义：多个候选且非同一作品的跨平台镜像时，拒选
 	if len(scored) > 1 && !allSameWorkMirrors(scored) {
@@ -347,7 +347,7 @@ func selectDandanplayCandidateByChoice(rawTitle string, candidates []dandanAnime
 	if targetEpisode <= 0 {
 		targetEpisode = 1
 	}
-	ordered := buildOrderedCandidates(candidates, nil, targetEpisode)
+	query := parseDanmakuTitle(rawTitle)
 	if len(candidates) == 0 {
 		return dandanMatch{}, "没有匹配到这部片"
 	}
@@ -368,6 +368,7 @@ func selectDandanplayCandidateByChoice(rawTitle string, candidates []dandanAnime
 			}
 		}
 	}
+	ordered := buildOrderedCandidates(query, candidates, nil, targetEpisode, matched...)
 	if len(matched) == 0 {
 		// 指定作品不在当前搜索结果中（如片名更改或上游下线），回退到自动匹配前先保留候选列表
 		label := wantTitle
