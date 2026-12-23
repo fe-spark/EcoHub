@@ -128,3 +128,28 @@ func TestLoadCachedConfig_FallsBackToDBAndFencesConcurrentWrite(t *testing.T) {
 		t.Fatalf("expected fresh-write not overwritten by stale-db, got %q", val)
 	}
 }
+
+func TestNormalizeSiteURL(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"https://eco.example.test:8443", "https://eco.example.test:8443"},
+		{"https://eco.example.test:8443/", "https://eco.example.test:8443"},
+		{"https://eco.example.test:8443/ecohub?a=1#frag", "https://eco.example.test:8443"},
+		{"HTTPS://eco.example.test:8443/manage", "https://eco.example.test:8443"},
+		{"eco.example.test:8443/sub", "https://eco.example.test:8443"},
+		{"http://192.168.1.10:3000/", "http://192.168.1.10:3000"},
+		{"http://[::1]:8443/ecohub", "http://[::1]:8443"},
+		{"javascript:alert(1)", ""},
+		{"https://user:pass@eco.example.test", ""},
+		{"https://:8443", ""},
+		{"   ", ""},
+		{"https://", ""},
+	}
+	for _, tc := range cases {
+		if got := NormalizeSiteURL(tc.raw); got != tc.want {
+			t.Errorf("NormalizeSiteURL(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

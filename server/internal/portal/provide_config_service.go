@@ -2,6 +2,7 @@ package portal
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/url"
 	"strings"
 
@@ -65,10 +66,26 @@ func buildTVBoxRedirectLives(liveURL string) []map[string]any {
 	}
 }
 
+var errMissingProvideBaseURL = errors.New("无法解析当前请求域名，请检查反向代理 Host/X-Forwarded-Host 配置")
+
+func resolveEffectiveProvideBaseURL(siteURL, fallbackBaseURL string) (string, error) {
+	if siteURL != "" {
+		return siteURL, nil
+	}
+	baseURL := strings.TrimRight(fallbackBaseURL, "/")
+	if baseURL == "" {
+		return "", errMissingProvideBaseURL
+	}
+	return baseURL, nil
+}
+
 // buildTVBoxConfig 使用订阅守卫确认的密钥与模式生成 TVBox 配置。
-func (p *ProvideService) buildTVBoxConfig(baseURL, key string, mode model.SubscriptionMode) (map[string]any, error) {
-	baseURL = strings.TrimRight(baseURL, "/")
+func (p *ProvideService) buildTVBoxConfig(fallbackBaseURL, key string, mode model.SubscriptionMode) (map[string]any, error) {
 	basic, err := repobase.GetSiteBasic()
+	if err != nil {
+		return nil, err
+	}
+	baseURL, err := resolveEffectiveProvideBaseURL(basic.SiteURL, fallbackBaseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -162,9 +179,12 @@ func (p *ProvideService) buildTVBoxConfig(baseURL, key string, mode model.Subscr
 
 // buildAppSourceConfig 使用订阅守卫确认的密钥生成原生客户端配置。
 // TODO(清理旧版App源): 仅供 HandleProvideApp 使用，随其一并删除。
-func (p *ProvideService) buildAppSourceConfig(baseURL, key string) (map[string]any, error) {
-	baseURL = strings.TrimRight(baseURL, "/")
+func (p *ProvideService) buildAppSourceConfig(fallbackBaseURL, key string) (map[string]any, error) {
 	basic, err := repobase.GetSiteBasic()
+	if err != nil {
+		return nil, err
+	}
+	baseURL, err := resolveEffectiveProvideBaseURL(basic.SiteURL, fallbackBaseURL)
 	if err != nil {
 		return nil, err
 	}

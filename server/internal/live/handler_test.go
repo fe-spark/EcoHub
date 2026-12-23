@@ -12,43 +12,7 @@ import (
 	"server/internal/testutil"
 )
 
-func TestResolveLiveHTTPSOnly_AppNeverFiltered(t *testing.T) {
-	appUAs := []string{
-		"EcoHub-App/1.2.2",
-		"EcoHub-OHOS/1.5.3",
-		"EcoHub-Android/1.0.0",
-		"EcoHub-iOS/1.0.0",
-		"EcoHub/3.4.0",
-	}
-
-	for _, ua := range appUAs {
-		c, _ := testutil.NewTestContext(http.MethodGet, "/api/live/channels?httpsOnly=1")
-		c.Request.TLS = &tls.ConnectionState{}
-		c.Request.RemoteAddr = "127.0.0.1:12345"
-		c.Request.Header.Set("X-Forwarded-Proto", "https")
-		c.Request.Header.Set("User-Agent", ua)
-		if resolveLiveHTTPSOnly(c) {
-			t.Fatalf("expected resolveLiveHTTPSOnly=false for app UA %q", ua)
-		}
-	}
-
-	// 浏览器与 SSR 在 HTTPS 部署环境下仍自动过滤 http:// 混合内容
-	nonAppUAs := []string{
-		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-		"EcoHub-SSR/1.0",
-	}
-	for _, ua := range nonAppUAs {
-		c, _ := testutil.NewTestContext(http.MethodGet, "/api/live/channels")
-		c.Request.RemoteAddr = "127.0.0.1:12345"
-		c.Request.Header.Set("X-Forwarded-Proto", "https")
-		c.Request.Header.Set("User-Agent", ua)
-		if !resolveLiveHTTPSOnly(c) {
-			t.Fatalf("expected resolveLiveHTTPSOnly=true for non-app HTTPS UA %q", ua)
-		}
-	}
-}
-
-func TestGetPublicChannels_AppKeepsHTTPStreamsUnderHTTPS(t *testing.T) {
+func TestGetPublicChannels_NeverFiltersHTTPStreams(t *testing.T) {
 	setupLiveTestEnv(t)
 
 	_, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
@@ -70,6 +34,7 @@ func TestGetPublicChannels_AppKeepsHTTPStreamsUnderHTTPS(t *testing.T) {
 		t.Helper()
 		c, w := testutil.NewTestContext(http.MethodGet, "/api/live/channels")
 		c.Request.TLS = &tls.ConnectionState{}
+		c.Request.Header.Set("X-Forwarded-Proto", "https")
 		c.Request.Header.Set("User-Agent", ua)
 		LiveHd.GetPublicChannels(c)
 		resp := testutil.DecodeResponse(t, w)
@@ -87,18 +52,14 @@ func TestGetPublicChannels_AppKeepsHTTPStreamsUnderHTTPS(t *testing.T) {
 		return page
 	}
 
-	// 1. App 客户端在 HTTPS 请求下保留全部频道与 http:// 线路
-	appPage := decodePage(t, "EcoHub-OHOS/1.5.3")
-	if appPage.TotalChannels != 2 || len(appPage.Channels) != 2 {
-		t.Fatalf("expected app to receive all 2 channels, got %+v", appPage)
-	}
-	if len(appPage.Channels[0].Streams) != 2 {
-		t.Fatalf("expected app CCTV1 to keep both http and https streams, got %+v", appPage.Channels[0].Streams)
-	}
-
-	// 2. Web 浏览器在 HTTPS 请求下仍过滤纯 http 频道与线路
-	webPage := decodePage(t, "Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36")
-	if webPage.TotalChannels != 1 || len(webPage.Channels) != 1 || len(webPage.Channels[0].Streams) != 1 {
-		t.Fatalf("expected web HTTPS to filter plain http streams, got %+v", webPage)
+	// 无论 App 还是 Web 浏览器，在 HTTPS 请求下都完整保留全部频道与 http:// 线路
+	for _, ua := range []string{
+		"EcoHub-OHOS/1.5.3",
+		"Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36",
+	} {
+		page := decodePage(t, ua)
+		if page.TotalChannels != 2 || len(page.Channels) != 2 || len(page.Channels[0].Streams) != 2 {
+			t.Fatalf("expected UA %q to keep all channels and http streams, got %+v", ua, page)
+		}
 	}
 }

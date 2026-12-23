@@ -30,7 +30,7 @@ func (s *ManageService) UpdateSiteBasic(bc model.BasicConfig) error {
 		return err
 	}
 	curr.SiteName = bc.SiteName
-	curr.SiteURL = bc.SiteURL
+	curr.SiteURL = repobase.NormalizeSiteURL(bc.SiteURL)
 	curr.Logo = bc.Logo
 	curr.Keyword = bc.Keyword
 	curr.Describe = bc.Describe

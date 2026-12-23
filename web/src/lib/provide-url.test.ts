@@ -2,13 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildProvideSubscribeUrl, resolveProvideOrigin } from "./provide-url";
 
-test("resolveProvideOrigin 优先使用配置的 siteUrl 并清理末尾斜杠", () => {
+test("resolveProvideOrigin 优先使用配置的 siteUrl，保留端口并剥离路径与非法协议", () => {
   assert.equal(
     resolveProvideOrigin("https://tv.example.com///", "http://192.168.1.10:3000"),
     "https://tv.example.com",
   );
   assert.equal(
+    resolveProvideOrigin("https://eco.example.test:8443/ecohub", "http://192.168.1.10:3000"),
+    "https://eco.example.test:8443",
+  );
+  assert.equal(
     resolveProvideOrigin("   ", "http://192.168.1.10:3000/"),
+    "http://192.168.1.10:3000",
+  );
+  assert.equal(
+    resolveProvideOrigin("javascript:alert(1)", "http://192.168.1.10:3000/manage"),
     "http://192.168.1.10:3000",
   );
 });

@@ -3,6 +3,7 @@ package repobase
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -27,22 +28,31 @@ func ExistSiteConfig() (bool, error) {
 	return count > 0, nil
 }
 
-// NormalizeSiteURL 规范化网站访问地址：trim、去尾斜杠；非法 scheme 返回空。
+// NormalizeSiteURL 规范化网站访问地址，仅保留 scheme://host[:port]（不支持子路径），非法地址返回空。
 func NormalizeSiteURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
-	raw = strings.TrimRight(raw, "/")
 	lower := strings.ToLower(raw)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return raw
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		if !strings.Contains(raw, ".") || strings.ContainsAny(raw, " \t\r\n") {
+			return ""
+		}
+		raw = "https://" + strings.TrimLeft(raw, "/")
 	}
-	// 允许无 scheme 时补 https://
-	if strings.Contains(raw, ".") && !strings.Contains(raw, " ") {
-		return "https://" + strings.TrimLeft(raw, "/")
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil {
+		return ""
 	}
-	return ""
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	if strings.ContainsAny(parsed.Host, " \t\r\n/\\@?#") {
+		return ""
+	}
+	return scheme + "://" + parsed.Host
 }
 
 // SaveSiteBasic 保存网站基本配置信息 (MySQL + Redis 短期缓存)

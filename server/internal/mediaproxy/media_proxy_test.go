@@ -181,4 +181,45 @@ func TestWrapMediaURL(t *testing.T) {
 			t.Errorf("expected cgnat url unproxied, got %q", got)
 		}
 	})
+
+	t.Run("default wp.com proxy skips non-standard ports and normalizes standard ports", func(t *testing.T) {
+		UpdateMediaProxyMemoryCache(model.MediaProxyConfig{Enabled: true})
+
+		// 非标准端口及带 userinfo 的地址保留原图地址（wp.com 仅支持无认证的 80/443）
+		nonStdURLs := []string{
+			"https://images.example.test:8443/logo.png",
+			"http://images.example.test:8080/logo.png",
+			"https://images.example.test:80/logo.png",
+			"http://images.example.test:443/logo.png",
+			"//images.example.test:8443/logo.png",
+			"https://user:pass@images.example.test:443/logo.png",
+			"https://user:pass@images.example.test/logo.png",
+		}
+		for _, u := range nonStdURLs {
+			if got := WrapMediaURL(u); got != u {
+				t.Errorf("expected non-standard port url unproxied: %q -> %q", u, got)
+			}
+		}
+
+		// 显式标准端口（http:80 / https:443）去除端口后继续走默认代理
+		gotHTTPS := WrapMediaURL("https://images.example.test:443/logo.png")
+		if !strings.HasPrefix(gotHTTPS, "https://i") || !strings.HasSuffix(gotHTTPS, ".wp.com/images.example.test/logo.png") {
+			t.Errorf("expected https:443 normalized for wp.com, got %q", gotHTTPS)
+		}
+		gotHTTP := WrapMediaURL("http://images.example.test:80/logo.png")
+		if !strings.HasPrefix(gotHTTP, "https://i") || !strings.HasSuffix(gotHTTP, ".wp.com/images.example.test/logo.png") {
+			t.Errorf("expected http:80 normalized for wp.com, got %q", gotHTTP)
+		}
+
+		// 自定义反代模板不受 wp.com 端口限制
+		UpdateMediaProxyMemoryCache(model.MediaProxyConfig{
+			Enabled:  true,
+			Template: "https://my-proxy.example.com/{url}",
+		})
+		gotCustom := WrapMediaURL("https://images.example.test:8443/logo.png")
+		wantCustom := "https://my-proxy.example.com/images.example.test:8443/logo.png"
+		if gotCustom != wantCustom {
+			t.Errorf("expected custom template to keep non-standard port: got %q, want %q", gotCustom, wantCustom)
+		}
+	})
 }

@@ -165,6 +165,22 @@ func WrapMediaURL(raw string) string {
 		return res
 	}
 
+	// 默认 wp.com（Jetpack）图片代理不支持带认证信息或非 80/443 端口的源站，保留原地址
+	if u.User != nil {
+		return trimmed
+	}
+	if port := u.Port(); port != "" {
+		if ((u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443")) && u.Host == u.Hostname()+":"+port {
+			if rest, ok := strings.CutPrefix(clean, u.Host); ok {
+				clean = u.Hostname() + rest
+			} else {
+				return trimmed
+			}
+		} else {
+			return trimmed
+		}
+	}
+
 	return fmt.Sprintf("https://i%d.wp.com/%s", sum, clean)
 }
 

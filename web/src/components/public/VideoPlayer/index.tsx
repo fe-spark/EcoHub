@@ -455,7 +455,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               title: styles.resultTitle,
               extra: styles.resultExtra,
             }}
-            title="视频加载失败"
+            title={isLive ? "当前浏览器暂不支持或无法播放" : "视频加载失败"}
             extra={[
               <Button
                 type="primary"

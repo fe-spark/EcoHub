@@ -142,7 +142,7 @@ export default function LiveControlPanel({
                 const probe = probeByIndex[idx];
                 const testing = probingIndexes.includes(idx) && !probe;
                 const mixed = isMixedHttpStream(st.url);
-                const probeLabel = mixed ? "HTTP 拦截" : formatProbeLabel(probe, testing);
+                const probeLabel = mixed ? "需 App 观看" : formatProbeLabel(probe, testing);
                 const isBest =
                   activeChannel.streams.length > 1 &&
                   bestIndex === idx &&

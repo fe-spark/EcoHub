@@ -1,3 +1,19 @@
+正式版 **v3.4.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.4`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.4/docs/deploy.md)。
+
+### 升级说明
+
+- v3.x：通过 `ecohub` 安装的，执行 `ecohub update` 或将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.4` 后更新。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.4/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.4 更新内容
+
+- **非标准端口兼容**：订阅接口优先使用后台站点地址并收敛为 `origin`，修复非标准端口下订阅丢端口问题（#148）。
+- **图片代理兼容**：默认 `wp.com` 图片代理跳过非 80/443 端口及含认证信息地址，修复带端口台标 400 失效问题（#148）。
+- **电视直播展示**：移除后端 HTTPS 协议过滤与前端 `httpsOnly` 参数，保留全部频道与线路，不支持播放时提示移步设备端 App 观看。
+- **文档更新**：部署文档补充仅支持根路径部署及非标准端口反代说明，更新 README 推荐信息。
+
+---
+
 正式版 **v3.4.3**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.3`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.3/docs/deploy.md)。
 
 ### 升级说明

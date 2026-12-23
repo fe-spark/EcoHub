@@ -9,6 +9,7 @@ import (
 	"server/internal/middleware"
 	"server/internal/model"
 	"server/internal/model/dto"
+	"server/internal/repobase"
 	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
@@ -18,7 +19,7 @@ type ProvideHandler struct{}
 
 var ProvideHd = new(ProvideHandler)
 
-func resolveProvideBaseURL(c *gin.Context) (string, error) {
+func resolveRequestBaseURL(c *gin.Context) (string, error) {
 	scheme := "http"
 	if c.Request.TLS != nil {
 		scheme = "https"
@@ -45,6 +46,13 @@ func resolveProvideBaseURL(c *gin.Context) (string, error) {
 	}
 
 	return "", errors.New("无法解析当前请求域名，请检查反向代理 Host/X-Forwarded-Host 配置")
+}
+
+func resolveProvideBaseURL(c *gin.Context) (string, error) {
+	if basic, err := repobase.GetSiteBasic(); err == nil && basic.SiteURL != "" {
+		return basic.SiteURL, nil
+	}
+	return resolveRequestBaseURL(c)
 }
 
 func normalizeMediaURL(raw, baseURL string) string {
@@ -199,14 +207,13 @@ func prefixDetailPics(list []model.FilmDetail, baseURL string) []model.FilmDetai
 // HandleProvideConfig 提供给 TVBox/影视仓 的一键网络配置 (config.json)。
 // 对应端点：GET /api/provide/tvbox
 func (h *ProvideHandler) HandleProvideConfig(c *gin.Context) {
-	baseURL, err := resolveProvideBaseURL(c)
-	if err != nil {
-		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
-		return
-	}
+	fallbackBaseURL, reqErr := resolveRequestBaseURL(c)
 	access := middleware.AuthorizedProvideAccess(c)
-	cfg, err := ProvideSvc.buildTVBoxConfig(baseURL, access.Key, access.Mode)
+	cfg, err := ProvideSvc.buildTVBoxConfig(fallbackBaseURL, access.Key, access.Mode)
 	if err != nil {
+		if errors.Is(err, errMissingProvideBaseURL) && reqErr != nil {
+			err = reqErr
+		}
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
 		return
 	}
@@ -225,13 +232,12 @@ func (h *ProvideHandler) HandleProvideConfig(c *gin.Context) {
 // 4. analytics/ingest/event.go 中 isProvideConfigPath 与 NormalizePath 的 /api/provide/app 分支
 // 5. 相关测试与 server/README.md 接口表中的对应行
 func (h *ProvideHandler) HandleProvideApp(c *gin.Context) {
-	baseURL, err := resolveProvideBaseURL(c)
+	fallbackBaseURL, reqErr := resolveRequestBaseURL(c)
+	res, err := ProvideSvc.buildAppSourceConfig(fallbackBaseURL, middleware.AuthorizedProvideAccess(c).Key)
 	if err != nil {
-		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
-		return
-	}
-	res, err := ProvideSvc.buildAppSourceConfig(baseURL, middleware.AuthorizedProvideAccess(c).Key)
-	if err != nil {
+		if errors.Is(err, errMissingProvideBaseURL) && reqErr != nil {
+			err = reqErr
+		}
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
 		return
 	}

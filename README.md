@@ -32,6 +32,7 @@
 
 | 类型 | 服务商 | 说明 | 链接 |
 | --- | --- | --- | --- |
+| 网络 | **速喵云** | 主力推荐，稳定网络服务 | [注册](https://love.meowcloud.cyou/#/register?invite_code=aPaRhav1) |
 | 网络 | **轻语机场** | 主力推荐，稳定网络服务 | [注册](https://www.lajiaoyun.xyz/#/register?code=oLA3JOfG) |
 | 网络 | 赔钱机场 | 备选，低至 1.5 元/月 | [注册](https://xn--mes358aby2apfg.com/register?code=FA4xlzHD&cover=sfw) |
 | 网络 | 良心云 | 备选，低至 2 元/月 | [注册](https://xn--9kqz23b19z.com/#/register?code=xAmvfdic) |

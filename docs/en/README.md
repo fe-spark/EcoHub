@@ -32,6 +32,7 @@
 
 | Kind | Provider | Notes | Link |
 | --- | --- | --- | --- |
+| Network | **MeowCloud** | Recommended; reliable network service | [Register](https://love.meowcloud.cyou/#/register?invite_code=aPaRhav1) |
 | Network | **QingYu** | Recommended; reliable network service | [Register](https://www.lajiaoyun.xyz/#/register?code=oLA3JOfG) |
 | Network | LiangXinYun | Alternative; from ¥2/mo | [Register](https://xn--9kqz23b19z.com/#/register?code=xAmvfdic) |
 | Network | PeiQian | Alternative; from ¥1.5/mo | [Register](https://xn--mes358aby2apfg.com/register?code=FA4xlzHD&cover=sfw) |

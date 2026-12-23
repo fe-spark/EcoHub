@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button, Flex, Input, QRCode, Segmented, Space, theme } from "antd";
 import { CopyOutlined } from "@ant-design/icons";
 import { useSiteConfig } from "./SiteGuard";
-import { copyTextToClipboard } from "@/lib/provide-url";
+import { buildProvideSubscribeUrl, copyTextToClipboard } from "@/lib/provide-url";
 import { useAppMessage } from "@/lib/useAppMessage";
 
 export type Subscription = { requiresReissue?: boolean; key: string; expiresAt: string | null; createdAt: string };
@@ -42,18 +42,11 @@ export function SubscriptionLink({
   const [format, setFormat] = useState<SubscriptionFormat>("tvbox");
   let link = "";
   if ((shared || subscription?.key) && typeof window !== "undefined") {
-    const relative = `/api/provide/${format}`;
-    let url: URL;
-    try {
-      url = new URL(relative, config?.siteUrl || window.location.origin);
-      if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("invalid site URL");
-    } catch {
-      url = new URL(relative, window.location.origin);
-    }
-    if (!shared && subscription?.key) {
-      url.searchParams.set("key", subscription.key);
-    }
-    link = url.toString();
+    link = buildProvideSubscribeUrl(`/api/provide/${format}`, {
+      siteUrl: config?.siteUrl,
+      provideKey: subscription?.key,
+      withKey: !shared,
+    });
   }
 
   return (

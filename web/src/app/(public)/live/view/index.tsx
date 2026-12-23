@@ -207,7 +207,7 @@ export default function LivePageView() {
       return;
     }
 
-    message.warning("暂无可用线路");
+    message.warning("暂无可用线路，请移步设备端 App 观看");
   }, [activeChannel, bestIndex, message, probeByIndex]);
 
   const handlePlayStart = useCallback(() => {
@@ -278,7 +278,9 @@ export default function LivePageView() {
               ) : (
                 <div className={styles.playerFallback}>
                   <VideoCameraOutlined className={styles.fallbackIcon} />
-                  <span>{mixedBlocked ? "HTTP 协议流不支持" : "未选择频道"}</span>
+                  <span>
+                    {mixedBlocked ? "当前浏览器不支持此直播流，请移步设备端 App 观看" : "未选择频道"}
+                  </span>
                 </div>
               )}
             </div>

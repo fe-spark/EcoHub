@@ -187,8 +187,6 @@ export function useLiveChannels({
       }
 
       try {
-        const httpsOnly =
-          typeof window !== "undefined" && window.location.protocol === "https:" ? "1" : "0";
         const resp = await ApiGet<LiveChannelsData>(
           "/live/channels",
           {
@@ -196,7 +194,6 @@ export function useLiveChannels({
             keyword: normalizedKeyword,
             page: targetPage,
             pageSize: LIVE_PAGE_SIZE,
-            httpsOnly,
           },
           undefined,
           { signal: controller.signal },

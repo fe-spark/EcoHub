@@ -5,13 +5,28 @@ export interface ProvideUrlOptions {
   withKey?: boolean;
 }
 
+function extractOrigin(raw?: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.origin;
+    }
+  } catch {
+    // 非法地址忽略，回退到下一级来源
+  }
+  return "";
+}
+
 export function resolveProvideOrigin(siteUrl?: string, fallbackOrigin?: string): string {
-  const configured = String(siteUrl || "").trim().replace(/\/+$/, "");
+  const configured = extractOrigin(siteUrl);
   if (configured) {
     return configured;
   }
-  if (fallbackOrigin) {
-    return fallbackOrigin.trim().replace(/\/+$/, "");
+  const fallback = extractOrigin(fallbackOrigin);
+  if (fallback) {
+    return fallback;
   }
   if (typeof window !== "undefined") {
     return window.location.origin;

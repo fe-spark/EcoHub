@@ -9,7 +9,6 @@ import (
 	"server/internal/httpx"
 	"server/internal/model"
 	"server/internal/model/dto"
-	"server/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -18,51 +17,18 @@ type LiveHandler struct{}
 
 var LiveHd = new(LiveHandler)
 
-// GetPublicChannels 前台分页获取聚合直播频道列表
+// GetPublicChannels 前台分页获取聚合直播频道列表（不做协议过滤，完整返回所有线路）
 func (h *LiveHandler) GetPublicChannels(c *gin.Context) {
 	group := c.Query("group")
 	keyword := c.Query("keyword")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", strconv.Itoa(defaultLivePageSize)))
-	httpsOnly := resolveLiveHTTPSOnly(c)
-	payload, err := LiveSvc.GetPublicChannelsPage(group, keyword, page, pageSize, httpsOnly)
+	payload, err := LiveSvc.GetPublicChannelsPage(group, keyword, page, pageSize)
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
 	}
 	dto.Success(payload, "获取直播频道成功", c)
-}
-
-func resolveLiveHTTPSOnly(c *gin.Context) bool {
-	if c == nil {
-		return false
-	}
-	// 原生客户端不受浏览器 HTTPS 混合内容限制，不过滤明文 http:// 直播流
-	if httpx.IsAppRequest(c) {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(c.Query("httpsOnly"))) {
-	case "1", "true", "yes":
-		return true
-	case "0", "false", "no":
-		return false
-	}
-	if c.Request == nil {
-		return false
-	}
-	if c.Request.TLS != nil {
-		return true
-	}
-	if utils.IsTrustedForwardedPeer(c.Request.RemoteAddr) {
-		proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
-		if i := strings.IndexByte(proto, ','); i >= 0 {
-			proto = strings.TrimSpace(proto[:i])
-		}
-		if strings.EqualFold(proto, "https") {
-			return true
-		}
-	}
-	return false
 }
 
 // HandleProvideLive 订阅接口：输出 TVBox TXT 或 M3U 格式直播源

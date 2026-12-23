@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"server/internal/mediaproxy"
 	"server/internal/model"
 
 	"github.com/gin-gonic/gin"
@@ -98,4 +99,27 @@ func TestSiteMediaProxyConfig_GetAndPost(t *testing.T) {
 			t.Errorf("expected error message mentioning http, got: %s", w2.Body.String())
 		}
 	})
+}
+
+func TestUpdateSiteBasic_NormalizesSiteURLForMediaProxyRuntime(t *testing.T) {
+	setupManageConfigDB(t)
+	defer mediaproxy.InvalidateMediaProxyMemoryCache()
+
+	err := ManageSvc.UpdateSiteBasic(model.BasicConfig{
+		SiteName: "EcoHub",
+		SiteURL:  "eco.example.test:8443/sub",
+		MediaProxy: model.MediaProxyConfig{
+			Enabled:  true,
+			Template: "https://custom.proxy.com/{url}",
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdateSiteBasic failed: %v", err)
+	}
+
+	// 保存无 scheme / 带路径的站点地址后，内存反代上下文应立即拿到规范化后的 origin，本站图片跳过反代
+	localPic := "https://eco.example.test:8443/upload/logo.png"
+	if got := mediaproxy.WrapMediaURL(localPic); got != localPic {
+		t.Fatalf("expected same-site image unproxied after UpdateSiteBasic, got %q", got)
+	}
 }

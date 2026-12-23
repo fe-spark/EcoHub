@@ -1,10 +1,17 @@
 package portal
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"server/internal/config"
+	"server/internal/infra/db"
 	"server/internal/repobase"
 	"server/internal/sourcecatalog"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 
 	"server/internal/model"
 )
@@ -131,5 +138,104 @@ func TestProvideService_GetVodList_EmptyWhenNoPrimarySource(t *testing.T) {
 	}
 	if cur != 1 || pages != 1 || total != 0 || len(list) != 0 {
 		t.Fatalf("expected empty list when no primary source, got cur=%d pages=%d total=%d list=%+v", cur, pages, total, list)
+	}
+}
+
+func TestResolveProvideBaseURL_PreferSiteURLWithNonStandardPort(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	gdb := setupFilmServiceTestDB(t)
+	if err := gdb.Create(&model.FilmSource{
+		Id: "src_a", Name: "主站", Uri: "https://a.example/api", State: true, Sort: 0,
+	}).Error; err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	_ = sourcecatalog.RefreshCollectSourceCatalog()
+
+	// 未配置 SiteURL 时回退到请求头 Host + X-Forwarded-Proto
+	w1 := httptest.NewRecorder()
+	c1, _ := gin.CreateTestContext(w1)
+	c1.Request = httptest.NewRequest(http.MethodGet, "/api/provide/tvbox", nil)
+	c1.Request.RemoteAddr = "127.0.0.1:12345"
+	c1.Request.Host = "eco.example.test"
+	c1.Request.Header.Set("X-Forwarded-Proto", "https")
+
+	got1, err := resolveProvideBaseURL(c1)
+	if err != nil || got1 != "https://eco.example.test" {
+		t.Fatalf("without SiteURL expected https://eco.example.test, got %q err=%v", got1, err)
+	}
+
+	// 配置带非标准端口（及多余子路径）的 SiteURL 后，即使反代 Host 丢失端口，仍使用完整 SiteURL 的 origin
+	if err := repobase.SaveSiteBasic(model.BasicConfig{
+		SiteName: "EcoHub",
+		SiteURL:  "https://eco.example.test:8443/ecohub",
+	}); err != nil {
+		t.Fatalf("save site basic: %v", err)
+	}
+
+	got2, err := resolveProvideBaseURL(c1)
+	if err != nil || got2 != "https://eco.example.test:8443" {
+		t.Fatalf("with SiteURL expected https://eco.example.test:8443, got %q err=%v", got2, err)
+	}
+
+	// 验证 /api/provide/tvbox 返回的 sites[].api 保留 :8443 端口
+	w2 := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(w2)
+	c2.Request = httptest.NewRequest(http.MethodGet, "/api/provide/tvbox", nil)
+	c2.Request.RemoteAddr = "127.0.0.1:12345"
+	c2.Request.Host = "eco.example.test"
+	c2.Request.Header.Set("X-Forwarded-Proto", "https")
+	ProvideHd.HandleProvideConfig(c2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d body=%s", w2.Code, w2.Body.String())
+	}
+	var payload struct {
+		Sites []struct {
+			API string `json:"api"`
+		} `json:"sites"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal tvbox config: %v", err)
+	}
+	if len(payload.Sites) == 0 || payload.Sites[0].API != "https://eco.example.test:8443/api/provide/vod" {
+		t.Fatalf("expected sites[0].api to keep :8443, got %+v", payload.Sites)
+	}
+
+	// 验证 /api/provide/app 同样优先使用 SiteURL 的 :8443
+	w3 := httptest.NewRecorder()
+	c3, _ := gin.CreateTestContext(w3)
+	c3.Request = httptest.NewRequest(http.MethodGet, "/api/provide/app", nil)
+	c3.Request.RemoteAddr = "127.0.0.1:12345"
+	c3.Request.Host = "eco.example.test"
+	c3.Request.Header.Set("X-Forwarded-Proto", "https")
+	ProvideHd.HandleProvideApp(c3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for /app, got %d body=%s", w3.Code, w3.Body.String())
+	}
+	var appPayload struct {
+		Data struct {
+			SiteURL string `json:"site_url"`
+			LiveURL string `json:"live_url"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w3.Body.Bytes(), &appPayload); err != nil {
+		t.Fatalf("unmarshal app config: %v", err)
+	}
+	if appPayload.Data.SiteURL != "https://eco.example.test:8443" || appPayload.Data.LiveURL != "https://eco.example.test:8443/api/provide/live" {
+		t.Fatalf("expected app config to keep :8443, got %+v", appPayload.Data)
+	}
+
+	// 数据库不可用且请求缺 Host 时，不得把底层数据库错误覆盖成域名解析错误
+	prevDB := db.Mdb
+	db.Mdb = nil
+	t.Cleanup(func() { db.Mdb = prevDB })
+	_ = repobase.DropConfigCache(config.SiteConfigBasic)
+
+	w4 := httptest.NewRecorder()
+	c4, _ := gin.CreateTestContext(w4)
+	c4.Request = httptest.NewRequest(http.MethodGet, "/api/provide/tvbox", nil)
+	c4.Request.Host = ""
+	ProvideHd.HandleProvideConfig(c4)
+	if w4.Code != http.StatusInternalServerError || !strings.Contains(w4.Body.String(), "数据库未连接") {
+		t.Fatalf("expected underlying DB error preserved, got status=%d body=%s", w4.Code, w4.Body.String())
 	}
 }
