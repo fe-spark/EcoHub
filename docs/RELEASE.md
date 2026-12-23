@@ -1,3 +1,17 @@
+测试版 **v3.4.5-beta.1**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.1`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.1/docs/deploy.md)。
+
+### 升级说明
+
+- v3.x：通过 `ecohub` 安装的，将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.1` 后执行 `ecohub update`（注意：`ecohub update` 会从 `main` 拉取编排文件，测试本版编排可直接参考 PR 中的 `deploy/release/compose.yml`）。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.1/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.5-beta.1 更新内容
+
+- **MySQL 内存调优**：默认编排关闭 `performance_schema` 与 `binlog`，缓冲池调整为 `256M`、重做日志调整为 `128M`（#127）。
+- **部署文档**：同步手动 `docker run` 示例参数及 `MYSQL_INNODB_*` 默认值与调优说明（#127）。
+
+---
+
 正式版 **v3.4.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.4`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.4/docs/deploy.md)。
 
 ### 升级说明

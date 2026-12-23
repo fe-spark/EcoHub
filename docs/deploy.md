@@ -49,7 +49,9 @@ JWT_SECRET="$(openssl rand -hex 32)"
 docker run -d --name Eco-mysql --restart always --network Eco-network \
   -e MYSQL_ROOT_PASSWORD="$MYSQL_ROOT_PASSWORD" \
   -e MYSQL_DATABASE=eco -e MYSQL_USER=eco -e MYSQL_PASSWORD="$MYSQL_PASSWORD" \
-  -v ~/ecohub/data/mysql:/var/lib/mysql mysql:8.4
+  -v ~/ecohub/data/mysql:/var/lib/mysql mysql:8.4 \
+  --performance-schema=OFF --innodb-buffer-pool-size=256M --innodb-redo-log-capacity=128M \
+  --disable-log-bin --innodb-flush-log-at-trx-commit=2
 
 docker run -d --name Eco-redis --restart always --network Eco-network \
   -v ~/ecohub/data/redis:/data redis:7.4-alpine redis-server --requirepass "$REDIS_PASSWORD"
@@ -129,7 +131,7 @@ services:
 | `MYSQL_ROOT_PASSWORD` | `ecohub`（模板注入） | 内置 MySQL | 仅首次初始化生效 |
 | `MYSQL_HOST` / `PORT` / `USER` / `DBNAME` | `mysql` / `3306` / `eco` / `eco` | 应用 / MySQL | 数据库连接参数 |
 | `MYSQL_PASSWORD` | 空串（模板注入 `ecohub`） | 应用 / MySQL | 内置 MySQL 仅首次初始化设置 |
-| `MYSQL_INNODB_BUFFER_POOL_SIZE` / `REDO_LOG_CAPACITY` | `1G` / `512M` | 内置 MySQL | InnoDB 内存与重做日志 |
+| `MYSQL_INNODB_BUFFER_POOL_SIZE` / `REDO_LOG_CAPACITY` | `256M` / `128M` | 内置 MySQL | InnoDB 缓冲池与重做日志（内置 MySQL 默认关闭 `performance_schema` 与 `binlog`；小内存可改 `128M` / `64M`，大库可调至 `512M`–`1G`） |
 | `REDIS_HOST` / `PORT` / `DB` | `redis` / `6379` / `0` | 应用 | Redis 连接参数 |
 | `REDIS_PASSWORD` | 空串（模板注入 `ecohub`） | 应用 / Redis | 重启生效 |
 
