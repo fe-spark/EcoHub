@@ -263,6 +263,9 @@ func scoreCandidates(query danmakuTitleInfo, candidates []dandanAnime, hintCat s
 		if tier == tierNone {
 			continue
 		}
+		if hintConflictsWithCandidate(query, hint, hintCat, anime, candInfo) {
+			continue
+		}
 		edPenalty := 0
 		if len(query.EditionTags) == 0 && len(candInfo.EditionTags) > 0 {
 			edPenalty = len(candInfo.EditionTags)
@@ -386,6 +389,29 @@ func selectDandanplayCandidateByChoice(rawTitle string, candidates []dandanAnime
 	}, fmt.Sprintf("已选《%s》，未找到第%d集", matched[0].AnimeTitle, targetEpisode)
 }
 
+// hintConflictsWithCandidate 拦截单集电影与多集电视剧/综艺之间的硬形态冲突，避免无真身时跨形态错配弹幕。
+// 连载剧/动漫/综艺刚更第 1 集或上游仅录首集时不因集数硬拦截；动漫与电影/电视剧、纪录片与电影/电视剧不作品类互斥。
+func hintConflictsWithCandidate(query danmakuTitleInfo, hint sniffQueryHint, hintCat string, anime dandanAnime, candInfo danmakuTitleInfo) bool {
+	isSeriesCat := func(cat string) bool {
+		return cat == "电视剧" || cat == "综艺" || cat == "动漫"
+	}
+	candCat := normalizeHintCategory(candInfo.Category)
+	epCount := len(anime.Episodes)
+	if hint.TotalEpisodes == 1 && epCount > 3 && !isSeriesCat(hintCat) {
+		return true
+	}
+	if hint.TotalEpisodes >= 6 && epCount == 1 && !isSeriesCat(candCat) {
+		return true
+	}
+	if query.Category == "" && hintCat != "" && candCat != "" {
+		if (hintCat == "电影" && (candCat == "电视剧" || candCat == "综艺")) ||
+			((hintCat == "电视剧" || hintCat == "综艺") && candCat == "电影") {
+			return true
+		}
+	}
+	return false
+}
+
 func canonicalDanmakuCategory(raw string) string {
 	if norm := normalizeHintCategory(raw); norm != "" {
 		return norm
@@ -398,16 +424,18 @@ func normalizeHintCategory(raw string) string {
 	switch {
 	case s == "":
 		return ""
-	case strings.Contains(s, "电影") || strings.Contains(s, "片") && !strings.Contains(s, "纪录片") && !strings.Contains(s, "动画"):
-		return "电影"
-	case strings.Contains(s, "动漫") || strings.Contains(s, "动画") || strings.Contains(s, "番剧") || strings.Contains(s, "国漫") || strings.Contains(s, "日漫"):
-		return "动漫"
-	case strings.Contains(s, "综艺"):
-		return "综艺"
-	case strings.Contains(s, "纪录"):
+	case strings.Contains(s, "纪录") || strings.Contains(s, "documentary"):
 		return "纪录片"
-	case strings.Contains(s, "剧"):
+	case strings.Contains(s, "电影") || strings.Contains(s, "剧场版") || strings.Contains(s, "movie") || strings.Contains(s, "film"):
+		return "电影"
+	case strings.Contains(s, "动漫") || strings.Contains(s, "动画") || strings.Contains(s, "番剧") || strings.Contains(s, "国漫") || strings.Contains(s, "日漫") || strings.Contains(s, "少儿") || strings.Contains(s, "anime") || strings.Contains(s, "cartoon"):
+		return "动漫"
+	case strings.Contains(s, "综艺") || strings.Contains(s, "variety"):
+		return "综艺"
+	case strings.Contains(s, "剧") || strings.Contains(s, "playlet") || strings.Contains(s, "drama") || strings.Contains(s, "tv"):
 		return "电视剧"
+	case strings.Contains(s, "片"):
+		return "电影"
 	default:
 		return ""
 	}

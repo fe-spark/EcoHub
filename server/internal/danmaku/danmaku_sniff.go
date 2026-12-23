@@ -82,7 +82,7 @@ func FetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOptions) string {
 	keyTitle := cacheTitleKey(title)
 	if opts.AnimeID > 0 || strings.TrimSpace(opts.AnimeTitle) != "" {
-		return fmt.Sprintf("%s:Danmaku:v6:%s:%s:sel:%d:%s:%d",
+		return fmt.Sprintf("%s:Danmaku:v7:%s:%s:sel:%d:%s:%d",
 			config.RedisKeyPrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
@@ -99,7 +99,7 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 		epShape = "m"
 	}
 	if opts.Hint.Year > 0 || hintCat != "" || epShape != "" {
-		return fmt.Sprintf("%s:Danmaku:v6:%s:%s:h:%d:%s:%s:%d",
+		return fmt.Sprintf("%s:Danmaku:v7:%s:%s:h:%d:%s:%s:%d",
 			config.RedisKeyPrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
@@ -109,7 +109,7 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 			episode,
 		)
 	}
-	return fmt.Sprintf("%s:Danmaku:v6:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
+	return fmt.Sprintf("%s:Danmaku:v7:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
 }
 
 func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episode int, opts danmakuSniffOptions) sniffResult {

@@ -1,6 +1,7 @@
 package danmaku
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -628,5 +629,125 @@ func TestFilterCandidatesByTotalEpisodes(t *testing.T) {
 	gotFallback := filterCandidatesByTotalEpisodes(shortOnly, 172, 0, "")
 	if len(gotFallback) != 1 {
 		t.Fatalf("expected fallback to keep original list when all filtered out, got %+v", gotFallback)
+	}
+}
+
+func TestSelectDandanplayEpisode_RegionalMovieCategoryAndHardConflict(t *testing.T) {
+	tvEps := make([]dandanEpisode, 50)
+	for i := range tvEps {
+		tvEps[i] = ep(int64(462080+i), fmt.Sprintf("【youku】 第%d集", i+1))
+	}
+
+	candidates := []dandanAnime{
+		{AnimeID: 511, AnimeTitle: "神话(2010)【电视剧】from 360", Episodes: tvEps},
+		{AnimeID: 6824769, AnimeTitle: "神话(2005)【华语电影】from tencent", Episodes: []dandanEpisode{ep(462407, "【qq】 神话")}},
+		{AnimeID: 499375, AnimeTitle: "神话(2005)【华语电影】from migu", Episodes: []dandanEpisode{ep(462573, "【migu】 神话")}},
+		{AnimeID: 8627489, AnimeTitle: "神话(2005)【华语电影】from iqiyi", Episodes: []dandanEpisode{ep(462575, "【qiyi】 第1集 正片")}},
+		{AnimeID: 1324030, AnimeTitle: "神话(2005)【华语电影】from youku", Episodes: []dandanEpisode{ep(462576, "【youku】 神话")}},
+	}
+
+	// 1. 2005 电影《神话》应识别「【华语电影】」后缀与跨平台镜像，精准命中 2005 电影而非 2010 50 集电视剧
+	got, reason := selectDandanplayEpisodeWithHint("神话", 1, candidates, sniffQueryHint{
+		Year:          2005,
+		Category:      "爱情片",
+		TotalEpisodes: 1,
+	})
+	if reason != "" || got.AnimeID != 6824769 || got.EpisodeID != 462407 {
+		t.Fatalf("expected 2005 movie 神话, got %+v reason=%q", got, reason)
+	}
+	if len(got.Fallbacks) != 2 {
+		t.Fatalf("expected 2 cross-platform mirror fallbacks, got %+v", got.Fallbacks)
+	}
+
+	// 2. 即使搜索结果中只有 50 集电视剧，单集电影也不得自动错配为电视剧弹幕
+	noMovie, reason := selectDandanplayEpisodeWithHint("神话", 1, candidates[:1], sniffQueryHint{
+		Year:          2005,
+		Category:      "爱情片",
+		TotalEpisodes: 1,
+	})
+	if noMovie.EpisodeID != 0 || !strings.Contains(reason, "没有匹配到") {
+		t.Fatalf("single-episode movie must not auto-match 50-ep TV series, got %+v reason=%q", noMovie, reason)
+	}
+
+	// 3. 即使搜索结果中只有单集电影，多集电视剧也不得自动错配为电影弹幕
+	noTV, reason := selectDandanplayEpisodeWithHint("神话", 1, candidates[1:], sniffQueryHint{
+		Year:          2010,
+		Category:      "国产剧",
+		TotalEpisodes: 50,
+	})
+	if noTV.EpisodeID != 0 || !strings.Contains(reason, "没有匹配到") {
+		t.Fatalf("50-ep TV series must not auto-match 1-ep movie, got %+v reason=%q", noTV, reason)
+	}
+
+	// 4. 连载电视剧刚更第 1 集（或上游仅收录第 1 集）不应因集数差异被误杀
+	ongoingEp1, reason := selectDandanplayEpisodeWithHint("神话", 1, candidates[:1], sniffQueryHint{
+		Year:          2010,
+		Category:      "国产剧",
+		TotalEpisodes: 1,
+	})
+	if reason != "" || ongoingEp1.AnimeID != 511 {
+		t.Fatalf("ongoing TV series with 1 local episode should still match TV candidate, got %+v reason=%q", ongoingEp1, reason)
+	}
+	upstreamEp1Only := []dandanAnime{
+		{AnimeID: 512, AnimeTitle: "新播热剧(2026)【电视剧】from qq", Episodes: []dandanEpisode{ep(51201, "第1集")}},
+	}
+	gotUpstreamEp1, reason := selectDandanplayEpisodeWithHint("新播热剧", 1, upstreamEp1Only, sniffQueryHint{
+		Year:          2026,
+		Category:      "国产剧",
+		TotalEpisodes: 8,
+	})
+	if reason != "" || gotUpstreamEp1.AnimeID != 512 {
+		t.Fatalf("TV candidate with only 1 upstream episode should not be rejected, got %+v reason=%q", gotUpstreamEp1, reason)
+	}
+
+	// 5. 站点分类「剧场版」应归类为电影而非电视剧，能正常命中电影弹幕源
+	theaterGot, reason := selectDandanplayEpisodeWithHint("神话", 1, candidates, sniffQueryHint{
+		Year:          2005,
+		Category:      "剧场版",
+		TotalEpisodes: 1,
+	})
+	if reason != "" || theaterGot.AnimeID != 6824769 {
+		t.Fatalf("剧场版 category should match movie candidate, got %+v reason=%q", theaterGot, reason)
+	}
+
+	// 6. 「动画电影」与「电影」应归一化为同大类，跨平台镜像不误判歧义
+	animMovieMirrors := []dandanAnime{
+		{AnimeID: 701, AnimeTitle: "哪吒之魔童降世(2019)【动画电影】from tencent", Episodes: []dandanEpisode{ep(70101, "正片")}},
+		{AnimeID: 702, AnimeTitle: "哪吒之魔童降世(2019)【电影】from 360", Episodes: []dandanEpisode{ep(70201, "正片")}},
+	}
+	gotAnimMovie, reason := selectDandanplayEpisode("哪吒之魔童降世", 1, animMovieMirrors)
+	if reason != "" || gotAnimMovie.AnimeID != 701 {
+		t.Fatalf("动画电影 and 电影 mirrors should merge, got %+v reason=%q", gotAnimMovie, reason)
+	}
+
+	// 7. 品类剥离边界：PLAYLET 正常剥离，(大电影)/(Short) 等片名副标不得误剥
+	playletInfo := parseDanmakuTitle("神话御兽师(2026)【PLAYLET】from renren")
+	if playletInfo.BaseNorm != "神话御兽师" || playletInfo.Year != 2026 || normalizeHintCategory(playletInfo.Category) != "电视剧" {
+		t.Fatalf("unexpected playlet parse: %+v", playletInfo)
+	}
+	if bigMovie := parseDanmakuTitle("猫和老鼠(大电影)"); bigMovie.BaseNorm == "猫和老鼠" || bigMovie.Category != "" {
+		t.Fatalf("(大电影) must not be stripped as category: %+v", bigMovie)
+	}
+	if shortFilm := parseDanmakuTitle("Bao (Short)"); shortFilm.BaseNorm == "bao" || shortFilm.Category != "" {
+		t.Fatalf("(Short) must not be stripped as category: %+v", shortFilm)
+	}
+
+	// 8. 验证站点导航与上游常见品类标签归一化
+	catCases := map[string]string{
+		"华语电影":    "电影",
+		"动画电影":    "电影",
+		"剧场版":     "电影",
+		"爱情片":     "电影",
+		"动漫片":     "动漫",
+		"动画片":     "动漫",
+		"综艺片":     "综艺",
+		"纪录片":     "纪录片",
+		"国产剧":     "电视剧",
+		"PLAYLET": "电视剧",
+	}
+	for raw, want := range catCases {
+		if gotCat := normalizeHintCategory(raw); gotCat != want {
+			t.Fatalf("normalizeHintCategory(%q) = %q, want %q", raw, gotCat, want)
+		}
 	}
 }
