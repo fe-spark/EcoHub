@@ -157,6 +157,7 @@ func start() {
 		}
 	}()
 
+	bootstrap.ClearStartupDerivedCaches()
 	if err := bootstrap.InitSvc.DefaultDataInit(); err != nil {
 		log.Fatalf("[Init] 初始化失败: %v", err)
 	}

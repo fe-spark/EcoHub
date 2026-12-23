@@ -55,7 +55,7 @@ func invalidateHomeCacheForSource(sourceID string) {
 		return
 	}
 	version := filmsnapshot.GetActiveReadModelVersion()
-	cacheKey := fmt.Sprintf("%s:v%s:src_%s:home:v2", config.IndexPageCacheKey, version, strings.TrimSpace(sourceID))
+	cacheKey := fmt.Sprintf("%s:v%s:src_%s:home", config.IndexPageCacheKey, version, strings.TrimSpace(sourceID))
 	_ = db.Rdb.Del(db.Cxt, cacheKey).Err()
 }
 

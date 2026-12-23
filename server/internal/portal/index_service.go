@@ -81,7 +81,7 @@ func (i *IndexService) IndexPage(sourceIdOpt ...string) (map[string]any, error) 
 		}, nil
 	}
 	version := filmsnapshot.GetActiveReadModelVersion()
-	cacheKey := fmt.Sprintf("%s:v%s:src_%s:home:v2", config.IndexPageCacheKey, version, sourceId)
+	cacheKey := fmt.Sprintf("%s:v%s:src_%s:home", config.IndexPageCacheKey, version, sourceId)
 	if db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, cacheKey).Result(); err == nil && data != "" {
 			var cached map[string]any

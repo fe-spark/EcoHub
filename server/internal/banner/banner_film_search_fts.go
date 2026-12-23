@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"server/internal/config"
 	"server/internal/film/snapshot"
 	"server/internal/infra/db"
 	"server/internal/model"
@@ -101,7 +102,7 @@ func buildSafeBooleanFTQuery(keyword string) (string, bool) {
 
 func crossSearchCacheKey(sourceID, keyword string) string {
 	sum := sha1.Sum([]byte(keyword))
-	return fmt.Sprintf("ecohub:cs:mids:v5:%s:%s:%s", sourceID, snapshot.GetSearchCacheVersion(), hex.EncodeToString(sum[:8]))
+	return fmt.Sprintf("%s:%s:%s:%s", config.CrossSearchCachePrefix, sourceID, snapshot.GetSearchCacheVersion(), hex.EncodeToString(sum[:8]))
 }
 
 func readCrossSearchCachedMids(sourceID, keyword string) ([]int64, bool) {

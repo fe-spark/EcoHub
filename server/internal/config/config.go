@@ -95,6 +95,14 @@ const (
 	SearchCacheVersionKey = RedisKeyPrefix + ":Search:Version"
 	// FilmSearchCachePrefix 前台搜索缓存 key 前缀
 	FilmSearchCachePrefix = RedisKeyPrefix + ":Search:Result"
+	// CrossSearchCachePrefix 跨站选片检索结果缓存 key 前缀
+	CrossSearchCachePrefix = RedisKeyPrefix + ":Search:CrossMids"
+
+	// --- 2.5 弹幕缓存 (Danmaku) ---
+	// DanmakuCachePrefix 全网弹幕嗅探结果缓存 key 前缀
+	DanmakuCachePrefix = RedisKeyPrefix + ":Danmaku"
+	// DanmakuSearchCachePrefix 弹幕搜索候选结果缓存 key 前缀
+	DanmakuSearchCachePrefix = RedisKeyPrefix + ":DanmakuSearch"
 
 	// --- 3. 影片动态数据与只读快照 (Film & Snapshot) ---
 	// SnapshotActiveVersionKey 前台只读影片列表快照当前生效版本（重启备忘）

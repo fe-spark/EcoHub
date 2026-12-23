@@ -82,8 +82,8 @@ func FetchSniffedDanmaku(cfg model.DanmakuConfig, title string, episode int, use
 func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOptions) string {
 	keyTitle := cacheTitleKey(title)
 	if opts.AnimeID > 0 || strings.TrimSpace(opts.AnimeTitle) != "" {
-		return fmt.Sprintf("%s:Danmaku:v8:%s:%s:sel:%d:%s:%d",
-			config.RedisKeyPrefix,
+		return fmt.Sprintf("%s:%s:%s:sel:%d:%s:%d",
+			config.DanmakuCachePrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
 			opts.AnimeID,
@@ -99,8 +99,8 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 		epShape = "m"
 	}
 	if opts.Hint.Year > 0 || hintCat != "" || epShape != "" {
-		return fmt.Sprintf("%s:Danmaku:v8:%s:%s:h:%d:%s:%s:%d",
-			config.RedisKeyPrefix,
+		return fmt.Sprintf("%s:%s:%s:h:%d:%s:%s:%d",
+			config.DanmakuCachePrefix,
 			url.QueryEscape(baseURL),
 			keyTitle,
 			opts.Hint.Year,
@@ -109,7 +109,7 @@ func buildSniffCacheKey(baseURL, title string, episode int, opts danmakuSniffOpt
 			episode,
 		)
 	}
-	return fmt.Sprintf("%s:Danmaku:v8:%s:%s:%d", config.RedisKeyPrefix, url.QueryEscape(baseURL), keyTitle, episode)
+	return fmt.Sprintf("%s:%s:%s:%d", config.DanmakuCachePrefix, url.QueryEscape(baseURL), keyTitle, episode)
 }
 
 func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episode int, opts danmakuSniffOptions) sniffResult {
@@ -262,7 +262,7 @@ func fetchSniffedDanmakuWithOptions(cfg model.DanmakuConfig, title string, episo
 }
 
 func fetchDandanplaySearchAnimes(cfg model.DanmakuConfig, baseURL, searchTitle string, opts danmakuSniffOptions) ([]dandanAnime, error) {
-	searchCacheKey := fmt.Sprintf("%s:DanmakuSearch:v1:%s:%s", config.RedisKeyPrefix, url.QueryEscape(baseURL), url.QueryEscape(searchTitle))
+	searchCacheKey := fmt.Sprintf("%s:%s:%s", config.DanmakuSearchCachePrefix, url.QueryEscape(baseURL), url.QueryEscape(searchTitle))
 	if opts.UseCache && !opts.Refresh && db.Rdb != nil {
 		if data, err := db.Rdb.Get(db.Cxt, searchCacheKey).Result(); err == nil && data != "" {
 			var cached []dandanAnime
