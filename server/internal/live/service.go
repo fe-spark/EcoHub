@@ -31,6 +31,7 @@ var (
 	liveSfGroup        singleflight.Group
 	liveChannelsCache  gzipCache[model.LiveChannelsPayload]
 	liveSyncRunning    atomic.Bool
+	liveSyncPending    atomic.Bool
 	liveWriteMu        sync.Mutex
 )
 
@@ -94,12 +95,7 @@ func (s *LiveService) SyncIPTVApi() (*model.LiveSource, string, error) {
 	return s.syncManagedSourceAndEpg(src)
 }
 
-func (s *LiveService) syncManagedSourceAndEpg(src *model.LiveSource) (*model.LiveSource, string, error) {
-	if !liveSyncRunning.CompareAndSwap(false, true) {
-		return src, "", ErrLiveSyncRunning
-	}
-	defer liveSyncRunning.Store(false)
-
+func (s *LiveService) runSingleManagedSync(src *model.LiveSource) (*model.LiveSource, string, error) {
 	synced, err := s.syncSourceRecord(src)
 	if err != nil {
 		return synced, "", err
@@ -110,6 +106,51 @@ func (s *LiveService) syncManagedSourceAndEpg(src *model.LiveSource) (*model.Liv
 	return synced, "", nil
 }
 
+func (s *LiveService) releaseLiveSyncLock() {
+	defer liveSyncRunning.Store(false)
+	// 释放锁前排空保存期间登记的 pending，避免新配置停留在空列表
+	for liveSyncPending.CompareAndSwap(true, false) {
+		latest, lErr := findManagedIPTVApiSource()
+		if lErr != nil || latest == nil || !latest.Enabled {
+			break
+		}
+		_, _, _ = s.runSingleManagedSync(latest)
+	}
+}
+
+func (s *LiveService) syncManagedSourceAndEpg(src *model.LiveSource) (*model.LiveSource, string, error) {
+	if !liveSyncRunning.CompareAndSwap(false, true) {
+		return src, "", ErrLiveSyncRunning
+	}
+	defer s.releaseLiveSyncLock()
+	return s.runSingleManagedSync(src)
+}
+
+// syncSavedManagedSource 供保存配置后调用：若恰好与在途同步撞锁，则登记 pending 并复核一次锁状态，避免漏触发新配置同步
+func (s *LiveService) syncSavedManagedSource(src *model.LiveSource) (*model.LiveSource, string, error) {
+	synced, warn, err := s.syncManagedSourceAndEpg(src)
+	if !errors.Is(err, ErrLiveSyncRunning) {
+		return synced, warn, err
+	}
+	liveSyncPending.Store(true)
+	if !liveSyncRunning.CompareAndSwap(false, true) {
+		return src, "", ErrLiveSyncRunning
+	}
+	defer s.releaseLiveSyncLock()
+	if !liveSyncPending.CompareAndSwap(true, false) {
+		// pending 已被上一轮持锁者消费，返回最新数据库状态，避免误报待同步
+		if latest, lErr := findManagedIPTVApiSource(); lErr == nil && latest != nil {
+			return latest, "", nil
+		}
+		return src, "", nil
+	}
+	latest, lErr := findManagedIPTVApiSource()
+	if lErr != nil || latest == nil || !latest.Enabled {
+		return src, "", nil
+	}
+	return s.runSingleManagedSync(latest)
+}
+
 func isLiveSourceConfigChanged(existing, snap *model.LiveSource) bool {
 	if existing == nil || snap == nil {
 		return true
@@ -117,7 +158,6 @@ func isLiveSourceConfigChanged(existing, snap *model.LiveSource) bool {
 	return existing.URI != snap.URI ||
 		existing.Kind != snap.Kind ||
 		existing.AuthToken != snap.AuthToken ||
-		existing.AllowPrivateNet != snap.AllowPrivateNet ||
 		existing.Enabled != snap.Enabled
 }
 
@@ -128,8 +168,8 @@ func recordLiveSyncErrorIfUnchanged(snap *model.LiveSource, errMsg string) {
 	liveWriteMu.Lock()
 	defer liveWriteMu.Unlock()
 	_ = db.Mdb.Model(&model.LiveSource{}).
-		Where("id = ? AND uri = ? AND kind = ? AND auth_token = ? AND allow_private_net = ? AND enabled = ?",
-			snap.ID, snap.URI, snap.Kind, snap.AuthToken, snap.AllowPrivateNet, snap.Enabled).
+		Where("id = ? AND uri = ? AND kind = ? AND auth_token = ? AND enabled = ?",
+			snap.ID, snap.URI, snap.Kind, snap.AuthToken, snap.Enabled).
 		Updates(map[string]any{
 			"last_sync_at": time.Now().Unix(),
 			"last_error":   truncateErrMsg(errMsg),
@@ -140,7 +180,7 @@ func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource
 	if src == nil {
 		return nil, errors.New("IPTV-API 源不存在")
 	}
-	data, _, fetchErr := liveGETBytes(nil, src.URI, liveFetchTimeout, maxPlaylistBytes, src.AllowPrivateNet, src.AuthToken)
+	data, _, fetchErr := liveGETBytes(nil, src.URI, liveFetchTimeout, maxPlaylistBytes, src.AuthToken)
 	if fetchErr != nil {
 		recordLiveSyncErrorIfUnchanged(src, fetchErr.Error())
 		return nil, fetchErr

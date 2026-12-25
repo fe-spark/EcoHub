@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { SettingOutlined, SyncOutlined } from "@ant-design/icons";
-import { Button, Empty, Space, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Empty, Space, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { ContentPageShell } from "@/app/manage/components/content-shell";
 import { ApiGet, ApiPost } from "@/lib/client-api";
@@ -28,19 +28,23 @@ export default function LiveManagePageView() {
 
   const [meta, setMeta] = useState<IPTVApiMeta | null>(null);
   const [metaLoading, setMetaLoading] = useState(true);
+  const [metaError, setMetaError] = useState<string | null>(null);
   const [epgProgramCount, setEpgProgramCount] = useState<number | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const loadMeta = useCallback(async () => {
     setMetaLoading(true);
+    setMetaError(null);
     try {
       const resp = await ApiGet<IPTVApiMeta>("/manage/live/iptv-api");
       if (resp.code === 0 && resp.data) {
         setMeta(resp.data);
+      } else {
+        setMetaError(resp.msg || "加载失败");
       }
     } catch {
-      // 忽略静默元信息拉取失败
+      setMetaError("加载失败");
     } finally {
       setMetaLoading(false);
     }
@@ -100,12 +104,28 @@ export default function LiveManagePageView() {
         <div className={styles.emptyCard}>
           <Spin />
         </div>
+      ) : metaError ? (
+        <div className={styles.emptyCard}>
+          <Alert
+            type="error"
+            showIcon
+            title={metaError}
+            action={
+              <Button size="small" onClick={() => void loadMeta()}>
+                重试
+              </Button>
+            }
+          />
+        </div>
       ) : !hasData ? (
         <div className={styles.emptyCard}>
           <Empty
             description={meta?.enabled ? "暂无直播数据" : "未启用 IPTV-API"}
             image={Empty.PRESENTED_IMAGE_SIMPLE}
           />
+          {meta?.enabled && meta.lastError ? (
+            <Alert type="error" showIcon title={meta.lastError} />
+          ) : null}
           <Space size={8}>
             <Link href="/manage/system/iptv-api">
               <Button type={meta?.enabled && meta?.baseUrl ? "default" : "primary"} icon={<SettingOutlined />}>

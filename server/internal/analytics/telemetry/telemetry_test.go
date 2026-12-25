@@ -162,14 +162,22 @@ func TestBuildUmamiPayloadScreenAndPublicIP(t *testing.T) {
 }
 
 func TestUmamiFilteringAndValidation(t *testing.T) {
-	if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: "http://169.254.169.254", WebsiteId: "site"}); err == nil {
-		t.Fatal("expected link-local metadata address rejected")
+	for _, host := range []string{"http://169.254.169.254", "http://0.0.0.0:3000", "http://metadata.google.internal"} {
+		if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: host, WebsiteId: "site"}); err == nil {
+			t.Fatalf("expected host %s rejected", host)
+		}
 	}
-	if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: "http://0.0.0.0:3000", WebsiteId: "site"}); err == nil {
-		t.Fatal("expected unspecified address rejected")
+	for _, host := range []string{"http://10.0.0.5:3000", "http://umami:3000", "https://umami.example.com"} {
+		if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: host, WebsiteId: "site"}); err != nil {
+			t.Fatalf("expected host %s allowed, got %v", host, err)
+		}
 	}
-	if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: "http://10.0.0.5:3000", WebsiteId: "site"}); err != nil {
-		t.Fatalf("expected normal private self-hosted host allowed, got %v", err)
+	if err := ValidateUmamiConfig(model.UmamiConfig{Enabled: true, Host: "ftp://umami.example.com", WebsiteId: "site"}); err == nil {
+		t.Fatal("expected non-http scheme rejected")
+	}
+	// 开启代理时局域网/容器服务名自动直连，公网地址走代理
+	if tr := newHTTPClient(true, "http://127.0.0.1:7890", "http://umami:3000/api/send", 0).Transport; tr != newHTTPClient(false, "", "http://umami:3000/api/send", 0).Transport {
+		t.Fatal("expected docker service host to bypass proxy")
 	}
 
 	dropped := []*types.Event{

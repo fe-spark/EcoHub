@@ -10,6 +10,7 @@ import (
 
 	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/utils"
 
 	"gorm.io/gorm"
 )
@@ -29,10 +30,9 @@ func resetIPTVApiEnabledCache() {
 
 func defaultIPTVApiConfig() model.LiveIPTVApiConfig {
 	return model.LiveIPTVApiConfig{
-		Enabled:         false,
-		ListPath:        defaultIPTVApiListPath,
-		EpgPath:         defaultIPTVApiEpgPath,
-		AllowPrivateNet: true,
+		Enabled:  false,
+		ListPath: defaultIPTVApiListPath,
+		EpgPath:  defaultIPTVApiEpgPath,
 	}
 }
 
@@ -122,7 +122,6 @@ func sourceToIPTVApiConfig(src *model.LiveSource) model.LiveIPTVApiConfig {
 		ListPath:            listPath,
 		EpgPath:             extractIPTVApiEpgPath(baseURL, src.CustomEpgURL),
 		AuthTokenConfigured: strings.TrimSpace(src.AuthToken) != "",
-		AllowPrivateNet:     src.AllowPrivateNet,
 		ChannelCount:        src.ChannelCount,
 		EpgCount:            epgStats.ProgramCount,
 		LastSyncAt:          src.LastSyncAt,
@@ -177,12 +176,12 @@ func upsertManagedIPTVApiSourceLocked(tx *gorm.DB, req model.LiveIPTVApiConfig) 
 		listPath = defaultIPTVApiListPath
 	}
 	listURL := joinIPTVApiEndpoint(baseURL, listPath)
-	if !isValidLiveTargetURL(listURL, req.AllowPrivateNet) {
-		return model.LiveSource{}, false, false, errors.New("服务地址或列表路径无效，或不允许访问内网地址")
+	if !utils.ValidURL(listURL) || utils.IsBlockedMetadataURL(listURL) {
+		return model.LiveSource{}, false, false, errors.New("服务地址或列表路径无效")
 	}
 	epgURL := joinIPTVApiEndpoint(baseURL, req.EpgPath)
-	if epgURL != "" && !isValidLiveTargetURL(epgURL, req.AllowPrivateNet) {
-		return model.LiveSource{}, false, false, errors.New("EPG 路径无效或不允许访问内网地址")
+	if epgURL != "" && (!utils.ValidURL(epgURL) || utils.IsBlockedMetadataURL(epgURL)) {
+		return model.LiveSource{}, false, false, errors.New("EPG 路径无效")
 	}
 
 	existing, err := findManagedIPTVApiSourceTx(tx)
@@ -210,15 +209,13 @@ func upsertManagedIPTVApiSourceLocked(tx *gorm.DB, req model.LiveIPTVApiConfig) 
 		needSync = !existing.Enabled ||
 			epgChanged ||
 			existing.AuthToken != nextToken ||
-			existing.AllowPrivateNet != req.AllowPrivateNet ||
 			existing.LastSyncAt == 0
 		updates := map[string]any{
-			"kind":              kind,
-			"uri":               listURL,
-			"custom_epg_url":    epgURL,
-			"auth_token":        nextToken,
-			"allow_private_net": req.AllowPrivateNet,
-			"enabled":           req.Enabled,
+			"kind":           kind,
+			"uri":            listURL,
+			"custom_epg_url": epgURL,
+			"auth_token":     nextToken,
+			"enabled":        req.Enabled,
 		}
 		if sourceChanged {
 			// 源地址或协议格式变更时清空旧源频道与同步元数据，避免新配置复用旧源频道长达 6 小时
@@ -239,7 +236,6 @@ func upsertManagedIPTVApiSourceLocked(tx *gorm.DB, req model.LiveIPTVApiConfig) 
 		src.URI = listURL
 		src.CustomEpgURL = epgURL
 		src.AuthToken = nextToken
-		src.AllowPrivateNet = req.AllowPrivateNet
 		src.Enabled = req.Enabled
 		if sourceChanged {
 			src.EpgURL = ""
@@ -256,9 +252,8 @@ func upsertManagedIPTVApiSourceLocked(tx *gorm.DB, req model.LiveIPTVApiConfig) 
 		Kind:            kind,
 		URI:             listURL,
 		AuthToken:       nextToken,
-		CustomEpgURL:    epgURL,
-		AllowPrivateNet: req.AllowPrivateNet,
-		Enabled:         req.Enabled,
+		CustomEpgURL: epgURL,
+		Enabled:      req.Enabled,
 		Sort:            0,
 	}
 	if err := tx.Create(&src).Error; err != nil {
@@ -267,25 +262,36 @@ func upsertManagedIPTVApiSourceLocked(tx *gorm.DB, req model.LiveIPTVApiConfig) 
 	return src, needSync, epgChanged, nil
 }
 
-func disableManagedIPTVApiSourceLocked(tx *gorm.DB, clearToken bool) (*model.LiveSource, error) {
+func disableManagedIPTVApiSourceLocked(tx *gorm.DB) (*model.LiveSource, error) {
 	existing, err := findManagedIPTVApiSourceTx(tx)
 	if err != nil || existing == nil {
 		return nil, err
 	}
-	if clearToken {
-		existing.AuthToken = ""
+	// 清空服务地址停用时一并删除旧频道、重置状态与 Token，避免界面残留过期计数或“已配置”提示
+	if err := tx.Where("source_id = ?", existing.ID).Delete(&model.LiveChannel{}).Error; err != nil {
+		return nil, err
+	}
+	updates := map[string]any{
+		"enabled":        false,
+		"uri":            "",
+		"custom_epg_url": "",
+		"epg_url":        "",
+		"channel_count":  0,
+		"last_sync_at":   0,
+		"last_error":     "",
+		"auth_token":     "",
+	}
+	if err := tx.Model(&model.LiveSource{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
+		return nil, err
 	}
 	existing.Enabled = false
 	existing.URI = ""
 	existing.CustomEpgURL = ""
-	if err := tx.Model(&model.LiveSource{}).Where("id = ?", existing.ID).Updates(map[string]any{
-		"enabled":        false,
-		"uri":            "",
-		"custom_epg_url": "",
-		"auth_token":     existing.AuthToken,
-	}).Error; err != nil {
-		return nil, err
-	}
+	existing.EpgURL = ""
+	existing.ChannelCount = 0
+	existing.LastSyncAt = 0
+	existing.LastError = ""
+	existing.AuthToken = ""
 	return existing, nil
 }
 
@@ -302,7 +308,7 @@ func (s *LiveService) SaveIPTVApiConfig(req model.LiveIPTVApiConfig) (model.Live
 		var savedCfg model.LiveIPTVApiConfig
 		liveWriteMu.Lock()
 		txErr := db.Mdb.Transaction(func(tx *gorm.DB) error {
-			existing, err := disableManagedIPTVApiSourceLocked(tx, req.ClearAuthToken)
+			existing, err := disableManagedIPTVApiSourceLocked(tx)
 			if err != nil {
 				return err
 			}
@@ -313,6 +319,7 @@ func (s *LiveService) SaveIPTVApiConfig(req model.LiveIPTVApiConfig) (model.Live
 		if txErr != nil {
 			return defaultIPTVApiConfig(), "", false, txErr
 		}
+		liveSyncPending.Store(false)
 		DropLiveCache()
 		DropEpgCache()
 		return savedCfg, "", false, nil
@@ -332,6 +339,7 @@ func (s *LiveService) SaveIPTVApiConfig(req model.LiveIPTVApiConfig) (model.Live
 	}
 	resetIPTVApiEnabledCache()
 	if !src.Enabled {
+		liveSyncPending.Store(false)
 		DropLiveCache()
 		DropEpgCache()
 		return sourceToIPTVApiConfig(&src), "", false, nil
@@ -344,10 +352,13 @@ func (s *LiveService) SaveIPTVApiConfig(req model.LiveIPTVApiConfig) (model.Live
 		DropEpgCache()
 	}
 
-	synced, epgWarn, syncErr := s.syncManagedSourceAndEpg(&src)
+	synced, epgWarn, syncErr := s.syncSavedManagedSource(&src)
 	if syncErr != nil {
 		if latest, lErr := findManagedIPTVApiSource(); lErr == nil && latest != nil {
 			src = *latest
+		}
+		if errors.Is(syncErr, ErrLiveSyncRunning) {
+			return sourceToIPTVApiConfig(&src), "同步任务执行中，完成后将自动同步最新配置", false, nil
 		}
 		if errors.Is(syncErr, errLiveSyncStale) {
 			return sourceToIPTVApiConfig(&src), errLiveSyncStale.Error(), false, nil
@@ -369,8 +380,8 @@ func (s *LiveService) TestIPTVApi(req model.LiveIPTVApiConfig) (model.LiveIPTVAp
 		listPath = defaultIPTVApiListPath
 	}
 	listURL := joinIPTVApiEndpoint(baseURL, listPath)
-	if !isValidLiveTargetURL(listURL, req.AllowPrivateNet) {
-		return model.LiveIPTVApiTestResultVO{}, errors.New("服务地址或列表路径无效，或不允许访问内网地址")
+	if !utils.ValidURL(listURL) || utils.IsBlockedMetadataURL(listURL) {
+		return model.LiveIPTVApiTestResultVO{}, errors.New("服务地址或列表路径无效")
 	}
 
 	token := strings.TrimSpace(req.AuthToken)
@@ -381,7 +392,7 @@ func (s *LiveService) TestIPTVApi(req model.LiveIPTVApiConfig) (model.LiveIPTVAp
 	}
 
 	start := time.Now()
-	data, _, err := liveGETBytes(nil, listURL, 15*time.Second, maxPlaylistBytes, req.AllowPrivateNet, token)
+	data, _, err := liveGETBytes(nil, listURL, 15*time.Second, maxPlaylistBytes, token)
 	if err != nil {
 		return model.LiveIPTVApiTestResultVO{}, err
 	}
@@ -392,9 +403,9 @@ func (s *LiveService) TestIPTVApi(req model.LiveIPTVApiConfig) (model.LiveIPTVAp
 
 	epgAvailable := false
 	epgURL := joinIPTVApiEndpoint(baseURL, req.EpgPath)
-	if epgURL != "" && isValidLiveTargetURL(epgURL, req.AllowPrivateNet) {
+	if epgURL != "" && utils.ValidURL(epgURL) && !utils.IsBlockedMetadataURL(epgURL) {
 		epgTok := tokenForSameOrigin(listURL, epgURL, token)
-		if epgData, _, epgErr := liveGETPrefixBytes(nil, epgURL, 10*time.Second, 64<<10, req.AllowPrivateNet, epgTok); epgErr == nil && looksLikeXMLTV(epgData) {
+		if epgData, _, epgErr := liveGETPrefixBytes(nil, epgURL, 10*time.Second, 64<<10, epgTok); epgErr == nil && looksLikeXMLTV(epgData) {
 			epgAvailable = true
 		}
 	}
@@ -435,11 +446,13 @@ func ValidateIPTVApiBackup(cfg model.LiveIPTVApiConfig) error {
 	if listPath == "" {
 		listPath = defaultIPTVApiListPath
 	}
-	if !isValidLiveTargetURL(joinIPTVApiEndpoint(baseURL, listPath), cfg.AllowPrivateNet) {
+	listURL := joinIPTVApiEndpoint(baseURL, listPath)
+	if !utils.ValidURL(listURL) || utils.IsBlockedMetadataURL(listURL) {
 		return errors.New("IPTV-API 服务地址或列表路径无效")
 	}
 	if epgPath := strings.TrimSpace(cfg.EpgPath); epgPath != "" {
-		if !isValidLiveTargetURL(joinIPTVApiEndpoint(baseURL, epgPath), cfg.AllowPrivateNet) {
+		epgURL := joinIPTVApiEndpoint(baseURL, epgPath)
+		if !utils.ValidURL(epgURL) || utils.IsBlockedMetadataURL(epgURL) {
 			return errors.New("IPTV-API EPG 路径无效")
 		}
 	}
@@ -476,13 +489,14 @@ func (s *LiveService) ImportIPTVApiBackup(cfg *model.LiveIPTVApiConfig) error {
 	if strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/") == "" {
 		liveWriteMu.Lock()
 		txErr := db.Mdb.Transaction(func(tx *gorm.DB) error {
-			_, err := disableManagedIPTVApiSourceLocked(tx, true)
+			_, err := disableManagedIPTVApiSourceLocked(tx)
 			return err
 		})
 		liveWriteMu.Unlock()
 		if txErr != nil {
 			return txErr
 		}
+		liveSyncPending.Store(false)
 		DropLiveCache()
 		DropEpgCache()
 		return nil

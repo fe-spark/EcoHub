@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"server/internal/analytics/enrich"
@@ -22,6 +21,7 @@ import (
 	"server/internal/infra/syslog"
 	"server/internal/model"
 	"server/internal/repobase"
+	"server/internal/utils"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 	umamiBatchTimeout      = 10 * time.Second
 )
 
-// ValidateUmamiConfig 校验 Umami Host 与 Website ID 格式，并阻断云元数据/link-local 网段
+// ValidateUmamiConfig 校验 Umami Host 与 Website ID 格式，并阻断云元数据/link-local/未指定地址
 func ValidateUmamiConfig(cfg model.UmamiConfig) error {
 	if strings.TrimSpace(cfg.WebsiteId) == "" {
 		return errors.New("启用 Umami 时 Website ID 不能为空")
@@ -44,44 +44,14 @@ func ValidateUmamiConfig(cfg model.UmamiConfig) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("Umami 服务地址格式无效，请输入有效的 http:// 或 https:// 地址")
 	}
-	if ip := net.ParseIP(u.Hostname()); isBlockedUmamiIP(ip) {
-		return errors.New("Umami 服务地址不允许指向 link-local 或未指定地址")
+	if utils.IsBlockedMetadataHost(u.Hostname()) {
+		return errors.New("Umami 服务地址不允许指向受限元数据、link-local 或未指定地址")
 	}
 	return nil
 }
 
-func isBlockedUmamiIP(ip net.IP) bool {
-	return ip != nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
-}
-
-func umamiDialControl(_, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
-	}
-	if isBlockedUmamiIP(net.ParseIP(host)) {
-		return errors.New("Umami 服务地址不允许指向 link-local 或未指定地址")
-	}
-	return nil
-}
-
-var umamiDirectTransport = func() *http.Transport {
-	base := http.DefaultTransport.(*http.Transport).Clone()
-	base.Proxy = nil
-	base.DialContext = (&net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control:   umamiDialControl,
-	}).DialContext
-	return base
-}()
-
-func newUmamiHTTPClient(proxyEnabled bool, proxyURL string, timeout time.Duration) *http.Client {
-	client := newHTTPClient(proxyEnabled, proxyURL, timeout)
-	if !proxyEnabled || strings.TrimSpace(proxyURL) == "" {
-		client.Transport = umamiDirectTransport
-	}
-	// Umami /api/send 不应跟随重定向，防止通过 302 跳转至云元数据等受限地址
+func newUmamiHTTPClient(proxyEnabled bool, proxyURL string, endpoint string, timeout time.Duration) *http.Client {
+	client := newHTTPClient(proxyEnabled, proxyURL, endpoint, timeout)
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -154,7 +124,7 @@ func ForwardUmamiBatch(cfg model.UmamiConfig, items []*types.Event) {
 
 	endpoint := normalizeUmamiHost(cfg.Host) + "/api/send"
 	proxyEnabled, proxyURL, _ := repobase.ResolveUmamiProxy()
-	client := newUmamiHTTPClient(proxyEnabled, proxyURL, umamiReqTimeout)
+	client := newUmamiHTTPClient(proxyEnabled, proxyURL, endpoint, umamiReqTimeout)
 	batchCtx, batchCancel := context.WithTimeout(context.Background(), umamiBatchTimeout)
 	defer batchCancel()
 	sem := make(chan struct{}, umamiMaxConcurrency)
@@ -191,7 +161,7 @@ func SendUmamiTest(cfg model.UmamiConfig) error {
 	}
 	endpoint := normalizeUmamiHost(cfg.Host) + "/api/send"
 	proxyEnabled, proxyURL, _ := repobase.ResolveUmamiProxy()
-	client := newUmamiHTTPClient(proxyEnabled, proxyURL, 8*time.Second)
+	client := newUmamiHTTPClient(proxyEnabled, proxyURL, endpoint, 8*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	return sendUmamiEvent(ctx, client, endpoint, cfg.WebsiteId, &types.Event{

@@ -218,14 +218,13 @@ func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, err
 		key := resolveChannelMergeKey(ch.TvgName, ch.NormName, ch.Name)
 
 		logoVal := strings.TrimSpace(ch.Logo)
-		// 跨源内网台标禁止继承 allowPrivateNet；公网 HTTP 台标走公网安全拨号反代解决混合内容
-		if allowLogoPrivate, needProxy := resolveLogoProxyPolicy(src.URI, logoVal, src.AllowPrivateNet); needProxy {
+		// HTTP 台标走反代（内网仅限与托管源同源，避免外部源夹带跨源探测）
+		if shouldProxyLogo(src.URI, logoVal) {
 			h := computeLogoHash(logoVal)
 			if _, exists := nextLogoMap[h]; exists || len(nextLogoMap) < maxLogoEntries {
 				nextLogoMap[h] = logoProxyEntry{
-					targetURL:    logoVal,
-					allowPrivate: allowLogoPrivate,
-					token:        tokenForSameOrigin(src.URI, logoVal, src.AuthToken),
+					targetURL: logoVal,
+					token:     tokenForSameOrigin(src.URI, logoVal, src.AuthToken),
 				}
 				logoVal = "/api/live/logo/" + h
 			}

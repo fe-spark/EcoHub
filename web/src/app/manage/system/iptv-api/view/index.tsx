@@ -2,7 +2,7 @@
 
 import React, { useCallback, useState } from "react";
 import { DesktopOutlined, SyncOutlined } from "@ant-design/icons";
-import { Button, Col, Form, Input, Row, Space, Switch, Tag, Flex } from "antd";
+import { Button, Col, Form, Input, Row, Space, Tag, Flex } from "antd";
 import dayjs from "dayjs";
 import IntegrationConfigCard from "@/app/manage/components/integration-config-card";
 import Link from "next/link";
@@ -16,7 +16,6 @@ interface IPTVApiFormValues {
   epgPath: string;
   authToken: string;
   clearAuthToken: boolean;
-  allowPrivateNet: boolean;
 }
 
 interface IPTVApiSyncState {
@@ -36,7 +35,6 @@ const DEFAULT_VALUES: IPTVApiFormValues = {
   epgPath: "/epg/epg.xml",
   authToken: "",
   clearAuthToken: false,
-  allowPrivateNet: true,
 };
 
 const EMPTY_STATE: IPTVApiSyncState = {
@@ -57,7 +55,6 @@ function normalizeIPTVApiForm(raw?: Partial<IPTVApiFormValues> | null): IPTVApiF
     epgPath: String(raw?.epgPath ?? "").trim(),
     authToken: String(raw?.authToken ?? "").trim(),
     clearAuthToken: Boolean(raw?.clearAuthToken),
-    allowPrivateNet: raw?.allowPrivateNet !== undefined ? Boolean(raw.allowPrivateNet) : true,
   };
 }
 
@@ -257,14 +254,6 @@ export default function IPTVApiConfigPageView({ embedded = false }: { embedded?:
                   );
                 }}
               </Form.Item>
-            </Col>
-            <Col xs={24}>
-              <Flex align="center" justify="space-between" gap={12}>
-                <span>允许内网地址</span>
-                <Form.Item name="allowPrivateNet" valuePropName="checked" noStyle>
-                  <Switch size="small" />
-                </Form.Item>
-              </Flex>
             </Col>
           </Row>
         </>

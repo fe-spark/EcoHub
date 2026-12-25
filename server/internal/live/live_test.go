@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -139,7 +138,6 @@ func TestIPTVApi_LifecycleEPGLogoAndBackup(t *testing.T) {
 		ListPath:        "/m3u",
 		EpgPath:         "/epg.xml.gz",
 		AuthToken:       "api-tok",
-		AllowPrivateNet: true,
 	})
 	if err != nil || testRes.ChannelCount != 2 || !testRes.EpgAvailable {
 		t.Fatalf("unexpected TestIPTVApi: res=%+v err=%v", testRes, err)
@@ -155,7 +153,6 @@ func TestIPTVApi_LifecycleEPGLogoAndBackup(t *testing.T) {
 		ListPath:        "/m3u",
 		EpgPath:         "/epg.xml.gz",
 		AuthToken:       "api-tok",
-		AllowPrivateNet: true,
 	})
 	if err != nil || warn != "" || !didSync || !saved.Enabled || !saved.AuthTokenConfigured || saved.ChannelCount != 2 || saved.EpgCount != 1 {
 		t.Fatalf("unexpected SaveIPTVApiConfig: saved=%+v didSync=%v warn=%q err=%v", saved, didSync, warn, err)
@@ -166,7 +163,6 @@ func TestIPTVApi_LifecycleEPGLogoAndBackup(t *testing.T) {
 		BaseURL:         srv.URL,
 		ListPath:        "/m3u",
 		EpgPath:         "/epg.xml.gz",
-		AllowPrivateNet: true,
 	})
 	if err != nil || warn != "" || didSyncAgain {
 		t.Fatalf("expected no sync when saving unchanged enabled config: didSync=%v warn=%q err=%v", didSyncAgain, warn, err)
@@ -218,7 +214,6 @@ func TestIPTVApi_LifecycleEPGLogoAndBackup(t *testing.T) {
 		BaseURL:         "",
 		ListPath:        "/m3u",
 		ClearAuthToken:  true,
-		AllowPrivateNet: true,
 	})
 	if err != nil || warn != "" || didSyncDisable || disabled.Enabled || disabled.AuthTokenConfigured || disabled.BaseURL != "" {
 		t.Fatalf("unexpected disabled config: %+v didSync=%v warn=%q err=%v", disabled, didSyncDisable, warn, err)
@@ -261,8 +256,8 @@ func TestLogoProxy_SecurityHeadersAndPenetrationGuard(t *testing.T) {
 	svgHash := computeLogoHash(srv.URL + "/evil.svg")
 	okHash := computeLogoHash(srv.URL + "/ok.png")
 	resetProxiedLogosIfVersion(liveChannelsCache.version(), map[string]logoProxyEntry{
-		svgHash: {targetURL: srv.URL + "/evil.svg", allowPrivate: true},
-		okHash:  {targetURL: srv.URL + "/ok.png", allowPrivate: true},
+		svgHash: {targetURL: srv.URL + "/evil.svg"},
+		okHash:  {targetURL: srv.URL + "/ok.png"},
 	})
 	if _, _, err := LiveSvc.FetchProxiedLogo(svgHash); err == nil {
 		t.Fatalf("expected svg rejected")
@@ -333,7 +328,7 @@ func TestSourceToken_SameOriginAndURLErrorRedacted(t *testing.T) {
 	if got := tokenForSameOrigin("http://a.local:8080/m3u", "http://a.local:8080/epg.xml", "tok"); got != "tok" {
 		t.Fatalf("expected token preserved on same-origin, got %q", got)
 	}
-	_, _, err := liveGETBytes(nil, "http://127.0.0.1:1/m3u?token=leak-me-not", 500*time.Millisecond, 1024, true, "")
+	_, _, err := liveGETBytes(nil, "http://127.0.0.1:1/m3u?token=leak-me-not", 500*time.Millisecond, 1024, "")
 	if err == nil || strings.Contains(err.Error(), "leak-me-not") {
 		t.Fatalf("expected redacted error, got %v", err)
 	}
@@ -359,7 +354,6 @@ func TestManageChannels_UpdateBatchAndSyncPreservesCustomized(t *testing.T) {
 		Name:            defaultIPTVApiName,
 		Kind:            model.LiveSourceKindM3U,
 		URI:             srv.URL + "/m3u",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}
 	if err := db.Mdb.Create(&src).Error; err != nil {
@@ -494,7 +488,6 @@ func TestManageChannels_DuplicateStreamURLAcrossGroups(t *testing.T) {
 		Name:            defaultIPTVApiName,
 		Kind:            model.LiveSourceKindM3U,
 		URI:             srv.URL + "/m3u",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}
 	if err := db.Mdb.Create(&src).Error; err != nil {
@@ -539,32 +532,31 @@ func TestManageChannels_DuplicateStreamURLAcrossGroups(t *testing.T) {
 	}
 }
 
-func TestLogoProxy_DisallowsPrivateWhenFlagFalse(t *testing.T) {
+func TestLogoProxy_ProxiesAllHTTPURLs(t *testing.T) {
 	setupLiveTestEnv(t)
 
-	if _, need := resolveLogoProxyPolicy("http://127.0.0.1:8080/m3u", "http://127.0.0.1:8080/logo.png", false); need {
-		t.Fatalf("resolveLogoProxyPolicy must return false when allowPrivateNet is false")
+	if !shouldProxyLogo("http://127.0.0.1:8080/m3u", "http://127.0.0.1:8080/logo.png") {
+		t.Fatalf("expected same-origin http internal logo to be proxied")
 	}
-	// 开启 allowPrivateNet 时，跨源内网台标同样不得放行，防止外部 M3U 注入内网 SSRF
-	if _, need := resolveLogoProxyPolicy("http://iptv-api:8080/m3u", "http://127.0.0.1:9999/secret.png", true); need {
-		t.Fatalf("cross-origin internal logo must not be proxied even when allowPrivateNet is true")
+	if shouldProxyLogo("https://example.com/m3u", "http://127.0.0.1:9999/secret.png") {
+		t.Fatalf("expected cross-origin internal logo rejected")
 	}
-	// 公网 HTTP 台标可反代，但 allowPrivate 必须为 false
-	if allowPriv, need := resolveLogoProxyPolicy("http://iptv-api:8080/m3u", "http://img.example.com/1.png", true); !need || allowPriv {
-		t.Fatalf("public http logo should proxy with allowPrivate=false, got allowPriv=%v need=%v", allowPriv, need)
+	if shouldProxyLogo("http://169.254.169.254/m3u", "http://169.254.169.254/latest/meta-data/") {
+		t.Fatalf("expected metadata logo rejected")
 	}
-	// 拨号层强制拦截云元数据 IP
-	if _, err := dialPrivateExceptMetadata(context.Background(), "tcp", "169.254.169.254:80"); err == nil {
-		t.Fatalf("expected dialPrivateExceptMetadata to block metadata IP")
+	if !shouldProxyLogo("https://example.com/m3u", "http://img.example.com/1.png") {
+		t.Fatalf("expected http public logo to be proxied")
+	}
+	if shouldProxyLogo("https://example.com/m3u", "https://img.example.com/1.png") {
+		t.Fatalf("expected https logo not proxied")
 	}
 
 	src := model.LiveSource{
-		ManagedKey:      model.LiveManagedKeyIPTVApi,
-		Name:            defaultIPTVApiName,
-		Kind:            model.LiveSourceKindM3U,
-		URI:             "https://example.com/m3u",
-		AllowPrivateNet: false,
-		Enabled:         true,
+		ManagedKey: model.LiveManagedKeyIPTVApi,
+		Name:       defaultIPTVApiName,
+		Kind:       model.LiveSourceKindM3U,
+		URI:        "https://example.com/m3u",
+		Enabled:    true,
 	}
 	if err := db.Mdb.Create(&src).Error; err != nil {
 		t.Fatalf("create source: %v", err)
@@ -574,22 +566,40 @@ func TestLogoProxy_DisallowsPrivateWhenFlagFalse(t *testing.T) {
 		GroupName: "央视",
 		Name:      "CCTV1",
 		NormName:  "CCTV1",
-		Logo:      "http://127.0.0.1:9999/secret.png",
+		Logo:      "http://img.example.com/logo.png",
 		StreamURL: "https://example.com/live.m3u8",
 		Enabled:   true,
 	}
 	if err := db.Mdb.Create(&ch).Error; err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
+	crossCh := model.LiveChannel{
+		SourceID:  src.ID,
+		GroupName: "央视",
+		Name:      "CCTV2",
+		NormName:  "CCTV2",
+		Logo:      "http://127.0.0.1:9999/secret.png",
+		StreamURL: "https://example.com/live2.m3u8",
+		Enabled:   true,
+	}
+	if err := db.Mdb.Create(&crossCh).Error; err != nil {
+		t.Fatalf("create cross channel: %v", err)
+	}
 	pub, err := LiveSvc.GetPublicChannels()
-	if err != nil || len(pub.Channels) != 1 {
+	if err != nil || len(pub.Channels) != 2 {
 		t.Fatalf("unexpected channels: %+v err=%v", pub.Channels, err)
 	}
-	if strings.HasPrefix(pub.Channels[0].Logo, "/api/live/logo/") {
-		t.Fatalf("internal logo must not be proxied when allowPrivateNet is false, got %q", pub.Channels[0].Logo)
+	if !strings.HasPrefix(pub.Channels[0].Logo, "/api/live/logo/") {
+		t.Fatalf("expected public http logo proxied, got %q", pub.Channels[0].Logo)
 	}
-	if _, _, err := LiveSvc.FetchProxiedLogo(computeLogoHash(ch.Logo)); err == nil {
-		t.Fatalf("expected internal logo absent from proxy allowlist")
+	if _, ok, _ := lookupProxiedLogo(computeLogoHash(ch.Logo)); !ok {
+		t.Fatalf("expected public http logo present in proxy allowlist")
+	}
+	if strings.HasPrefix(pub.Channels[1].Logo, "/api/live/logo/") {
+		t.Fatalf("expected cross-origin internal logo not proxied, got %q", pub.Channels[1].Logo)
+	}
+	if _, ok, _ := lookupProxiedLogo(computeLogoHash(crossCh.Logo)); ok {
+		t.Fatalf("expected cross-origin internal logo absent from proxy allowlist")
 	}
 }
 
@@ -604,7 +614,6 @@ func TestProvideHandlers_LiveEpgXMLAndDIYP(t *testing.T) {
 		Name:            defaultIPTVApiName,
 		Kind:            model.LiveSourceKindM3U,
 		URI:             "http://127.0.0.1:8080/m3u",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}
 	if err := db.Mdb.Create(&src).Error; err != nil {
@@ -771,7 +780,7 @@ func TestLogoProxy_CacheAndSingleflightAndConcurrentSave(t *testing.T) {
 
 	h := computeLogoHash(srv.URL + "/logo.png")
 	resetProxiedLogosIfVersion(liveChannelsCache.version(), map[string]logoProxyEntry{
-		h: {targetURL: srv.URL + "/logo.png", allowPrivate: true},
+		h: {targetURL: srv.URL + "/logo.png"},
 	})
 
 	var wg sync.WaitGroup
@@ -793,21 +802,21 @@ func TestLogoProxy_CacheAndSingleflightAndConcurrentSave(t *testing.T) {
 		t.Fatalf("expected exactly 1 upstream fetch via singleflight+cache, got %d", got)
 	}
 
-	// 跨源内网 EPG 地址不得被 collectEpgTargets 收入
+	// 跨源与同源内网 EPG 地址均允许收入，但 AuthToken 仅对同源地址附带
 	if err := db.Mdb.Create(&model.LiveSource{
-		ManagedKey:      model.LiveManagedKeyIPTVApi,
-		Name:            defaultIPTVApiName,
-		Kind:            model.LiveSourceKindM3U,
-		URI:             "http://iptv-api:8080/m3u",
-		EpgURL:          "http://127.0.0.1:9999/evil.xml,http://iptv-api:8080/epg.xml",
-		AllowPrivateNet: true,
-		Enabled:         true,
+		ManagedKey: model.LiveManagedKeyIPTVApi,
+		Name:       defaultIPTVApiName,
+		Kind:       model.LiveSourceKindM3U,
+		URI:        "http://iptv-api:8080/m3u",
+		AuthToken:  "src-tok",
+		EpgURL:     "http://127.0.0.1:9999/other.xml,http://iptv-api:8080/epg.xml",
+		Enabled:    true,
 	}).Error; err != nil {
 		t.Fatalf("seed source: %v", err)
 	}
 	targets := collectEpgTargets()
-	if len(targets) != 1 || targets[0].url != "http://iptv-api:8080/epg.xml" {
-		t.Fatalf("expected only same-origin internal EPG target, got %+v", targets)
+	if len(targets) != 2 || targets[0].token != "" || targets[1].token != "src-tok" {
+		t.Fatalf("expected both EPG targets with token only on same-origin, got %+v", targets)
 	}
 
 	// 并发首次保存配置只能保留一条托管记录
@@ -822,7 +831,6 @@ func TestLogoProxy_CacheAndSingleflightAndConcurrentSave(t *testing.T) {
 				Enabled:         false,
 				BaseURL:         "http://iptv-api:8080",
 				ListPath:        "/m3u",
-				AllowPrivateNet: true,
 			})
 		}()
 	}
@@ -871,7 +879,6 @@ func TestRunScheduledSync_DisabledBusyAndEpgError(t *testing.T) {
 		Kind:            model.LiveSourceKindM3U,
 		URI:             srv.URL + "/m3u",
 		CustomEpgURL:    srv.URL + "/epg.xml",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}).Error; err != nil {
 		t.Fatalf("seed source: %v", err)
@@ -919,14 +926,18 @@ func TestLiveReviewFixes_RedirectBackupLogoAndVersionGuards(t *testing.T) {
 	}))
 	defer originSrv.Close()
 
-	if _, _, err := liveGETBytes(nil, originSrv.URL+"/cross", 5*time.Second, 1024, true, "secret-tok"); err == nil || targetHit.Load() {
-		t.Fatalf("expected cross-port private redirect blocked, err=%v targetHit=%v", err, targetHit.Load())
-	}
-	client := newLiveHTTPClient(5*time.Second, "", true)
+	client := newLiveHTTPClient(5*time.Second, "")
 	pubOrigin := httptest.NewRequest(http.MethodGet, "https://public.example.com/m3u", nil)
 	pubToPriv := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6379/", nil)
-	if err := client.CheckRedirect(pubToPriv, []*http.Request{pubOrigin}); err == nil {
-		t.Fatalf("expected public->private redirect blocked even when allowPrivate=true")
+	pubToPriv.Header.Set("Authorization", "Bearer secret-tok")
+	if err := client.CheckRedirect(pubToPriv, []*http.Request{pubOrigin}); err != nil {
+		t.Fatalf("expected public->private redirect allowed, got %v", err)
+	}
+	if pubToPriv.Header.Get("Authorization") != "" {
+		t.Fatalf("expected Authorization stripped on cross-origin redirect, got %q", pubToPriv.Header.Get("Authorization"))
+	}
+	if _, _, err := liveGETBytes(nil, originSrv.URL+"/cross", 5*time.Second, 1024, "secret-tok"); err != nil || !targetHit.Load() {
+		t.Fatalf("expected cross-port private redirect allowed, err=%v targetHit=%v", err, targetHit.Load())
 	}
 	pubToPub := httptest.NewRequest(http.MethodGet, "https://other.example.com/m3u", nil)
 	pubToPub.Header.Set("Authorization", "Bearer secret-tok")
@@ -936,7 +947,7 @@ func TestLiveReviewFixes_RedirectBackupLogoAndVersionGuards(t *testing.T) {
 	if pubToPub.Header.Get("Authorization") != "" {
 		t.Fatalf("expected Authorization stripped on cross-origin public redirect, got %q", pubToPub.Header.Get("Authorization"))
 	}
-	if _, _, err := liveGETBytes(nil, originSrv.URL+"/same", 5*time.Second, 1024, true, "secret-tok"); err != nil {
+	if _, _, err := liveGETBytes(nil, originSrv.URL+"/same", 5*time.Second, 1024, "secret-tok"); err != nil {
 		t.Fatalf("same-origin redirect request failed: %v", err)
 	}
 	if sameOriginAuth != "Bearer secret-tok" {
@@ -951,7 +962,6 @@ func TestLiveReviewFixes_RedirectBackupLogoAndVersionGuards(t *testing.T) {
 		URI:             originSrv.URL + "/m3u",
 		CustomEpgURL:    originSrv.URL + "/epg.xml",
 		AuthToken:       "old-tok",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}).Error; err != nil {
 		t.Fatalf("seed enabled source: %v", err)
@@ -1012,7 +1022,7 @@ func TestLiveReviewFixes_RedirectBackupLogoAndVersionGuards(t *testing.T) {
 	DropLiveCache()
 	staleHash := computeLogoHash("http://127.0.0.1:8080/stale.png")
 	if ok := resetProxiedLogosIfVersion(staleVer, map[string]logoProxyEntry{
-		staleHash: {targetURL: "http://127.0.0.1:8080/stale.png", allowPrivate: true, token: "revoked"},
+		staleHash: {targetURL: "http://127.0.0.1:8080/stale.png", token: "revoked"},
 	}); ok {
 		t.Fatalf("expected stale logo proxy write rejected after DropLiveCache")
 	}
@@ -1056,7 +1066,6 @@ func TestSyncSourceRecord_SkipsStaleWriteWhenConfigChanges(t *testing.T) {
 		Name:            defaultIPTVApiName,
 		Kind:            model.LiveSourceKindM3U,
 		URI:             srv.URL + "/old.m3u",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}
 	if err := db.Mdb.Create(&src).Error; err != nil {
@@ -1168,7 +1177,6 @@ func TestRefreshEpgAndSwitchSource_NoStaleCacheOrOldChannels(t *testing.T) {
 		ChannelCount:    1,
 		LastSyncAt:      123456,
 		LastError:       "old err",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}
 	if err := db.Mdb.Create(&src).Error; err != nil {
@@ -1187,14 +1195,15 @@ func TestRefreshEpgAndSwitchSource_NoStaleCacheOrOldChannels(t *testing.T) {
 	}
 
 	liveSyncRunning.Store(true)
+	liveSyncPending.Store(false)
 	saved, warn, didSync, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
 		Enabled:         true,
 		BaseURL:         "http://new-src.local:8080",
 		ListPath:        "/m3u",
-		AllowPrivateNet: true,
 	})
 	liveSyncRunning.Store(false)
-	if err != nil || !didSync || warn == "" || saved.ChannelCount != 0 || saved.LastSyncAt != 0 {
+	liveSyncPending.Store(false)
+	if err != nil || didSync || warn == "" || saved.ChannelCount != 0 || saved.LastSyncAt != 0 {
 		t.Fatalf("expected source reset on switch even when sync busy: saved=%+v warn=%q didSync=%v err=%v", saved, warn, didSync, err)
 	}
 	var chCount int64
@@ -1225,7 +1234,6 @@ func TestRefreshEpgAndSwitchSource_NoStaleCacheOrOldChannels(t *testing.T) {
 		Enabled:         true,
 		BaseURL:         "http://backup-src.local:8080",
 		ListPath:        "/m3u",
-		AllowPrivateNet: true,
 	}); err != nil {
 		t.Fatalf("ImportIPTVApiBackup switch failed: %v", err)
 	}
@@ -1265,7 +1273,6 @@ func TestSaveIPTVApiConfig_StaleSyncReportsFailure(t *testing.T) {
 		Name:            defaultIPTVApiName,
 		Kind:            model.LiveSourceKindM3U,
 		URI:             srv.URL + "/old.m3u",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}
 	if err := db.Mdb.Create(&src).Error; err != nil {
@@ -1283,7 +1290,6 @@ func TestSaveIPTVApiConfig_StaleSyncReportsFailure(t *testing.T) {
 			Enabled:         true,
 			BaseURL:         srv.URL,
 			ListPath:        "/old.m3u",
-			AllowPrivateNet: true,
 		})
 		done <- saveResult{warn: warn, didSync: didSync, err: err}
 	}()
@@ -1313,33 +1319,7 @@ func TestLiveMinimalReviewFixes(t *testing.T) {
 		t.Fatalf("expected version incremented after setIfVersion, before=%d after=%d", v0, c.version())
 	}
 
-	// 2. metadata.google.internal 始终拦截，且 isSafeProxyTargetURL 真实覆盖 DNS 解析分支
-	if !isBlockedMetadataHost("metadata.google.internal") {
-		t.Fatalf("expected metadata.google.internal blocked")
-	}
-	prevLookup := lookupLiveIPAddrs
-	defer func() { lookupLiveIPAddrs = prevLookup }()
-	lookupLiveIPAddrs = func(ctx context.Context, host string) ([]net.IPAddr, error) {
-		switch host {
-		case "mixed.example":
-			return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}, {IP: net.ParseIP("10.0.0.1")}}, nil
-		case "meta.example":
-			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
-		default:
-			return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}}, nil
-		}
-	}
-	if isSafeProxyTargetURL(context.Background(), "https://mixed.example/m3u", false) {
-		t.Fatalf("expected mixed public/private DNS rejected when allowPrivate=false")
-	}
-	if isSafeProxyTargetURL(context.Background(), "https://meta.example/m3u", true) {
-		t.Fatalf("expected metadata DNS always rejected even when allowPrivate=true")
-	}
-	if !isSafeProxyTargetURL(context.Background(), "https://ok.example/m3u", false) {
-		t.Fatalf("expected public DNS allowed")
-	}
-
-	// 2.1 looksLikeXMLTV 拒绝 HTML 200 误报，识别 XMLTV 明文与截断 gzip
+	// 2. looksLikeXMLTV 拒绝 HTML 200 误报，识别 XMLTV 明文与截断 gzip
 	if looksLikeXMLTV([]byte("<html><body>login</body></html>")) {
 		t.Fatalf("expected HTML page rejected by looksLikeXMLTV")
 	}
@@ -1387,7 +1367,6 @@ func TestLiveMinimalReviewFixes(t *testing.T) {
 		Kind:            model.LiveSourceKindM3U,
 		URI:             "https://example.test/m3u",
 		CustomEpgURL:    "https://example.test/epg.xml",
-		AllowPrivateNet: true,
 		Enabled:         true,
 	}).Error; err != nil {
 		t.Fatalf("seed source: %v", err)
@@ -1402,5 +1381,244 @@ func TestLiveMinimalReviewFixes(t *testing.T) {
 	}
 	if got := LiveSvc.GetEpgStats().ProgramCount; got != 1 {
 		t.Fatalf("expected existing EPG index preserved when no channels returned, got %d", got)
+	}
+}
+
+func TestDisableIPTVApi_ClearsChannelsAndToken(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "#EXTM3U\n#EXTINF:-1 group-title=\"央视\",CCTV1\nhttp://stream.example/1.m3u8\n")
+	}))
+	defer srv.Close()
+
+	_, _, _, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled:         true,
+		BaseURL:         srv.URL,
+		ListPath:        "/m3u",
+		AuthToken:       "tok-secret",
+	})
+	if err != nil {
+		t.Fatalf("enable IPTV-API failed: %v", err)
+	}
+
+	disabled, warn, didSync, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled: false,
+		BaseURL: "",
+	})
+	if err != nil || warn != "" || didSync {
+		t.Fatalf("disable failed: warn=%q didSync=%v err=%v", warn, didSync, err)
+	}
+	if disabled.ChannelCount != 0 || disabled.LastSyncAt != 0 || disabled.LastError != "" || disabled.AuthTokenConfigured {
+		t.Fatalf("expected cleared state on empty baseURL disable, got %+v", disabled)
+	}
+	var cnt int64
+	db.Mdb.Model(&model.LiveChannel{}).Count(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected live_channels deleted on disable, got %d", cnt)
+	}
+}
+
+func TestSaveIPTVApiConfig_PendingSyncOnLockContention(t *testing.T) {
+	runCase := func(t *testing.T, useReset bool) {
+		setupLiveTestEnv(t)
+
+		var (
+			blockOld atomic.Bool
+			started  = make(chan struct{}, 1)
+			release  = make(chan struct{})
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/old" && blockOld.Load() {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			stream := "http://stream.example/old.m3u8"
+			if r.URL.Path == "/new" {
+				stream = "http://stream.example/new.m3u8"
+			}
+			_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 group-title=\"央视\",CCTV1\n%s\n", stream)
+		}))
+		defer srv.Close()
+
+		oldSrc := model.LiveSource{
+			ManagedKey:   model.LiveManagedKeyIPTVApi,
+			Name:         defaultIPTVApiName,
+			Kind:         model.LiveSourceKindM3U,
+			URI:          srv.URL + "/old",
+			Enabled:      true,
+			ChannelCount: 1,
+			LastSyncAt:   time.Now().Unix(),
+		}
+		if err := db.Mdb.Create(&oldSrc).Error; err != nil {
+			t.Fatalf("seed old source: %v", err)
+		}
+		ch := model.LiveChannel{
+			SourceID:   oldSrc.ID,
+			GroupName:  "央视",
+			Name:       "手动名",
+			NormName:   "手动名",
+			StreamURL:  "http://stream.example/old.m3u8",
+			Enabled:    true,
+			Customized: true,
+		}
+		if err := db.Mdb.Create(&ch).Error; err != nil {
+			t.Fatalf("seed old channel: %v", err)
+		}
+
+		blockOld.Store(true)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if useReset {
+				_, _, _ = LiveSvc.ResetChannelsCustomized(model.LiveChannelResetReq{IDs: []uint{ch.ID}})
+			} else {
+				_, _, _ = LiveSvc.syncManagedSourceAndEpg(&oldSrc)
+			}
+		}()
+
+		<-started
+		_, warn, didSync, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+			Enabled:  true,
+			BaseURL:  srv.URL,
+			ListPath: "/new",
+		})
+		if err != nil || didSync || warn == "" {
+			close(release)
+			<-done
+			t.Fatalf("expected queued warning with didSync=false, got warn=%q didSync=%v err=%v", warn, didSync, err)
+		}
+
+		close(release)
+		<-done
+
+		var synced model.LiveChannel
+		if err := db.Mdb.First(&synced).Error; err != nil {
+			t.Fatalf("expected synced channel after lock release: %v", err)
+		}
+		if synced.StreamURL != "http://stream.example/new.m3u8" {
+			t.Fatalf("unexpected synced stream url: %s", synced.StreamURL)
+		}
+	}
+
+	t.Run("syncManagedSourceAndEpg", func(t *testing.T) { runCase(t, false) })
+	t.Run("ResetChannelsCustomized", func(t *testing.T) { runCase(t, true) })
+}
+
+func TestResetChannelsCustomized_LockRollbackAndRestoreEnabled(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	var failUpstream atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failUpstream.Load() {
+			http.Error(w, "upstream down", http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, "#EXTM3U\n#EXTINF:-1 group-title=\"央视\",CCTV1\nhttp://stream.example/1.m3u8\n")
+	}))
+	defer srv.Close()
+
+	if _, _, _, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled:         true,
+		BaseURL:         srv.URL,
+		ListPath:        "/m3u",
+	}); err != nil {
+		t.Fatalf("seed IPTV-API failed: %v", err)
+	}
+
+	var ch model.LiveChannel
+	if err := db.Mdb.First(&ch).Error; err != nil {
+		t.Fatalf("load channel: %v", err)
+	}
+	if _, err := LiveSvc.UpdateManageChannel(ch.ID, model.LiveChannelUpdateReq{
+		Name:      "手动名",
+		GroupName: "手动组",
+		Sort:      ch.Sort,
+		Enabled:   false,
+	}); err != nil {
+		t.Fatalf("UpdateManageChannel failed: %v", err)
+	}
+
+	// 1. 撞锁时不得提前清除 customized 或修改 enabled
+	liveSyncRunning.Store(true)
+	affected, warn, err := LiveSvc.ResetChannelsCustomized(model.LiveChannelResetReq{IDs: []uint{ch.ID}})
+	liveSyncRunning.Store(false)
+	if err != nil || affected != 0 || warn == "" {
+		t.Fatalf("expected busy rejection, got affected=%d warn=%q err=%v", affected, warn, err)
+	}
+	db.Mdb.First(&ch, ch.ID)
+	if !ch.Customized || ch.Enabled {
+		t.Fatalf("expected customized=true and enabled=false unchanged on busy, got %+v", ch)
+	}
+
+	// 2. 上游失败时应回滚 customized 与原 enabled 状态
+	failUpstream.Store(true)
+	affected, warn, err = LiveSvc.ResetChannelsCustomized(model.LiveChannelResetReq{IDs: []uint{ch.ID}})
+	if err != nil || affected != 0 || warn == "" {
+		t.Fatalf("expected upstream failure warning, got affected=%d warn=%q err=%v", affected, warn, err)
+	}
+	db.Mdb.First(&ch, ch.ID)
+	if !ch.Customized || ch.Enabled {
+		t.Fatalf("expected rollback customized=true enabled=false on sync failure, got %+v", ch)
+	}
+
+	// 3. 上游正常时应恢复名称、分组与 customized=false，同时保留独立的 enabled=false 状态
+	failUpstream.Store(false)
+	affected, warn, err = LiveSvc.ResetChannelsCustomized(model.LiveChannelResetReq{IDs: []uint{ch.ID}})
+	if err != nil || affected != 1 || warn != "" {
+		t.Fatalf("expected reset success, got affected=%d warn=%q err=%v", affected, warn, err)
+	}
+	var restored model.LiveChannel
+	if err := db.Mdb.First(&restored).Error; err != nil {
+		t.Fatalf("load restored channel: %v", err)
+	}
+	if restored.Customized || restored.Enabled || restored.Name != "CCTV1" || restored.GroupName != "央视" {
+		t.Fatalf("unexpected restored channel: %+v", restored)
+	}
+}
+
+func TestRefreshEpgOnce_PreservesOldIndexWhenMatchedEmpty(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	var emptyXML atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/m3u":
+			_, _ = io.WriteString(w, "#EXTM3U\n#EXTINF:-1 tvg-id=\"cctv1\" tvg-name=\"CCTV1\" group-title=\"央视\",CCTV1\nhttp://stream.example/1.m3u8\n")
+		case "/epg/epg.xml":
+			if emptyXML.Load() {
+				// 仅含 <channel> 骨架而无 <programme> 时也应保留旧索引
+				_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><tv><channel id="cctv1"><display-name>CCTV1</display-name></channel></tv>`)
+				return
+			}
+			now := time.Now().In(epgLocSH)
+			start := now.Add(-10 * time.Minute).Format(epgTimeLayout)
+			stop := now.Add(20 * time.Minute).Format(epgTimeLayout)
+			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><tv><channel id="cctv1"><display-name>CCTV1</display-name></channel><programme start="%s" stop="%s" channel="cctv1"><title>新闻联播</title></programme></tv>`, start, stop)
+		}
+	}))
+	defer srv.Close()
+
+	if _, _, _, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled:         true,
+		BaseURL:         srv.URL,
+		ListPath:        "/m3u",
+		EpgPath:         "/epg/epg.xml",
+	}); err != nil {
+		t.Fatalf("SaveIPTVApiConfig failed: %v", err)
+	}
+	if got := LiveSvc.GetEpgStats().ProgramCount; got != 1 {
+		t.Fatalf("expected 1 EPG program initially, got %d", got)
+	}
+
+	emptyXML.Store(true)
+	if _, err := LiveSvc.refreshEpgOnce(); err != nil {
+		t.Fatalf("unexpected refreshEpgOnce error: %v", err)
+	}
+	if got := LiveSvc.GetEpgStats().ProgramCount; got != 1 {
+		t.Fatalf("expected old EPG index preserved when upstream matched 0 programs, got %d", got)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,144 +16,9 @@ import (
 
 const liveDefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
-// isBlockedMetadataIP 始终拦截链路本地/云元数据、组播与未指定地址
-func isBlockedMetadataIP(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
-}
-
-// isBlockedMetadataHost 始终拦截链路本地/云元数据、组播与未指定地址字面量及常见云元数据主机名
-func isBlockedMetadataHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "metadata.google.internal" {
-		return true
-	}
-	return isBlockedMetadataIP(net.ParseIP(h))
-}
-
-var lookupLiveIPAddrs = net.DefaultResolver.LookupIPAddr
-
-// isSafeProxyTargetURL 经代理发请求时先校验域名解析结果，防止代理拨号绕过直连 DialControl 访问元数据或内网
-func isSafeProxyTargetURL(ctx context.Context, raw string, allowPrivate bool) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Hostname() == "" {
-		return false
-	}
-	host := u.Hostname()
-	if isBlockedMetadataHost(host) {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return allowPrivate || utils.IsPublicOutboundIP(ip)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ips, err := lookupLiveIPAddrs(ctx, host)
-	if err != nil || len(ips) == 0 {
-		return allowPrivate
-	}
-	for _, item := range ips {
-		if isBlockedMetadataIP(item.IP) {
-			return false
-		}
-		if !allowPrivate && !utils.IsPublicOutboundIP(item.IP) {
-			return false
-		}
-	}
-	return true
-}
-
-var livePrivateDirectTransport = &http.Transport{
-	DialContext:           dialPrivateExceptMetadata,
-	MaxIdleConns:          100,
-	MaxIdleConnsPerHost:   20,
-	IdleConnTimeout:       90 * time.Second,
-	TLSHandshakeTimeout:   10 * time.Second,
-	ExpectContinueTimeout: 1 * time.Second,
-}
-
-func dialPrivateExceptMetadata(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, err
-	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	if ip := net.ParseIP(host); ip != nil {
-		if isBlockedMetadataIP(ip) {
-			return nil, errors.New("禁止访问云元数据或链路本地地址")
-		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	var allowed []net.IP
-	for _, item := range ips {
-		if isBlockedMetadataIP(item.IP) {
-			return nil, errors.New("目标域名解析到受限元数据或链路本地地址")
-		}
-		allowed = append(allowed, item.IP)
-	}
-	if len(allowed) == 0 {
-		return nil, errors.New("无法解析目标主机地址")
-	}
-	var lastErr error
-	for _, ip := range allowed {
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-		if dialErr == nil {
-			return conn, nil
-		}
-		lastErr = dialErr
-	}
-	return nil, lastErr
-}
-
-// isValidLiveTargetURL 校验目标 URL 是否为合法 http/https 且未命中元数据地址
-func isValidLiveTargetURL(raw string, allowPrivate bool) bool {
-	trimmed := strings.TrimSpace(raw)
-	if !utils.ValidURL(trimmed) {
-		return false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Hostname() == "" {
-		return false
-	}
-	if isBlockedMetadataHost(u.Hostname()) {
-		return false
-	}
-	if allowPrivate {
-		return true
-	}
-	if isPrivateOrLocalURL(trimmed) {
-		return false
-	}
-	return utils.IsSafeOutboundURL(trimmed)
-}
-
-// isPrivateOrLocalURL 判断 URL 是否指向私网/环回/容器内网地址
-func isPrivateOrLocalURL(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Hostname() == "" {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return !utils.IsPublicOutboundIP(ip)
-	}
-	// 无点号的单段主机名（如 Docker Compose 服务名 iptv-api）视为内网地址
-	return !strings.Contains(host, ".")
-}
-
 // resolveLiveProxyURL 当统一网络代理开启「电视直播」通道且目标非内网地址时返回代理地址
 func resolveLiveProxyURL(targetURL string) string {
-	if isPrivateOrLocalURL(targetURL) {
+	if utils.IsPrivateOrLocalURL(targetURL) {
 		return ""
 	}
 	ok, proxyURL, err := repobase.ResolveLiveProxy()
@@ -164,37 +28,19 @@ func resolveLiveProxyURL(targetURL string) string {
 	return strings.TrimSpace(proxyURL)
 }
 
-func newLiveHTTPClient(timeout time.Duration, proxyURL string, allowPrivate bool) *http.Client {
-	var transport *http.Transport
-	switch {
-	case proxyURL != "":
-		transport = utils.GetOrCreateDirectOrProxyTransport(proxyURL)
-	case allowPrivate:
-		transport = livePrivateDirectTransport
-	default:
-		transport = utils.GetOrCreateProxyTransport("")
-	}
+func newLiveHTTPClient(timeout time.Duration, proxyURL string) *http.Client {
 	return &http.Client{
-		Transport: transport,
+		Transport: utils.GetOrCreateDirectOrProxyTransport(proxyURL),
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("重定向次数过多")
 			}
-			if req == nil || req.URL == nil {
-				return errors.New("重定向目标地址不安全")
+			if req == nil || req.URL == nil || !utils.ValidURL(req.URL.String()) || utils.IsBlockedMetadataURL(req.URL.String()) {
+				return errors.New("重定向目标地址无效")
 			}
-			sameOrigin := len(via) > 0 && via[0] != nil && via[0].URL != nil &&
-				isSameOriginURL(via[0].URL.String(), req.URL.String())
-			// 仅当首跳本身为内网地址且重定向目标与其同源时才放行内网访问，防止公网源 302 穿透内网 SSRF
-			allowRedirectPrivate := allowPrivate && sameOrigin && isPrivateOrLocalURL(via[0].URL.String())
-			if !isValidLiveTargetURL(req.URL.String(), allowRedirectPrivate) {
-				return errors.New("重定向目标地址不安全")
-			}
-			if proxyURL != "" && !isSafeProxyTargetURL(req.Context(), req.URL.String(), allowRedirectPrivate) {
-				return errors.New("重定向目标地址不安全")
-			}
-			if len(via) > 0 && via[0] != nil && via[0].URL != nil && !sameOrigin {
+			if len(via) > 0 && via[0] != nil && via[0].URL != nil &&
+				!isSameOriginURL(via[0].URL.String(), req.URL.String()) {
 				req.Header.Del("Authorization")
 			}
 			return nil
@@ -207,10 +53,9 @@ func liveGETBytes(
 	rawURL string,
 	timeout time.Duration,
 	maxBytes int64,
-	allowPrivate bool,
 	bearerToken string,
 ) ([]byte, string, error) {
-	return liveGETRead(ctx, rawURL, timeout, maxBytes, false, allowPrivate, bearerToken)
+	return liveGETRead(ctx, rawURL, timeout, maxBytes, false, bearerToken)
 }
 
 func liveGETPrefixBytes(
@@ -218,10 +63,9 @@ func liveGETPrefixBytes(
 	rawURL string,
 	timeout time.Duration,
 	maxBytes int64,
-	allowPrivate bool,
 	bearerToken string,
 ) ([]byte, string, error) {
-	return liveGETRead(ctx, rawURL, timeout, maxBytes, true, allowPrivate, bearerToken)
+	return liveGETRead(ctx, rawURL, timeout, maxBytes, true, bearerToken)
 }
 
 func liveGETRead(
@@ -230,11 +74,10 @@ func liveGETRead(
 	timeout time.Duration,
 	maxBytes int64,
 	truncateOnLimit bool,
-	allowPrivate bool,
 	bearerToken string,
 ) ([]byte, string, error) {
-	if !isValidLiveTargetURL(rawURL, allowPrivate) {
-		return nil, "", errors.New("请求地址无效或不允许访问")
+	if !utils.ValidURL(rawURL) || utils.IsBlockedMetadataURL(rawURL) {
+		return nil, "", errors.New("请求地址无效")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -252,10 +95,7 @@ func liveGETRead(
 	}
 
 	proxyURL := resolveLiveProxyURL(rawURL)
-	if proxyURL != "" && !isSafeProxyTargetURL(reqCtx, rawURL, allowPrivate) {
-		return nil, "", errors.New("请求地址无效或不允许访问")
-	}
-	client := newLiveHTTPClient(timeout, proxyURL, allowPrivate)
+	client := newLiveHTTPClient(timeout, proxyURL)
 	resp, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error

@@ -84,8 +84,12 @@ export default function StreamEditModal({
         <Form.Item label="台标地址" name="logo">
           <Input maxLength={512} allowClear />
         </Form.Item>
-        <Form.Item label="排序" name="sort">
-          <InputNumber min={0} max={999999} style={{ width: "100%" }} />
+        <Form.Item
+          label="排序"
+          name="sort"
+          rules={[{ required: true, message: "请输入排序" }]}
+        >
+          <InputNumber min={0} max={999999} precision={0} style={{ width: "100%" }} />
         </Form.Item>
         <Form.Item label="启用" name="enabled" valuePropName="checked">
           <Switch />

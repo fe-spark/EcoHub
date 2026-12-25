@@ -312,14 +312,36 @@ func (s *LiveService) ResetChannelsCustomized(req model.LiveChannelResetReq) (in
 		return 0, "", errors.New("请指定要恢复的频道或线路")
 	}
 
+	canSync := src.Enabled && strings.TrimSpace(src.URI) != ""
+	if canSync {
+		// 先抢占同步锁，避免撞锁时提前清除 customized 标记导致用户改动丢失
+		if !liveSyncRunning.CompareAndSwap(false, true) {
+			return 0, "同步执行中", nil
+		}
+		defer s.releaseLiveSyncLock()
+	}
+
+	var targetIDs []uint
 	liveWriteMu.Lock()
-	q := db.Mdb.Model(&model.LiveChannel{}).Where("source_id = ? AND customized = ?", src.ID, true)
+	q := db.Mdb.Model(&model.LiveChannel{}).
+		Where("source_id = ? AND customized = ?", src.ID, true)
 	if len(req.IDs) > 0 {
 		q = q.Where("id IN ?", req.IDs)
 	} else {
 		q = q.Where("merge_key IN ?", mergeKeys)
 	}
-	res := q.Update("customized", false)
+	if err := q.Pluck("id", &targetIDs).Error; err != nil {
+		liveWriteMu.Unlock()
+		return 0, "", err
+	}
+	if len(targetIDs) == 0 {
+		liveWriteMu.Unlock()
+		return 0, "", nil
+	}
+	// 仅还原元数据（名称/分组/排序/台标），保留独立的 enabled 启停状态
+	res := db.Mdb.Model(&model.LiveChannel{}).
+		Where("source_id = ? AND id IN ?", src.ID, targetIDs).
+		Update("customized", false)
 	liveWriteMu.Unlock()
 	if res.Error != nil {
 		return 0, "", res.Error
@@ -327,20 +349,25 @@ func (s *LiveService) ResetChannelsCustomized(req model.LiveChannelResetReq) (in
 	if res.RowsAffected == 0 {
 		return 0, "", nil
 	}
-	DropLiveCache()
 
-	// 立即从上游同步一次使默认名称/分组/排序/状态生效（其余 customized=true 线路仍被保留）
-	if src.Enabled && strings.TrimSpace(src.URI) != "" {
-		if !liveSyncRunning.CompareAndSwap(false, true) {
-			return res.RowsAffected, "同步执行中", nil
-		}
-		defer liveSyncRunning.Store(false)
+	// 立即从上游同步一次使默认名称/分组/排序/台标生效；同步失败时回滚 customized 标记
+	if canSync {
 		if _, syncErr := s.syncSourceRecord(src); syncErr != nil {
-			if errors.Is(syncErr, errLiveSyncStale) {
-				return res.RowsAffected, errLiveSyncStale.Error(), nil
+			if !errors.Is(syncErr, errLiveSyncStale) {
+				liveWriteMu.Lock()
+				_ = db.Mdb.Model(&model.LiveChannel{}).
+					Where("source_id = ? AND id IN ?", src.ID, targetIDs).
+					Update("customized", true).Error
+				liveWriteMu.Unlock()
 			}
-			return res.RowsAffected, truncateErrMsg(syncErr.Error()), nil
+			DropLiveCache()
+			if errors.Is(syncErr, errLiveSyncStale) {
+				return 0, errLiveSyncStale.Error(), nil
+			}
+			return 0, truncateErrMsg(syncErr.Error()), nil
 		}
+		return res.RowsAffected, "", nil
 	}
+	DropLiveCache()
 	return res.RowsAffected, "", nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"server/internal/infra/db"
+	"server/internal/utils"
 
 	"golang.org/x/sync/singleflight"
 )
@@ -22,9 +23,8 @@ const (
 )
 
 type logoProxyEntry struct {
-	targetURL    string
-	allowPrivate bool
-	token        string
+	targetURL string
+	token     string
 }
 
 type cachedLogo struct {
@@ -140,24 +140,16 @@ func lookupProxiedLogo(hash string) (logoProxyEntry, bool, bool) {
 	return entry, ok, loaded
 }
 
-// resolveLogoProxyPolicy 判断台标是否需要反代及是否允许走内网直连：
-// - 内网/环回台标仅在开启 allowPrivateNet 且与托管源同源时放行，阻断外部 M3U 夹带跨源内网地址 SSRF；
-// - 公网 HTTP 台标在 allowPrivateNet 开启时走公网安全拨号反代解决混合内容（allowPrivate=false）。
-func resolveLogoProxyPolicy(srcURI, logoVal string, allowPrivateNet bool) (allowPrivate, needProxy bool) {
+// shouldProxyLogo 判断台标是否需要反代：公网 HTTP 台标走反代避免混合内容，内网 HTTP 台标仅与托管源同源时放行，云元数据始终拒绝
+func shouldProxyLogo(srcURI, logoVal string) bool {
 	trimmed := strings.TrimSpace(logoVal)
-	if trimmed == "" {
-		return false, false
+	if !strings.HasPrefix(strings.ToLower(trimmed), "http://") || utils.IsBlockedMetadataURL(trimmed) {
+		return false
 	}
-	if isPrivateOrLocalURL(trimmed) {
-		if allowPrivateNet && isSameOriginURL(srcURI, trimmed) {
-			return true, true
-		}
-		return false, false
+	if utils.IsPrivateOrLocalURL(trimmed) {
+		return isSameOriginURL(srcURI, trimmed)
 	}
-	if allowPrivateNet && strings.HasPrefix(strings.ToLower(trimmed), "http://") {
-		return false, true
-	}
-	return false, false
+	return true
 }
 
 // FetchProxiedLogo 仅允许反代服务端已登记的白名单台标地址，合并并发回源并做有界缓存
@@ -193,7 +185,6 @@ func (s *LiveService) FetchProxiedLogo(hash string) ([]byte, string, error) {
 			entry.targetURL,
 			8*time.Second,
 			maxLogoBytes,
-			entry.allowPrivate,
 			entry.token,
 		)
 		if fetchErr != nil {

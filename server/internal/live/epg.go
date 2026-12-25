@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"errors"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -10,13 +11,15 @@ import (
 	"server/internal/config"
 	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/utils"
 
 	"golang.org/x/sync/singleflight"
 )
 
 const (
-	epgMaxBytes        = 30 << 20 // 30MB
-	epgCacheTTL        = 24 * time.Hour
+	epgMaxBytes          = 30 << 20 // 30MB
+	epgFetchTimeout      = 25 * time.Second
+	epgCacheTTL          = 24 * time.Hour
 	defaultEpgRetainDays = 2
 	epgTimeLayout      = "20060102150405 -0700"
 	epgNoTZLayout      = "20060102150405"
@@ -56,9 +59,8 @@ func (idx *epgIndex) resolveKey(raw string) string {
 }
 
 type epgSourceTarget struct {
-	url          string
-	allowPrivate bool
-	token        string
+	url   string
+	token string
 }
 
 var (
@@ -117,14 +119,18 @@ func (s *LiveService) WarmupEpgOnStartup() {
 	if db.Mdb == nil {
 		return
 	}
-	_ = BackfillChannelMergeKeys(db.Mdb)
+	if err := BackfillChannelMergeKeys(db.Mdb); err != nil {
+		log.Printf("[LiveEPG] 启动回填 merge_key 失败: %v", err)
+	}
 	if loadEpgIndex() != nil {
 		return
 	}
 	if !s.HasEnabledChannels() || len(collectEpgTargets()) == 0 {
 		return
 	}
-	_, _ = s.RefreshEpg()
+	if _, err := s.RefreshEpg(); err != nil {
+		log.Printf("[LiveEPG] 启动预热 EPG 失败: %v", err)
+	}
 }
 
 // RefreshEpg 聚合已启用直播源的自定义 EPG 与 x-tvg-url，构建紧凑内存与 Redis 索引
@@ -189,7 +195,7 @@ func (s *LiveService) refreshEpgOnce() (model.LiveEpgStatsVO, error) {
 	var errs []string
 	var okSources int
 	for _, t := range targets {
-		data, _, fetchErr := liveGETBytes(nil, t.url, 10*time.Second, epgMaxBytes, t.allowPrivate, t.token)
+		data, _, fetchErr := liveGETBytes(nil, t.url, epgFetchTimeout, epgMaxBytes, t.token)
 		if fetchErr != nil {
 			errs = append(errs, fetchErr.Error())
 			continue
@@ -213,6 +219,13 @@ func (s *LiveService) refreshEpgOnce() (model.LiveEpgStatsVO, error) {
 		deduped := dedupeAndSortPrograms(progs)
 		merged[k] = deduped
 		totalPrograms += len(deduped)
+	}
+	// 上游返回成功但未匹配到任何节目（包括仅含 <channel> 骨架的 XML）时保留旧索引，避免瞬时异常清空节目单
+	if totalPrograms == 0 {
+		if prev := loadEpgIndex(); prev != nil && prev.ProgramCount > 0 {
+			log.Printf("[LiveEPG] 本轮未匹配到有效节目单，保留旧 EPG 索引（%d 条）", prev.ProgramCount)
+			return s.GetEpgStats(), nil
+		}
 	}
 
 	lastErr := ""
@@ -255,9 +268,9 @@ func persistEpgIndexIfVersion(verBefore uint64, idx *epgIndex) bool {
 func collectEpgTargets() []epgSourceTarget {
 	var out []epgSourceTarget
 	seen := make(map[string]struct{})
-	add := func(raw string, allowPrivate bool, token string) {
+	add := func(raw string, token string) {
 		u := strings.TrimSpace(raw)
-		if u == "" || !isValidLiveTargetURL(u, allowPrivate) {
+		if u == "" || !utils.ValidURL(u) {
 			return
 		}
 		if _, dup := seen[u]; dup {
@@ -265,21 +278,18 @@ func collectEpgTargets() []epgSourceTarget {
 		}
 		seen[u] = struct{}{}
 		out = append(out, epgSourceTarget{
-			url:          u,
-			allowPrivate: allowPrivate,
-			token:        token,
+			url:   u,
+			token: token,
 		})
 	}
 
 	if db.Mdb != nil {
 		if src, err := findManagedIPTVApiSource(); err == nil && src != nil && src.Enabled {
 			if custom := strings.TrimSpace(src.CustomEpgURL); custom != "" {
-				add(custom, src.AllowPrivateNet, tokenForSameOrigin(src.URI, custom, src.AuthToken))
+				add(custom, tokenForSameOrigin(src.URI, custom, src.AuthToken))
 			}
 			for _, part := range strings.Split(src.EpgURL, ",") {
-				// M3U 头部自动提取的 EPG 地址仅在与托管源同源时继承内网访问权限，防止外部源夹带内网/元数据 SSRF
-				sameOrigin := isSameOriginURL(src.URI, part)
-				add(part, src.AllowPrivateNet && sameOrigin, tokenForSameOrigin(src.URI, part, src.AuthToken))
+				add(part, tokenForSameOrigin(src.URI, part, src.AuthToken))
 			}
 		}
 	}

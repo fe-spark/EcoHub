@@ -87,6 +87,7 @@ export default function ChannelsTab({
     const timer = window.setTimeout(() => {
       setKeyword(trimmed);
       setPage(1);
+      setSelectedRowKeys([]);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [keywordInput, keyword]);
@@ -135,6 +136,11 @@ export default function ChannelsTab({
           enabled: checked,
         });
         if (resp.code === 0) {
+          if ((resp.data?.affected ?? 0) === 0) {
+            message.info("状态已变化，已刷新列表");
+            await fetchChannels();
+            return;
+          }
           message.success(checked ? "已启用" : "已停用");
           if (enabledFilter !== "all") {
             await fetchChannels();
@@ -179,6 +185,11 @@ export default function ChannelsTab({
           enabled: checked,
         });
         if (resp.code === 0) {
+          if ((resp.data?.affected ?? 0) === 0) {
+            message.info("状态已变化，已刷新列表");
+            await fetchChannels();
+            return;
+          }
           message.success(checked ? "已启用" : "已停用");
           if (enabledFilter !== "all") {
             await fetchChannels();
@@ -333,6 +344,7 @@ export default function ChannelsTab({
               onChange={(v) => {
                 setGroup(v);
                 setPage(1);
+                setSelectedRowKeys([]);
               }}
             />
             <Select
@@ -342,6 +354,7 @@ export default function ChannelsTab({
               onChange={(v) => {
                 setEnabledFilter(v);
                 setPage(1);
+                setSelectedRowKeys([]);
               }}
             />
             <Input.Search
@@ -357,6 +370,7 @@ export default function ChannelsTab({
                 setKeywordInput(val);
                 setKeyword(trimmed);
                 setPage(1);
+                setSelectedRowKeys([]);
               }}
             />
           </>
@@ -442,6 +456,7 @@ export default function ChannelsTab({
               onChange={(p, ps) => {
                 setPage(p);
                 setPageSize(ps);
+                setSelectedRowKeys([]);
               }}
             />
           ) : null

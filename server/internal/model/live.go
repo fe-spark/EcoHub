@@ -19,7 +19,6 @@ type LiveSource struct {
 	AuthToken       string    `gorm:"column:auth_token;size:512;default:''" json:"-"`
 	CustomEpgURL    string    `gorm:"column:custom_epg_url;size:1024;default:''" json:"customEpgUrl"`
 	EpgURL          string    `gorm:"column:epg_url;size:1024" json:"epgUrl"`
-	AllowPrivateNet bool      `gorm:"default:false" json:"allowPrivateNet"`
 	Enabled         bool      `json:"enabled"`
 	Sort            int       `gorm:"default:0" json:"sort"`
 	ChannelCount    int       `gorm:"default:0" json:"channelCount"`
@@ -136,7 +135,6 @@ type LiveIPTVApiConfig struct {
 	AuthToken           string `json:"authToken,omitempty"`
 	AuthTokenConfigured bool   `json:"authTokenConfigured,omitempty"`
 	ClearAuthToken      bool   `json:"clearAuthToken,omitempty"`
-	AllowPrivateNet     bool   `json:"allowPrivateNet"`
 	// 只读同步状态（保存时忽略）
 	ChannelCount int    `json:"channelCount,omitempty"`
 	EpgCount     int    `json:"epgCount,omitempty"`
