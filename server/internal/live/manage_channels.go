@@ -63,10 +63,7 @@ func (s *LiveService) ListManageChannels(group, keyword, enabledFilter string, p
 	channelIdxByKey := make(map[string]int, len(rows)/2+1)
 	aggregated := make([]model.LiveManageChannelGroupVO, 0, len(rows)/2+1)
 	for _, row := range rows {
-		mk := strings.TrimSpace(row.MergeKey)
-		if mk == "" {
-			mk = truncateRunes(resolveChannelMergeKey(row.TvgName, row.NormName, row.Name), 128)
-		}
+		mk := row.MergeKey
 		grpName := normalizeGroupName(row.GroupName)
 		idx, exists := channelIdxByKey[mk]
 		if !exists {
@@ -315,7 +312,7 @@ func (s *LiveService) ResetChannelsCustomized(req model.LiveChannelResetReq) (in
 	canSync := src.Enabled && strings.TrimSpace(src.URI) != ""
 	if canSync {
 		// 先抢占同步锁，避免撞锁时提前清除 customized 标记导致用户改动丢失
-		if !liveSyncRunning.CompareAndSwap(false, true) {
+		if !tryAcquireLiveSync() {
 			return 0, "同步执行中", nil
 		}
 		defer s.releaseLiveSyncLock()

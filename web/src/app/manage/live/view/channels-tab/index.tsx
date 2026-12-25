@@ -9,17 +9,13 @@ import {
 } from "@/app/manage/components/content-shell";
 import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
+import type { LiveGroupItem } from "@/types/live";
 import StreamEditModal from "./stream-edit-modal";
 import StreamSubTable, {
   buildChannelColumns,
   type LiveChannelGroupItem,
   type LiveStreamItem,
 } from "./stream-sub-table";
-
-interface LiveGroupItem {
-  name: string;
-  count: number;
-}
 
 interface LiveEpgStats {
   channelCount: number;

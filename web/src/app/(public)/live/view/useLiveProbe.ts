@@ -11,8 +11,6 @@ import {
 const LIVE_PREFER_STORAGE_KEY = "ecohub_live_prefer_enabled";
 
 export interface LiveProbeStream {
-  sourceId: number;
-  sourceName: string;
   url: string;
   isM3u8: boolean;
 }

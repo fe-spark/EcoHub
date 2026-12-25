@@ -206,7 +206,7 @@ export default function LiveControlPanel({
 
                 return (
                   <button
-                    key={`${st.sourceId}-${st.url}-${idx}`}
+                    key={`${st.url}-${idx}`}
                     type="button"
                     title={`线路 ${idx + 1}`}
                     className={`${styles.streamChip} ${isActive ? styles.streamChipActive : ""}`}

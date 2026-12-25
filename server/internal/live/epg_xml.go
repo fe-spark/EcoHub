@@ -171,7 +171,8 @@ func getCachedEpgXMLGzip() ([]byte, bool) {
 	return cached, true
 }
 
-func buildEpgXMLGzipBytes() ([]byte, error) {
+// BuildEpgXMLGzip 生成并缓存 gzip 压缩后的标准 XMLTV 内容，供 .gz 订阅直接透传
+func (s *LiveService) BuildEpgXMLGzip() ([]byte, error) {
 	if cached, ok := getCachedEpgXMLGzip(); ok {
 		return cached, nil
 	}
@@ -235,14 +236,9 @@ func buildEpgXMLGzipBytes() ([]byte, error) {
 	return val.([]byte), nil
 }
 
-// BuildEpgXMLGzip 生成并缓存 gzip 压缩后的标准 XMLTV 内容，供 .gz 订阅直接透传
-func (s *LiveService) BuildEpgXMLGzip() ([]byte, error) {
-	return buildEpgXMLGzipBytes()
-}
-
 // BuildEpgXML 生成精简后的标准 XMLTV 内容（底层复用 gzip 缓存按需解压）
 func (s *LiveService) BuildEpgXML() ([]byte, error) {
-	gzData, err := buildEpgXMLGzipBytes()
+	gzData, err := s.BuildEpgXMLGzip()
 	if err != nil {
 		return nil, err
 	}

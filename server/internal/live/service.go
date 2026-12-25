@@ -5,7 +5,6 @@ import (
 	"log"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"server/internal/config"
@@ -30,8 +29,9 @@ var (
 	errLiveSyncStale   = errors.New("直播源配置已变更，已放弃旧同步")
 	liveSfGroup        singleflight.Group
 	liveChannelsCache  gzipCache[model.LiveChannelsPayload]
-	liveSyncRunning    atomic.Bool
-	liveSyncPending    atomic.Bool
+	liveSyncStateMu    sync.Mutex
+	liveSyncRunning    bool
+	liveSyncPending    bool
 	liveWriteMu        sync.Mutex
 )
 
@@ -106,49 +106,86 @@ func (s *LiveService) runSingleManagedSync(src *model.LiveSource) (*model.LiveSo
 	return synced, "", nil
 }
 
+func tryAcquireLiveSync() bool {
+	liveSyncStateMu.Lock()
+	defer liveSyncStateMu.Unlock()
+	if liveSyncRunning {
+		return false
+	}
+	liveSyncRunning = true
+	return true
+}
+
+func acquireLiveSyncOrMarkPending() bool {
+	liveSyncStateMu.Lock()
+	defer liveSyncStateMu.Unlock()
+	if liveSyncRunning {
+		liveSyncPending = true
+		return false
+	}
+	liveSyncRunning = true
+	return true
+}
+
+func clearLiveSyncPending() {
+	liveSyncStateMu.Lock()
+	liveSyncPending = false
+	liveSyncStateMu.Unlock()
+}
+
 func (s *LiveService) releaseLiveSyncLock() {
-	defer liveSyncRunning.Store(false)
-	// 释放锁前排空保存期间登记的 pending，避免新配置停留在空列表
-	for liveSyncPending.CompareAndSwap(true, false) {
-		latest, lErr := findManagedIPTVApiSource()
-		if lErr != nil || latest == nil || !latest.Enabled {
-			break
+	defer func() {
+		liveSyncStateMu.Lock()
+		liveSyncRunning = false
+		liveSyncStateMu.Unlock()
+	}()
+	// 同一把互斥锁保护 running/pending 状态切换，避免释放锁前丢失 pending 唤醒
+	for {
+		liveSyncStateMu.Lock()
+		if !liveSyncPending {
+			liveSyncRunning = false
+			liveSyncStateMu.Unlock()
+			return
 		}
-		_, _, _ = s.runSingleManagedSync(latest)
+		liveSyncPending = false
+		liveSyncStateMu.Unlock()
+
+		latest, lErr := findManagedIPTVApiSource()
+		if lErr != nil {
+			log.Printf("[LiveSync] 排空待同步配置读取源失败: %v", lErr)
+			liveSyncStateMu.Lock()
+			liveSyncPending = false
+			liveSyncRunning = false
+			liveSyncStateMu.Unlock()
+			return
+		}
+		if latest == nil || !latest.Enabled {
+			// 回到循环头复核 pending，防止查询期间有新启用配置登记的唤醒被丢弃
+			continue
+		}
+		if _, epgWarn, err := s.runSingleManagedSync(latest); err != nil {
+			log.Printf("[LiveSync] 排空待同步配置失败: %v", err)
+		} else if epgWarn != "" {
+			log.Printf("[LiveSync] 排空待同步配置告警: %s", epgWarn)
+		}
 	}
 }
 
 func (s *LiveService) syncManagedSourceAndEpg(src *model.LiveSource) (*model.LiveSource, string, error) {
-	if !liveSyncRunning.CompareAndSwap(false, true) {
+	if !tryAcquireLiveSync() {
 		return src, "", ErrLiveSyncRunning
 	}
 	defer s.releaseLiveSyncLock()
 	return s.runSingleManagedSync(src)
 }
 
-// syncSavedManagedSource 供保存配置后调用：若恰好与在途同步撞锁，则登记 pending 并复核一次锁状态，避免漏触发新配置同步
+// syncSavedManagedSource 供保存配置后调用：若与在途同步撞锁，则在互斥锁内原子登记 pending，由持锁方退出前排空执行
 func (s *LiveService) syncSavedManagedSource(src *model.LiveSource) (*model.LiveSource, string, error) {
-	synced, warn, err := s.syncManagedSourceAndEpg(src)
-	if !errors.Is(err, ErrLiveSyncRunning) {
-		return synced, warn, err
-	}
-	liveSyncPending.Store(true)
-	if !liveSyncRunning.CompareAndSwap(false, true) {
+	if !acquireLiveSyncOrMarkPending() {
 		return src, "", ErrLiveSyncRunning
 	}
 	defer s.releaseLiveSyncLock()
-	if !liveSyncPending.CompareAndSwap(true, false) {
-		// pending 已被上一轮持锁者消费，返回最新数据库状态，避免误报待同步
-		if latest, lErr := findManagedIPTVApiSource(); lErr == nil && latest != nil {
-			return latest, "", nil
-		}
-		return src, "", nil
-	}
-	latest, lErr := findManagedIPTVApiSource()
-	if lErr != nil || latest == nil || !latest.Enabled {
-		return src, "", nil
-	}
-	return s.runSingleManagedSync(latest)
+	return s.runSingleManagedSync(src)
 }
 
 func isLiveSourceConfigChanged(existing, snap *model.LiveSource) bool {
@@ -180,7 +217,7 @@ func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource
 	if src == nil {
 		return nil, errors.New("IPTV-API 源不存在")
 	}
-	data, _, fetchErr := liveGETBytes(nil, src.URI, liveFetchTimeout, maxPlaylistBytes, src.AuthToken)
+	data, _, fetchErr := liveGETBytes(src.URI, liveFetchTimeout, maxPlaylistBytes, src.AuthToken)
 	if fetchErr != nil {
 		recordLiveSyncErrorIfUnchanged(src, fetchErr.Error())
 		return nil, fetchErr
@@ -261,11 +298,7 @@ func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource
 			if prev.Customized {
 				channels[i].Name = prev.Name
 				channels[i].NormName = prev.NormName
-				if strings.TrimSpace(prev.MergeKey) != "" {
-					channels[i].MergeKey = prev.MergeKey
-				} else {
-					channels[i].MergeKey = truncateRunes(resolveChannelMergeKey(channels[i].TvgName, prev.NormName, prev.Name), 128)
-				}
+				channels[i].MergeKey = prev.MergeKey
 				channels[i].GroupName = prev.GroupName
 				channels[i].Logo = prev.Logo
 				channels[i].Sort = prev.Sort

@@ -328,7 +328,7 @@ func TestSourceToken_SameOriginAndURLErrorRedacted(t *testing.T) {
 	if got := tokenForSameOrigin("http://a.local:8080/m3u", "http://a.local:8080/epg.xml", "tok"); got != "tok" {
 		t.Fatalf("expected token preserved on same-origin, got %q", got)
 	}
-	_, _, err := liveGETBytes(nil, "http://127.0.0.1:1/m3u?token=leak-me-not", 500*time.Millisecond, 1024, "")
+	_, _, err := liveGETBytes("http://127.0.0.1:1/m3u?token=leak-me-not", 500*time.Millisecond, 1024, "")
 	if err == nil || strings.Contains(err.Error(), "leak-me-not") {
 		t.Fatalf("expected redacted error, got %v", err)
 	}
@@ -719,16 +719,13 @@ func TestAggregateAndManage_TvgNameMergeAndStreamCounts(t *testing.T) {
 		t.Fatalf("create source: %v", err)
 	}
 	rows := []model.LiveChannel{
-		{SourceID: src.ID, GroupName: "央视", Name: "CCTV-1 综合", NormName: "CCTV1综合", TvgName: "CCTV-1", StreamURL: "https://a.example/1.m3u8", Enabled: true, Sort: 0},
-		{SourceID: src.ID, GroupName: "央视", Name: "CCTV1", NormName: "CCTV1", TvgName: "CCTV-1", StreamURL: "https://b.example/1.m3u8", Enabled: true, Sort: 1},
-		{SourceID: src.ID, GroupName: "卫视", Name: "湖南卫视", NormName: "湖南卫视", StreamURL: "https://c.example/hn.m3u8", Enabled: true, Sort: 2},
-		{SourceID: src.ID, GroupName: "卫视", Name: "湖南卫视 HD", NormName: "湖南卫视", StreamURL: "https://d.example/hn.m3u8", Enabled: true, Sort: 3},
+		{SourceID: src.ID, GroupName: "央视", Name: "CCTV-1 综合", NormName: "CCTV1综合", MergeKey: "CCTV1", TvgName: "CCTV-1", StreamURL: "https://a.example/1.m3u8", Enabled: true, Sort: 0},
+		{SourceID: src.ID, GroupName: "央视", Name: "CCTV1", NormName: "CCTV1", MergeKey: "CCTV1", TvgName: "CCTV-1", StreamURL: "https://b.example/1.m3u8", Enabled: true, Sort: 1},
+		{SourceID: src.ID, GroupName: "卫视", Name: "湖南卫视", NormName: "湖南卫视", MergeKey: "湖南卫视", StreamURL: "https://c.example/hn.m3u8", Enabled: true, Sort: 2},
+		{SourceID: src.ID, GroupName: "卫视", Name: "湖南卫视 HD", NormName: "湖南卫视", MergeKey: "湖南卫视", StreamURL: "https://d.example/hn.m3u8", Enabled: true, Sort: 3},
 	}
 	if err := db.Mdb.Create(&rows).Error; err != nil {
 		t.Fatalf("create channels: %v", err)
-	}
-	if err := BackfillChannelMergeKeys(db.Mdb); err != nil {
-		t.Fatalf("backfill merge_key: %v", err)
 	}
 
 	pub, err := LiveSvc.GetPublicChannels()
@@ -886,9 +883,9 @@ func TestRunScheduledSync_DisabledBusyAndEpgError(t *testing.T) {
 	DropLiveCache()
 
 	// 2. 与手动同步撞车：定时应跳过且不报失败告警
-	liveSyncRunning.Store(true)
+	setLiveSyncStateForTest(true, false)
 	executed, err := LiveSvc.RunScheduledSync(false)
-	liveSyncRunning.Store(false)
+	setLiveSyncStateForTest(false, false)
 	if executed || err != nil {
 		t.Fatalf("busy scheduled sync want (false, nil), got (%v, %v)", executed, err)
 	}
@@ -936,7 +933,7 @@ func TestLiveReviewFixes_RedirectBackupLogoAndVersionGuards(t *testing.T) {
 	if pubToPriv.Header.Get("Authorization") != "" {
 		t.Fatalf("expected Authorization stripped on cross-origin redirect, got %q", pubToPriv.Header.Get("Authorization"))
 	}
-	if _, _, err := liveGETBytes(nil, originSrv.URL+"/cross", 5*time.Second, 1024, "secret-tok"); err != nil || !targetHit.Load() {
+	if _, _, err := liveGETBytes(originSrv.URL+"/cross", 5*time.Second, 1024, "secret-tok"); err != nil || !targetHit.Load() {
 		t.Fatalf("expected cross-port private redirect allowed, err=%v targetHit=%v", err, targetHit.Load())
 	}
 	pubToPub := httptest.NewRequest(http.MethodGet, "https://other.example.com/m3u", nil)
@@ -947,7 +944,7 @@ func TestLiveReviewFixes_RedirectBackupLogoAndVersionGuards(t *testing.T) {
 	if pubToPub.Header.Get("Authorization") != "" {
 		t.Fatalf("expected Authorization stripped on cross-origin public redirect, got %q", pubToPub.Header.Get("Authorization"))
 	}
-	if _, _, err := liveGETBytes(nil, originSrv.URL+"/same", 5*time.Second, 1024, "secret-tok"); err != nil {
+	if _, _, err := liveGETBytes(originSrv.URL+"/same", 5*time.Second, 1024, "secret-tok"); err != nil {
 		t.Fatalf("same-origin redirect request failed: %v", err)
 	}
 	if sameOriginAuth != "Bearer secret-tok" {
@@ -1194,15 +1191,20 @@ func TestRefreshEpgAndSwitchSource_NoStaleCacheOrOldChannels(t *testing.T) {
 		t.Fatalf("seed old channel: %v", err)
 	}
 
-	liveSyncRunning.Store(true)
-	liveSyncPending.Store(false)
+	setLiveSyncStateForTest(true, false)
 	saved, warn, didSync, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
 		Enabled:         true,
 		BaseURL:         "http://new-src.local:8080",
 		ListPath:        "/m3u",
 	})
-	liveSyncRunning.Store(false)
-	liveSyncPending.Store(false)
+	liveSyncStateMu.Lock()
+	pendingAfterBusySave := liveSyncPending
+	liveSyncRunning = false
+	liveSyncPending = false
+	liveSyncStateMu.Unlock()
+	if !pendingAfterBusySave {
+		t.Fatal("expected liveSyncPending=true when SaveIPTVApiConfig hits busy sync lock")
+	}
 	if err != nil || didSync || warn == "" || saved.ChannelCount != 0 || saved.LastSyncAt != 0 {
 		t.Fatalf("expected source reset on switch even when sync busy: saved=%+v warn=%q didSync=%v err=%v", saved, warn, didSync, err)
 	}
@@ -1543,9 +1545,9 @@ func TestResetChannelsCustomized_LockRollbackAndRestoreEnabled(t *testing.T) {
 	}
 
 	// 1. 撞锁时不得提前清除 customized 或修改 enabled
-	liveSyncRunning.Store(true)
+	setLiveSyncStateForTest(true, false)
 	affected, warn, err := LiveSvc.ResetChannelsCustomized(model.LiveChannelResetReq{IDs: []uint{ch.ID}})
-	liveSyncRunning.Store(false)
+	setLiveSyncStateForTest(false, false)
 	if err != nil || affected != 0 || warn == "" {
 		t.Fatalf("expected busy rejection, got affected=%d warn=%q err=%v", affected, warn, err)
 	}
@@ -1621,4 +1623,51 @@ func TestRefreshEpgOnce_PreservesOldIndexWhenMatchedEmpty(t *testing.T) {
 	if got := LiveSvc.GetEpgStats().ProgramCount; got != 1 {
 		t.Fatalf("expected old EPG index preserved when upstream matched 0 programs, got %d", got)
 	}
+}
+
+func setLiveSyncStateForTest(running, pending bool) {
+	liveSyncStateMu.Lock()
+	liveSyncRunning = running
+	liveSyncPending = pending
+	liveSyncStateMu.Unlock()
+}
+
+func TestLiveSyncLock_NoLostWakeupAndReleaseOnPanic(t *testing.T) {
+	setupLiveTestEnv(t)
+	setLiveSyncStateForTest(false, false)
+	t.Cleanup(func() { setLiveSyncStateForTest(false, false) })
+
+	// 1. 持锁期间并发登记 pending，释放后不得残留未消费的 pending 或锁未释放
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if acquireLiveSyncOrMarkPending() {
+				LiveSvc.releaseLiveSyncLock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	liveSyncStateMu.Lock()
+	running, pending := liveSyncRunning, liveSyncPending
+	liveSyncStateMu.Unlock()
+	if running || pending {
+		t.Fatalf("expected running=false and pending=false after drain, got running=%v pending=%v", running, pending)
+	}
+
+	// 2. 持锁回调 panic 后，defer 仍应释放 liveSyncRunning 防止死锁
+	if !tryAcquireLiveSync() {
+		t.Fatal("expected tryAcquireLiveSync to succeed")
+	}
+	func() {
+		defer func() { _ = recover() }()
+		defer LiveSvc.releaseLiveSyncLock()
+		panic("boom")
+	}()
+	if !tryAcquireLiveSync() {
+		t.Fatal("expected tryAcquireLiveSync to succeed after panic recovery")
+	}
+	LiveSvc.releaseLiveSyncLock()
 }

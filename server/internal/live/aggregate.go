@@ -8,8 +8,6 @@ import (
 	"server/internal/infra/db"
 	"server/internal/mediaproxy"
 	"server/internal/model"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -130,59 +128,6 @@ func resolveChannelMergeKey(tvgName, normName, name string) string {
 	return name
 }
 
-// BackfillChannelMergeKeys 按主键游标分批为存量缺少 merge_key 的直播频道回填归并键（幂等、防 N+1）
-func BackfillChannelMergeKeys(gdb *gorm.DB) error {
-	if gdb == nil {
-		return nil
-	}
-	const batchSize = 500
-	var lastID uint
-	for {
-		var rows []struct {
-			ID       uint
-			TvgName  string
-			NormName string
-			Name     string
-		}
-		if err := gdb.Model(&model.LiveChannel{}).
-			Select("id, tvg_name, norm_name, name").
-			Where("id > ? AND merge_key = ''", lastID).
-			Order("id asc").
-			Limit(batchSize).
-			Find(&rows).Error; err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return nil
-		}
-		lastID = rows[len(rows)-1].ID
-
-		var sqlCase strings.Builder
-		sqlCase.WriteString("CASE id")
-		args := make([]any, 0, len(rows)*2)
-		ids := make([]uint, 0, len(rows))
-		for _, r := range rows {
-			mk := truncateRunes(resolveChannelMergeKey(r.TvgName, r.NormName, r.Name), 128)
-			sqlCase.WriteString(" WHEN ? THEN ?")
-			args = append(args, r.ID, mk)
-			ids = append(ids, r.ID)
-		}
-		sqlCase.WriteString(" END")
-
-		liveWriteMu.Lock()
-		txErr := gdb.Model(&model.LiveChannel{}).
-			Where("id IN ? AND merge_key = ''", ids).
-			Update("merge_key", gorm.Expr(sqlCase.String(), args...)).Error
-		liveWriteMu.Unlock()
-		if txErr != nil {
-			return txErr
-		}
-		if len(rows) < batchSize {
-			return nil
-		}
-	}
-}
-
 func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, error) {
 	empty := model.LiveChannelsPayload{
 		Groups:   []model.LiveGroupVO{},
@@ -261,10 +206,8 @@ func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, err
 		}
 		streamSeen[key][ch.StreamURL] = struct{}{}
 		channels[idx].Streams = append(channels[idx].Streams, model.LiveStreamVO{
-			SourceID:   src.ID,
-			SourceName: src.Name,
-			URL:        ch.StreamURL,
-			IsM3u8:     IsLikelyM3U8(ch.StreamURL),
+			URL:    ch.StreamURL,
+			IsM3u8: IsLikelyM3U8(ch.StreamURL),
 		})
 	}
 

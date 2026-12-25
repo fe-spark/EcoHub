@@ -114,13 +114,10 @@ func (s *LiveService) HasEpgData() bool {
 	return idx != nil && idx.ProgramCount > 0
 }
 
-// WarmupEpgOnStartup 启动后异步回填存量 merge_key 并预热 EPG 索引，避免重启清缓存后长达数小时无节目单
+// WarmupEpgOnStartup 启动后异步预热 EPG 索引，避免重启清缓存后长达数小时无节目单
 func (s *LiveService) WarmupEpgOnStartup() {
 	if db.Mdb == nil {
 		return
-	}
-	if err := BackfillChannelMergeKeys(db.Mdb); err != nil {
-		log.Printf("[LiveEPG] 启动回填 merge_key 失败: %v", err)
 	}
 	if loadEpgIndex() != nil {
 		return
@@ -195,7 +192,7 @@ func (s *LiveService) refreshEpgOnce() (model.LiveEpgStatsVO, error) {
 	var errs []string
 	var okSources int
 	for _, t := range targets {
-		data, _, fetchErr := liveGETBytes(nil, t.url, epgFetchTimeout, epgMaxBytes, t.token)
+		data, _, fetchErr := liveGETBytes(t.url, epgFetchTimeout, epgMaxBytes, t.token)
 		if fetchErr != nil {
 			errs = append(errs, fetchErr.Error())
 			continue

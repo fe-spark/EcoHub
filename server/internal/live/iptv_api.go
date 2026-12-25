@@ -254,7 +254,6 @@ func upsertManagedIPTVApiSourceLocked(tx *gorm.DB, req model.LiveIPTVApiConfig) 
 		AuthToken:       nextToken,
 		CustomEpgURL: epgURL,
 		Enabled:      req.Enabled,
-		Sort:            0,
 	}
 	if err := tx.Create(&src).Error; err != nil {
 		return model.LiveSource{}, false, false, err
@@ -319,7 +318,7 @@ func (s *LiveService) SaveIPTVApiConfig(req model.LiveIPTVApiConfig) (model.Live
 		if txErr != nil {
 			return defaultIPTVApiConfig(), "", false, txErr
 		}
-		liveSyncPending.Store(false)
+		clearLiveSyncPending()
 		DropLiveCache()
 		DropEpgCache()
 		return savedCfg, "", false, nil
@@ -337,19 +336,21 @@ func (s *LiveService) SaveIPTVApiConfig(req model.LiveIPTVApiConfig) (model.Live
 	if txErr != nil {
 		return defaultIPTVApiConfig(), "", false, txErr
 	}
-	resetIPTVApiEnabledCache()
 	if !src.Enabled {
-		liveSyncPending.Store(false)
+		clearLiveSyncPending()
 		DropLiveCache()
 		DropEpgCache()
 		return sourceToIPTVApiConfig(&src), "", false, nil
 	}
 	if !needSync {
+		resetIPTVApiEnabledCache()
 		return sourceToIPTVApiConfig(&src), "", false, nil
 	}
 	if epgChanged {
 		DropLiveCache()
 		DropEpgCache()
+	} else {
+		resetIPTVApiEnabledCache()
 	}
 
 	synced, epgWarn, syncErr := s.syncSavedManagedSource(&src)
@@ -392,7 +393,7 @@ func (s *LiveService) TestIPTVApi(req model.LiveIPTVApiConfig) (model.LiveIPTVAp
 	}
 
 	start := time.Now()
-	data, _, err := liveGETBytes(nil, listURL, 15*time.Second, maxPlaylistBytes, token)
+	data, _, err := liveGETBytes(listURL, 15*time.Second, maxPlaylistBytes, token)
 	if err != nil {
 		return model.LiveIPTVApiTestResultVO{}, err
 	}
@@ -405,7 +406,7 @@ func (s *LiveService) TestIPTVApi(req model.LiveIPTVApiConfig) (model.LiveIPTVAp
 	epgURL := joinIPTVApiEndpoint(baseURL, req.EpgPath)
 	if epgURL != "" && utils.ValidURL(epgURL) && !utils.IsBlockedMetadataURL(epgURL) {
 		epgTok := tokenForSameOrigin(listURL, epgURL, token)
-		if epgData, _, epgErr := liveGETPrefixBytes(nil, epgURL, 10*time.Second, 64<<10, epgTok); epgErr == nil && looksLikeXMLTV(epgData) {
+		if epgData, _, epgErr := liveGETPrefixBytes(epgURL, 10*time.Second, 64<<10, epgTok); epgErr == nil && looksLikeXMLTV(epgData) {
 			epgAvailable = true
 		}
 	}
@@ -496,7 +497,7 @@ func (s *LiveService) ImportIPTVApiBackup(cfg *model.LiveIPTVApiConfig) error {
 		if txErr != nil {
 			return txErr
 		}
-		liveSyncPending.Store(false)
+		clearLiveSyncPending()
 		DropLiveCache()
 		DropEpgCache()
 		return nil

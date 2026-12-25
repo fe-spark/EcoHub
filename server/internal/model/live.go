@@ -20,7 +20,6 @@ type LiveSource struct {
 	CustomEpgURL    string    `gorm:"column:custom_epg_url;size:1024;default:''" json:"customEpgUrl"`
 	EpgURL          string    `gorm:"column:epg_url;size:1024" json:"epgUrl"`
 	Enabled         bool      `json:"enabled"`
-	Sort            int       `gorm:"default:0" json:"sort"`
 	ChannelCount    int       `gorm:"default:0" json:"channelCount"`
 	LastSyncAt      int64     `gorm:"default:0" json:"lastSyncAt"`
 	LastError       string    `gorm:"size:512" json:"lastError"`
@@ -55,10 +54,8 @@ func (LiveChannel) TableName() string {
 
 // LiveStreamVO 单条直播流线路
 type LiveStreamVO struct {
-	SourceID   uint   `json:"sourceId"`
-	SourceName string `json:"sourceName"`
-	URL        string `json:"url"`
-	IsM3u8     bool   `json:"isM3u8"`
+	URL    string `json:"url"`
+	IsM3u8 bool   `json:"isM3u8"`
 }
 
 // LiveChannelVO 聚合后的前台频道视图

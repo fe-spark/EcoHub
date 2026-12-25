@@ -49,27 +49,24 @@ func newLiveHTTPClient(timeout time.Duration, proxyURL string) *http.Client {
 }
 
 func liveGETBytes(
-	ctx context.Context,
 	rawURL string,
 	timeout time.Duration,
 	maxBytes int64,
 	bearerToken string,
 ) ([]byte, string, error) {
-	return liveGETRead(ctx, rawURL, timeout, maxBytes, false, bearerToken)
+	return liveGETRead(rawURL, timeout, maxBytes, false, bearerToken)
 }
 
 func liveGETPrefixBytes(
-	ctx context.Context,
 	rawURL string,
 	timeout time.Duration,
 	maxBytes int64,
 	bearerToken string,
 ) ([]byte, string, error) {
-	return liveGETRead(ctx, rawURL, timeout, maxBytes, true, bearerToken)
+	return liveGETRead(rawURL, timeout, maxBytes, true, bearerToken)
 }
 
 func liveGETRead(
-	ctx context.Context,
 	rawURL string,
 	timeout time.Duration,
 	maxBytes int64,
@@ -79,10 +76,7 @@ func liveGETRead(
 	if !utils.ValidURL(rawURL) || utils.IsBlockedMetadataURL(rawURL) {
 		return nil, "", errors.New("请求地址无效")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimSpace(rawURL), nil)

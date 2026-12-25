@@ -181,7 +181,6 @@ func (s *LiveService) FetchProxiedLogo(hash string) ([]byte, string, error) {
 			return fetchResult{data: data, ct: ct}, nil
 		}
 		data, contentType, fetchErr := liveGETBytes(
-			nil,
 			entry.targetURL,
 			8*time.Second,
 			maxLogoBytes,

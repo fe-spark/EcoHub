@@ -1,4 +1,7 @@
+import type { LiveGroupItem } from "@/types/live";
 import type { LiveProbeStream } from "./useLiveProbe";
+
+export type { LiveGroupItem };
 
 export interface LiveChannelItem {
   key: string;
@@ -8,11 +11,6 @@ export interface LiveChannelItem {
   tvgId: string;
   tvgName?: string;
   streams: LiveProbeStream[];
-}
-
-export interface LiveGroupItem {
-  name: string;
-  count: number;
 }
 
 export interface LiveChannelsData {
