@@ -157,6 +157,23 @@ func (s *LiveService) IsIPTVApiEnabled() bool {
 	return false
 }
 
+// GetIPTVApiLastSyncAt 返回当前托管 IPTV-API 源最近一次成功同步时间（Unix 秒，未配置或未同步返回 0）
+func (s *LiveService) GetIPTVApiLastSyncAt() int64 {
+	if db.Mdb == nil {
+		return 0
+	}
+	var lastSyncAt int64
+	if err := db.Mdb.Model(&model.LiveSource{}).
+		Select("last_sync_at").
+		Where("managed_key = ?", model.LiveManagedKeyIPTVApi).
+		Order("id asc").
+		Limit(1).
+		Scan(&lastSyncAt).Error; err != nil {
+		return 0
+	}
+	return lastSyncAt
+}
+
 // GetIPTVApiConfig 读取服务集成中的 IPTV-API 配置与同步状态
 func (s *LiveService) GetIPTVApiConfig() (model.LiveIPTVApiConfig, error) {
 	if db.Mdb == nil {

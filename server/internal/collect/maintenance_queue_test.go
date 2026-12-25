@@ -441,7 +441,7 @@ func TestRunTaskOnce_LiveSyncExclusiveSkipPrevAndSiteReset(t *testing.T) {
 		t.Fatalf("save live task: %v", err)
 	}
 
-	// 1. 回调返回 (false, nil) 时不得刷新上次执行时间 TaskPrev
+	// 1. 回调返回 (false, nil) 或 (false, err)（如撞锁）时均不得刷新上次执行时间 TaskPrev
 	taskRanAt.Delete(model.TaskIDLiveSync)
 	RegisterLiveSyncHandler(func(manual bool) (bool, error) {
 		return false, nil
@@ -450,6 +450,13 @@ func TestRunTaskOnce_LiveSyncExclusiveSkipPrevAndSiteReset(t *testing.T) {
 	executeLiveSyncTask(mt(model.TaskIDLiveSync, model.TaskModelLiveSync), false)
 	if !TaskPrev(model.TaskIDLiveSync).IsZero() {
 		t.Fatalf("skipped live sync should not update TaskPrev, got %v", TaskPrev(model.TaskIDLiveSync))
+	}
+	RegisterLiveSyncHandler(func(manual bool) (bool, error) {
+		return false, errors.New("busy")
+	})
+	executeLiveSyncTask(mt(model.TaskIDLiveSync, model.TaskModelLiveSync), true)
+	if !TaskPrev(model.TaskIDLiveSync).IsZero() {
+		t.Fatalf("busy manual live sync should not update TaskPrev, got %v", TaskPrev(model.TaskIDLiveSync))
 	}
 
 	// 2. 手动执行同任务互斥

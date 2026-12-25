@@ -34,7 +34,6 @@ export const weekOptions = [
 const staleTaskRemarks = new Set([
   "重试待处理的失败记录",
   "清理已成功记录及超过 7 天的失败记录",
-  "同步直播源、测速与节目单",
   "计划任务",
 ]);
 

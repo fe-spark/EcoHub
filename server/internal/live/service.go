@@ -61,15 +61,16 @@ func (s *LiveService) RunScheduledSync(manual bool) (bool, error) {
 		return false, nil
 	}
 	_, epgWarn, err := s.syncManagedSourceAndEpg(src)
-	if !manual {
-		if errors.Is(err, ErrLiveSyncRunning) {
-			log.Printf("[LiveSync] 已有同步任务在执行，跳过本轮定时同步")
+	if errors.Is(err, ErrLiveSyncRunning) || errors.Is(err, errLiveSyncStale) {
+		if !manual {
+			if errors.Is(err, ErrLiveSyncRunning) {
+				log.Printf("[LiveSync] 已有同步任务在执行，跳过本轮定时同步")
+			} else {
+				log.Printf("[LiveSync] 直播源配置已变更，跳过本轮旧同步结果")
+			}
 			return false, nil
 		}
-		if errors.Is(err, errLiveSyncStale) {
-			log.Printf("[LiveSync] 直播源配置已变更，跳过本轮旧同步结果")
-			return false, nil
-		}
+		return false, err
 	}
 	if err != nil {
 		return true, err

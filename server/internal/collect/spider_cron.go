@@ -436,10 +436,12 @@ func executeLiveSyncTask(ft model.FilmCollectTask, manual bool) {
 	if !executed && err == nil {
 		return
 	}
-	noteTaskRan(ft.Id, startedAt)
+	if executed {
+		noteTaskRan(ft.Id, startedAt)
+	}
 	if err != nil {
 		syslog.Errorf("[LiveSync] 定时同步失败: %v", err)
-		if !manual {
+		if !manual && executed {
 			remark := strings.TrimSpace(ft.Remark)
 			if remark == "" {
 				remark = "同步直播频道与节目单"
@@ -466,6 +468,14 @@ func RunTaskOnceWithStatus(id string) (string, error) {
 	ft, err := GetFilmTaskById(id)
 	if err != nil {
 		return "", err
+	}
+	return RunTaskOnceWithTask(ft)
+}
+
+// RunTaskOnceWithTask 基于已读取的任务记录立即手动执行一次（避免调用方前置校验后重复查库）。
+func RunTaskOnceWithTask(ft model.FilmCollectTask) (string, error) {
+	if IsSiteResetRunning() {
+		return "", fmt.Errorf("系统重置中，暂不支持手动执行")
 	}
 	if err := rejectManualRun(ft); err != nil {
 		return "", err

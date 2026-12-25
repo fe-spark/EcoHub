@@ -882,12 +882,17 @@ func TestRunScheduledSync_DisabledBusyAndEpgError(t *testing.T) {
 	}
 	DropLiveCache()
 
-	// 2. 与手动同步撞车：定时应跳过且不报失败告警
+	// 2. 与手动同步撞车：定时应跳过且不报失败告警；手动应返回 executed=false 与忙碌错误
 	setLiveSyncStateForTest(true, false)
 	executed, err := LiveSvc.RunScheduledSync(false)
-	setLiveSyncStateForTest(false, false)
 	if executed || err != nil {
+		setLiveSyncStateForTest(false, false)
 		t.Fatalf("busy scheduled sync want (false, nil), got (%v, %v)", executed, err)
+	}
+	executedManual, errManual := LiveSvc.RunScheduledSync(true)
+	setLiveSyncStateForTest(false, false)
+	if executedManual || !errors.Is(errManual, ErrLiveSyncRunning) {
+		t.Fatalf("busy manual scheduled sync want (false, ErrLiveSyncRunning), got (%v, %v)", executedManual, errManual)
 	}
 
 	// 3. 频道成功但 EPG 失败：不得静默吞掉，必须返回 (true, err)
