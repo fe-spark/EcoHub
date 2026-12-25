@@ -94,7 +94,7 @@ func WriteAccess() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if !model.UserCanWrite(uc.Role) {
+		if !model.IsAdmin(uc.UserID, uc.Role) {
 			dto.CustomResult(http.StatusForbidden, dto.FAILED, nil, "访客账号仅允许查看，禁止修改数据", c)
 			c.Abort()
 			return

@@ -27,6 +27,7 @@ func DefaultProxyConfig() model.ProxyConfig {
 			HlsFilter: false,
 			Sentry:    false,
 			Umami:     false,
+			Live:      false,
 		},
 	}
 }
@@ -202,5 +203,15 @@ func ResolveUmamiProxy() (bool, string, error) {
 		return false, "", err
 	}
 	ok, proxyURL := proxyChannel(cfg, cfg.Modules.Umami)
+	return ok, proxyURL, nil
+}
+
+// ResolveLiveProxy 判断电视直播模块是否启用代理
+func ResolveLiveProxy() (bool, string, error) {
+	cfg, err := GetProxyConfig()
+	if err != nil {
+		return false, "", err
+	}
+	ok, proxyURL := proxyChannel(cfg, cfg.Modules.Live)
 	return ok, proxyURL, nil
 }

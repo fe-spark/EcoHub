@@ -106,3 +106,73 @@ func TestRunAutoMigrations_RebuildsLegacyTVBoxConfigTable(t *testing.T) {
 		t.Fatalf("post-migration AutoMigrate failed: %v", err)
 	}
 }
+
+func TestRunAutoMigrations_RebuildsLegacyLiveTables(t *testing.T) {
+	testDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	// 模拟主分支旧表结构（含废弃列 content/use_proxy，缺少 managed_key/merge_key）
+	if err := testDB.Exec(`CREATE TABLE live_sources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, kind TEXT, uri TEXT, content TEXT, use_proxy INTEGER, enabled INTEGER)`).Error; err != nil {
+		t.Fatalf("create legacy live_sources: %v", err)
+	}
+	if err := testDB.Exec(`CREATE TABLE live_channels (id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER, group_name TEXT, name TEXT, norm_name TEXT, stream_url TEXT, enabled INTEGER)`).Error; err != nil {
+		t.Fatalf("create legacy live_channels: %v", err)
+	}
+	if err := testDB.Exec(`INSERT INTO live_sources (name, kind, uri, content, use_proxy, enabled) VALUES ('旧源', 'manual', '', 'CCTV1,http://a', 1, 1)`).Error; err != nil {
+		t.Fatalf("insert legacy live_source: %v", err)
+	}
+	if err := testDB.Exec(`INSERT INTO live_channels (source_id, group_name, name, norm_name, stream_url, enabled) VALUES (1, '央视', 'CCTV1', 'CCTV1', 'http://a', 1)`).Error; err != nil {
+		t.Fatalf("insert legacy live_channel: %v", err)
+	}
+
+	if err := RunAutoMigrations(testDB); err != nil {
+		t.Fatalf("RunAutoMigrations failed: %v", err)
+	}
+	if testDB.Migrator().HasColumn(&model.LiveSource{}, "content") || testDB.Migrator().HasColumn(&model.LiveSource{}, "use_proxy") {
+		t.Fatal("legacy live_sources columns content/use_proxy should be dropped")
+	}
+	if !testDB.Migrator().HasColumn(&model.LiveSource{}, "managed_key") || !testDB.Migrator().HasColumn(&model.LiveChannel{}, "merge_key") {
+		t.Fatal("new live columns managed_key/merge_key should exist")
+	}
+	var srcCount, chCount int64
+	if err := testDB.Model(&model.LiveSource{}).Count(&srcCount).Error; err != nil || srcCount != 0 {
+		t.Fatalf("expected legacy live_sources cleared, got count=%d err=%v", srcCount, err)
+	}
+	if err := testDB.Model(&model.LiveChannel{}).Count(&chCount).Error; err != nil || chCount != 0 {
+		t.Fatalf("expected legacy live_channels cleared, got count=%d err=%v", chCount, err)
+	}
+}
+
+func TestMigrateLiveIPTVApiAndEpg_PreservesCurrentSchemaData(t *testing.T) {
+	testDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := testDB.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{}); err != nil {
+		t.Fatalf("AutoMigrate current schema: %v", err)
+	}
+	src := model.LiveSource{ManagedKey: model.LiveManagedKeyIPTVApi, Name: "IPTV-API", Kind: model.LiveSourceKindM3U, Enabled: true}
+	if err := testDB.Create(&src).Error; err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	ch := model.LiveChannel{SourceID: src.ID, GroupName: "央视", Name: "CCTV1", NormName: "CCTV1", MergeKey: "CCTV1", StreamURL: "https://example.test/1.m3u8", Enabled: true}
+	if err := testDB.Create(&ch).Error; err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+
+	if err := migrateLiveIPTVApiAndEpg(testDB); err != nil {
+		t.Fatalf("migrateLiveIPTVApiAndEpg failed: %v", err)
+	}
+	var srcCount, chCount int64
+	if err := testDB.Model(&model.LiveSource{}).Count(&srcCount).Error; err != nil || srcCount != 1 {
+		t.Fatalf("expected current live_sources preserved, got count=%d err=%v", srcCount, err)
+	}
+	if err := testDB.Model(&model.LiveChannel{}).Count(&chCount).Error; err != nil || chCount != 1 {
+		t.Fatalf("expected current live_channels preserved, got count=%d err=%v", chCount, err)
+	}
+}

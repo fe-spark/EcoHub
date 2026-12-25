@@ -49,7 +49,9 @@ JWT_SECRET="$(openssl rand -hex 32)"
 docker run -d --name Eco-mysql --restart always --network Eco-network \
   -e MYSQL_ROOT_PASSWORD="$MYSQL_ROOT_PASSWORD" \
   -e MYSQL_DATABASE=eco -e MYSQL_USER=eco -e MYSQL_PASSWORD="$MYSQL_PASSWORD" \
-  -v ~/ecohub/data/mysql:/var/lib/mysql mysql:8.4
+  -v ~/ecohub/data/mysql:/var/lib/mysql mysql:8.4 \
+  --performance-schema=OFF --innodb-buffer-pool-size=1G --innodb-redo-log-capacity=512M \
+  --disable-log-bin --innodb-flush-log-at-trx-commit=2
 
 docker run -d --name Eco-redis --restart always --network Eco-network \
   -v ~/ecohub/data/redis:/data redis:7.4-alpine redis-server --requirepass "$REDIS_PASSWORD"
@@ -76,7 +78,9 @@ docker run -d --name Eco-hub --restart always --network Eco-network \
 | `http://<服务器IP>:3000/manage` | 管理后台（初始账号 `admin`） |
 | `http://<服务器IP>:3000/api/provide/tvbox` | TVBox / 影视仓订阅 |
 | `http://<服务器IP>:3000/api/provide/vod` | MacCMS 订阅 |
-| `http://<服务器IP>:3000/api/provide/live` | 直播源订阅 |
+| `http://<服务器IP>:3000/api/provide/live` | 直播源订阅（`format=m3u` 或 TXT） |
+| `http://<服务器IP>:3000/api/provide/live/epg.xml`（及 `.gz`） | XMLTV 节目单订阅 |
+| `http://<服务器IP>:3000/api/provide/live/epg/diyp` | TVBox / 影视仓 DIYP 节目单接口 |
 
 - 反向代理直接将整站指向 `127.0.0.1:3000` 并开启 HTTPS，`/api/*` 无需单独转发至 `18080`；安全组仅放行 `80`/`443`。
 - 仅支持根路径部署（独立域名或独立端口），不支持挂载到子路径（如 `/ecohub`）。使用非标准端口对外反代时，转发 `Host` / `X-Forwarded-Host` 需保留外部端口（如 Nginx 使用 `$http_host`），并建议在后台填写带端口的「网站访问地址」。
@@ -129,7 +133,7 @@ services:
 | `MYSQL_ROOT_PASSWORD` | `ecohub`（模板注入） | 内置 MySQL | 仅首次初始化生效 |
 | `MYSQL_HOST` / `PORT` / `USER` / `DBNAME` | `mysql` / `3306` / `eco` / `eco` | 应用 / MySQL | 数据库连接参数 |
 | `MYSQL_PASSWORD` | 空串（模板注入 `ecohub`） | 应用 / MySQL | 内置 MySQL 仅首次初始化设置 |
-| `MYSQL_INNODB_BUFFER_POOL_SIZE` / `REDO_LOG_CAPACITY` | `1G` / `512M` | 内置 MySQL | InnoDB 内存与重做日志 |
+| `MYSQL_INNODB_BUFFER_POOL_SIZE` / `REDO_LOG_CAPACITY` | `1G` / `512M` | 内置 MySQL | InnoDB 缓冲池与重做日志（面向 10w+ 默认数据量；内置 MySQL 默认关闭 `performance_schema` 与 `binlog`；低内存机器可在 `.env` 调至 `256M` / `128M` 或 `128M` / `64M`） |
 | `REDIS_HOST` / `PORT` / `DB` | `redis` / `6379` / `0` | 应用 | Redis 连接参数 |
 | `REDIS_PASSWORD` | 空串（模板注入 `ecohub`） | 应用 / Redis | 重启生效 |
 

@@ -4,7 +4,6 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from "react
 import {
   BellOutlined,
   CloudSyncOutlined,
-  CommentOutlined,
   HeartOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
@@ -19,18 +18,16 @@ import BasicConfigCard from "./basic-config-card";
 import AccessConfigCard from "./access-config-card";
 import TipConfigCard from "./tip-config-card";
 import NoticeConfigCard from "./notice-config-card";
-import DanmakuConfigCard from "./danmaku-config-card";
 import MediaProxyConfigCard from "./media-proxy-config-card";
 import type { ConfigCardHandle } from "./types";
 import styles from "./index.module.less";
 
-type WebsiteTab = "basic" | "access" | "danmaku" | "media-proxy" | "tip" | "notice";
-type SingleCardTab = "basic" | "access" | "danmaku" | "media-proxy";
+type WebsiteTab = "basic" | "access" | "media-proxy" | "tip" | "notice";
+type SingleCardTab = "basic" | "access" | "media-proxy";
 
 const WEBSITE_TABS: { key: WebsiteTab; label: string; icon: React.ReactNode }[] = [
   { key: "basic", label: "基本信息", icon: <SettingOutlined /> },
   { key: "access", label: "访问控制", icon: <SafetyCertificateOutlined /> },
-  { key: "danmaku", label: "弹幕系统", icon: <CommentOutlined /> },
   { key: "media-proxy", label: "边缘加速", icon: <CloudSyncOutlined /> },
   { key: "tip", label: "赞赏支持", icon: <HeartOutlined /> },
   { key: "notice", label: "站点公告", icon: <BellOutlined /> },
@@ -43,7 +40,6 @@ type SingleConfigCardComponent = React.ForwardRefExoticComponent<
 const SINGLE_CARD_MAP: Record<SingleCardTab, SingleConfigCardComponent> = {
   basic: BasicConfigCard,
   access: AccessConfigCard,
-  danmaku: DanmakuConfigCard,
   "media-proxy": MediaProxyConfigCard,
 };
 
@@ -51,8 +47,6 @@ function normalizeWebsiteTab(raw: string | null): WebsiteTab {
   switch (raw) {
     case "access":
       return "access";
-    case "danmaku":
-      return "danmaku";
     case "media-proxy":
     case "mediaProxy":
       return "media-proxy";
@@ -185,7 +179,6 @@ function SiteConfigBody({ embedded = false }: SiteConfigPageViewProps) {
         );
       case "basic":
       case "access":
-      case "danmaku":
       case "media-proxy":
       default:
         return (

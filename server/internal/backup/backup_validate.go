@@ -9,6 +9,7 @@ import (
 
 	"server/internal/banner"
 	"server/internal/infra/db"
+	"server/internal/live"
 	"server/internal/mapping"
 	"server/internal/mediaproxy"
 	"server/internal/migration"
@@ -120,6 +121,14 @@ func validateImportPayload(req model.ConfigBackupImportRequest) error {
 			if err := repobase.ValidateTVBoxConfig(cfg); err != nil {
 				return fmt.Errorf("TVBox 配置无效: %w", err)
 			}
+		}
+	}
+	if req.Modules.Live {
+		if b.IPTVApi == nil {
+			return errors.New("备份中缺少 IPTV-API 配置数据")
+		}
+		if err := live.ValidateIPTVApiBackup(*b.IPTVApi); err != nil {
+			return fmt.Errorf("IPTV-API 配置无效: %w", err)
 		}
 	}
 	return nil

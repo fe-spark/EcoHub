@@ -138,6 +138,31 @@ var migrations = []Migration{
 	},
 	{Version: "20261212_viewer_review_subscription", Name: "审核反馈与个人订阅", Run: func(gdb *gorm.DB) error { return gdb.AutoMigrate(&model.User{}, &model.ViewerSettings{}) }},
 	{Version: "20261213_viewer_retention", Name: "用户数据保留策略", Run: func(gdb *gorm.DB) error { return gdb.AutoMigrate(&model.User{}, &model.ViewerSettings{}) }},
+	{Version: "20261225_live_iptv_api_and_epg", Name: "重建直播表为 IPTV-API 托管与 EPG 结构", Run: migrateLiveIPTVApiAndEpg},
+}
+
+func migrateLiveIPTVApiAndEpg(gdb *gorm.DB) error {
+	needReset := false
+	if gdb.Migrator().HasTable(model.TableLiveSource) {
+		hasLegacyContent := gdb.Migrator().HasColumn(&model.LiveSource{}, "content")
+		hasLegacyUseProxy := gdb.Migrator().HasColumn(&model.LiveSource{}, "use_proxy")
+		hasManagedKey := gdb.Migrator().HasColumn(&model.LiveSource{}, "managed_key")
+		if hasLegacyContent || hasLegacyUseProxy || !hasManagedKey {
+			needReset = true
+		}
+	}
+	if !needReset && gdb.Migrator().HasTable(model.TableLiveChannel) {
+		if !gdb.Migrator().HasColumn(&model.LiveChannel{}, "merge_key") {
+			needReset = true
+		}
+	}
+	if needReset {
+		// 舍弃主分支历史直播源与频道数据，按最新模型重建两张表
+		if err := gdb.Migrator().DropTable(model.TableLiveChannel, model.TableLiveSource); err != nil {
+			return err
+		}
+	}
+	return gdb.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{})
 }
 
 func migrateBaseline(*gorm.DB) error {

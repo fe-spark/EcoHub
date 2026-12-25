@@ -379,8 +379,8 @@ func ResolveLiveChannelMetas(names []string) map[string]LiveChannelMeta {
 		err := db.Mdb.Table(model.TableLiveChannel+" AS lc").
 			Select("lc.name, lc.group_name, lc.logo").
 			Joins("INNER JOIN "+model.TableLiveSource+" AS ls ON ls.id = lc.source_id").
-			Where("lc.enabled = ? AND ls.enabled = ? AND lc.name IN ?", true, true, batch).
-			Order("ls.sort ASC, lc.sort ASC, lc.id ASC").
+			Where("lc.enabled = ? AND ls.enabled = ? AND ls.managed_key = ? AND lc.name IN ?", true, true, model.LiveManagedKeyIPTVApi, batch).
+			Order("lc.sort ASC, lc.id ASC").
 			Find(&part).Error
 		return part, err
 	})

@@ -41,11 +41,12 @@
 
 - **多站采集**：支持 JSON / XML 接口、全量/增量定时采集、采集记录追踪与失败页重试。
 - **主站与检索**：后台指定全局主站与独立海报源，支持内存拼音/分词检索与 TMDB 刮削。
-- **观影网站**：首页轮播与榜单推荐、多维筛选、观看历史、Artplayer 弹幕播放与私有访问控制。
+- **观影网站**：首页轮播与榜单推荐、多维筛选、观看历史、Artplayer 弹幕播放、IPTV-API 电视直播与 EPG 节目单及私有访问控制。
 - **管理后台**：片库与分类规则、首页管理、访问分析、网络代理、数据备份恢复与 Telegram 通知。
 - **多端订阅**：提供多端统一订阅接口：
   - `/api/provide/tvbox`：TVBox / 影视仓
   - `/api/provide/vod`：MacCMS
+  - `/api/provide/live`（及 `/epg.xml`、`/epg.xml.gz`、`/epg/diyp`）：电视直播与 EPG 节目单
 
 ### 配套客户端
 
@@ -102,7 +103,7 @@ EcoHub/
 ├── app-for-ohos/        # OHOS 客户端（git submodule）
 ├── deploy/release/      # 发布编排 compose.yml
 ├── scripts/             # 安装与管理脚本 install-release.sh（ecohub）
-├── docs/                # 项目文档（guide/、dev/、en/）
+├── docs/                # 项目文档（deploy.md、faq.md、architecture.md、RELEASE.md、en/）
 ├── .github/workflows/   # GitHub Release 与 Docker 构建工作流
 ├── Dockerfile           # All-in-One 发布镜像
 ├── docker-compose.yml   # 本地开发编排

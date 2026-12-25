@@ -8,7 +8,17 @@ import (
 	"server/internal/model"
 )
 
-const defaultLiveGroup = "默认分组"
+const defaultLiveGroup = "其他"
+
+func normalizeGroupName(raw string) string {
+	g := strings.TrimSpace(raw)
+	switch strings.ToLower(g) {
+	case "", "undefined", "null", "none", "默认分组":
+		return defaultLiveGroup
+	default:
+		return g
+	}
+}
 
 // ParsedChannel 单条解析出的直播频道线路
 type ParsedChannel struct {
@@ -17,7 +27,14 @@ type ParsedChannel struct {
 	NormName  string
 	Logo      string
 	TvgID     string
+	TvgName   string
 	StreamURL string
+}
+
+// ParsedPlaylist 解析后的完整播放列表（含头部节目单地址）
+type ParsedPlaylist struct {
+	EpgURLs  []string
+	Channels []ParsedChannel
 }
 
 var (
@@ -27,7 +44,7 @@ var (
 	cctvDashNumberRe = regexp.MustCompile(`(?i)^cctv[\s\-_]+(\d+\+?)(.*)$`)
 )
 
-// IsAllowedStreamURL 校验直播流 URL 协议及基本结构（仅允许公网/常规 http/https 流地址）
+// IsAllowedStreamURL 校验直播流 URL 协议及基本结构（仅允许 http/https 流地址）
 func IsAllowedStreamURL(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || len(trimmed) > 1024 {
@@ -56,7 +73,7 @@ func IsLikelyM3U8(raw string) bool {
 	return strings.Contains(lower, ".m3u8") || strings.Contains(lower, "m3u8")
 }
 
-// NormalizeChannelName 生成用于跨源多线路聚合的规范化频道名
+// NormalizeChannelName 生成用于跨源多线路聚合及 EPG 匹配的规范化频道名
 func NormalizeChannelName(name string) string {
 	s := strings.TrimSpace(name)
 	if s == "" {
@@ -84,14 +101,14 @@ func NormalizeChannelName(name string) string {
 	return strings.ToUpper(s)
 }
 
-// ParsePlaylist 解析 M3U 或 TXT 格式直播源文本
-func ParsePlaylist(raw string, kind string) []ParsedChannel {
+// ParsePlaylistEx 解析 M3U 或 TXT 格式直播源，并提取 #EXTM3U 头部的 EPG 地址
+func ParsePlaylistEx(raw string, kind string) ParsedPlaylist {
 	cleaned := strings.TrimPrefix(raw, "\ufeff")
 	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
 	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
 	trimmed := strings.TrimSpace(cleaned)
 	if trimmed == "" {
-		return nil
+		return ParsedPlaylist{}
 	}
 
 	isM3U := strings.EqualFold(kind, model.LiveSourceKindM3U) ||
@@ -99,22 +116,24 @@ func ParsePlaylist(raw string, kind string) []ParsedChannel {
 		strings.Contains(trimmed, "#EXTINF:")
 
 	if isM3U {
-		if items := parseM3U(cleaned); len(items) > 0 {
-			return items
+		if pl := parseM3U(cleaned); len(pl.Channels) > 0 || len(pl.EpgURLs) > 0 {
+			return pl
 		}
 	}
-	return parseTXT(cleaned)
+	return ParsedPlaylist{Channels: parseTXT(cleaned)}
 }
 
-func parseM3U(raw string) []ParsedChannel {
+func parseM3U(raw string) ParsedPlaylist {
 	lines := strings.Split(raw, "\n")
-	var out []ParsedChannel
+	var out ParsedPlaylist
+	epgSeen := make(map[string]struct{}, 2)
 
 	type extMeta struct {
-		group string
-		name  string
-		logo  string
-		tvgID string
+		group   string
+		name    string
+		logo    string
+		tvgID   string
+		tvgName string
 	}
 	var pending *extMeta
 	currentGroup := ""
@@ -122,6 +141,15 @@ func parseM3U(raw string) []ParsedChannel {
 	for _, rawLine := range lines {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(strings.ToUpper(line), "#EXTM3U") {
+			for _, u := range extractM3UEpgURLs(line) {
+				if _, dup := epgSeen[u]; !dup {
+					epgSeen[u] = struct{}{}
+					out.EpgURLs = append(out.EpgURLs, u)
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "#EXTGRP:") {
@@ -153,6 +181,7 @@ func parseM3U(raw string) []ParsedChannel {
 					case "tvg-id":
 						meta.tvgID = val
 					case "tvg-name":
+						meta.tvgName = val
 						if meta.name == "" {
 							meta.name = val
 						}
@@ -175,20 +204,18 @@ func parseM3U(raw string) []ParsedChannel {
 				if name == "" {
 					name = "未命名频道"
 				}
-				group := strings.TrimSpace(pending.group)
-				if group == "" {
-					group = defaultLiveGroup
-				}
+				group := normalizeGroupName(pending.group)
 				norm := NormalizeChannelName(name)
 				if norm == "" {
 					norm = name
 				}
-				out = append(out, ParsedChannel{
+				out.Channels = append(out.Channels, ParsedChannel{
 					GroupName: group,
 					Name:      name,
 					NormName:  norm,
 					Logo:      sanitizeLogoURL(pending.logo),
 					TvgID:     pending.tvgID,
+					TvgName:   pending.tvgName,
 					StreamURL: streamURL,
 				})
 			}
@@ -196,6 +223,23 @@ func parseM3U(raw string) []ParsedChannel {
 		}
 	}
 	return out
+}
+
+func extractM3UEpgURLs(headerLine string) []string {
+	var urls []string
+	for _, match := range extInfAttrRe.FindAllStringSubmatch(headerLine, -1) {
+		key := strings.ToLower(match[1])
+		if key != "x-tvg-url" && key != "url-tvg" && key != "tvg-url" {
+			continue
+		}
+		for _, part := range strings.Split(match[2], ",") {
+			u := strings.TrimSpace(part)
+			if IsAllowedStreamURL(u) {
+				urls = append(urls, u)
+			}
+		}
+	}
+	return urls
 }
 
 func findExtInfComma(header string) int {
@@ -228,9 +272,7 @@ func parseTXT(raw string) []ParsedChannel {
 			continue
 		}
 		if grp, ok := parseTXTGenreHeader(line); ok {
-			if grp != "" {
-				currentGroup = grp
-			}
+			currentGroup = normalizeGroupName(grp)
 			continue
 		}
 		commaIdx := strings.Index(line, ",")
@@ -290,11 +332,22 @@ func cleanStreamToken(raw string) string {
 
 func sanitizeLogoURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || len(trimmed) > 512 {
+	if trimmed == "" || len(trimmed) > 512 || strings.ContainsAny(trimmed, "\r\n\t ") {
 		return ""
 	}
 	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(trimmed, "//") {
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		u, err := url.Parse(trimmed)
+		if err != nil || u.Hostname() == "" {
+			return ""
+		}
+		return trimmed
+	}
+	if strings.HasPrefix(trimmed, "//") {
+		u, err := url.Parse("https:" + trimmed)
+		if err != nil || u.Hostname() == "" {
+			return ""
+		}
 		return trimmed
 	}
 	return ""

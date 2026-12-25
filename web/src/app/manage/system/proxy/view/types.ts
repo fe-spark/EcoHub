@@ -7,6 +7,7 @@ export interface ProxyModulesValues {
   hlsFilter: boolean;
   sentry: boolean;
   umami: boolean;
+  live: boolean;
 }
 
 export interface ProxyConfigValues {

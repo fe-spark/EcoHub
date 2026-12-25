@@ -3,16 +3,19 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .groupBar {
   flex: 1 1 0;
   min-width: 0;
   display: flex;
-  align-items: center;
   flex-wrap: nowrap;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior-x: contain;
   padding: 2px 0;
   scrollbar-width: none;
@@ -51,12 +54,12 @@
 }
 
 .arrowBtn {
-  flex-shrink: 0;
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--public-border-2);
   border-radius: 50%;
   background: var(--public-surface-2);
@@ -74,23 +77,39 @@
 
 .groupChip {
   flex-shrink: 0;
-  height: 32px;
-  padding: 0 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid var(--public-border-2);
   background: var(--public-surface-2);
   color: var(--public-text-2);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
 
   &:hover {
     color: var(--public-text-1);
-    border-color: var(--primary-color);
+    border-color: rgba(var(--primary-color-rgb), 0.45);
+    background: var(--public-surface-hover);
   }
+}
+
+.groupName {
+  white-space: nowrap;
+}
+
+.groupCount {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--public-text-4);
+  font-variant-numeric: tabular-nums;
 }
 
 .groupChipActive {
@@ -99,18 +118,12 @@
   color: var(--public-on-accent);
 
   &:hover {
+    background: var(--primary-color);
     color: var(--public-on-accent);
   }
-}
 
-@media (max-width: 768px) {
-  .arrowBtn {
-    width: 28px;
-    height: 28px;
-  }
-
-  .groupChip {
-    height: 30px;
-    font-size: 12px;
+  .groupCount {
+    color: var(--public-on-accent);
+    opacity: 0.85;
   }
 }

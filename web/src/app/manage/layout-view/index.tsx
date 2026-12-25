@@ -36,7 +36,7 @@ import { useSiteConfig } from "@/components/common/SiteGuard";
 import { useThemeMode } from "@/components/theme/GlobalThemeProvider";
 import type { ThemeMode } from "@/components/theme/ThemeDock";
 import { resolveSiteLogoSrc } from "@/components/public/SiteLogo";
-import { ManagePermissionProvider } from "@/lib/manage-permission";
+import { ManagePermissionProvider, type ManageCurrentUser } from "@/lib/manage-permission";
 import { ManagePrimaryProvider } from "@/lib/manage-primary";
 import PrimarySelector from "./primary-selector";
 import ManageTour, { replayManageTour } from "@/app/manage/components/manage-tour";
@@ -64,14 +64,16 @@ const { useBreakpoint } = Grid;
 
 function ManageLayoutInner({
   children,
+  initialUser,
 }: {
   children: React.ReactNode;
+  initialUser?: ManageCurrentUser;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const { config: siteInfo } = useSiteConfig();
   const { mode, setMode } = useThemeMode();
-  const [userInfo, setUserInfo] = useState<any>(null);
+  const [userInfo, setUserInfo] = useState<ManageCurrentUser | null>(initialUser ?? null);
   const [registrationMode, setRegistrationMode] = useState<string | null>(null);
   const [showDevices, setShowDevices] = useState(false);
   const [notices, setNotices] = useState<AdminNotice[]>([]);
@@ -89,8 +91,8 @@ function ManageLayoutInner({
   const isFixedTabbedPage =
     pathname.startsWith("/manage/system/website") ||
     pathname.startsWith("/manage/banners") ||
-    (!isMobile && pathname === "/manage/system") ||
-    (!isMobile && pathname.startsWith("/manage/system/logs"));
+    pathname === "/manage/system" ||
+    pathname.startsWith("/manage/system/logs");
   const selectedKey = resolveMenuKey(pathname);
   const [openKeys, setOpenKeys] = useState<string[]>(() => resolveParentMenuKeys(menuItems, resolveMenuKey(pathname)));
 
@@ -102,12 +104,13 @@ function ManageLayoutInner({
   }, [selectedKey]);
 
   useEffect(() => {
+    if (initialUser) return;
     ApiGet("/manage/user/info").then((resp) => {
       if (resp.code === 0) {
         setUserInfo(resp.data);
       }
     });
-  }, []);
+  }, [initialUser]);
 
   useEffect(() => {
     if (!userInfo?.isAdmin) {
@@ -140,7 +143,7 @@ function ManageLayoutInner({
   }, [userInfo?.isAdmin]);
 
   useEffect(() => {
-    if (pathname.startsWith("/manage/system")) {
+    if (pathname.startsWith("/manage/system") || pathname.startsWith("/manage/live")) {
       if (userInfo && !userInfo.isAdmin) {
         router.replace("/manage");
       }
@@ -184,15 +187,34 @@ function ManageLayoutInner({
 
   const visibleMenuItems = useMemo(() => {
     const isAdmin = Boolean(userInfo?.isAdmin);
-    return menuItems.filter((item) => {
-      if (item?.key === "/manage/system/invites") return isAdmin && registrationMode === "invite";
-      if (
-        item?.key === "/manage/system/website" ||
-        item?.key === "sub-integrations" ||
-        item?.key === "sub-system"
-      ) return isAdmin;
-      return true;
-    });
+    return menuItems
+      .filter((item) => {
+        if (
+          item?.key === "/manage/system/website" ||
+          item?.key === "sub-integrations" ||
+          item?.key === "sub-system"
+        ) return isAdmin;
+        return true;
+      })
+      .map((item) => {
+        if (item && item.key === "sub-film" && "children" in item && Array.isArray(item.children)) {
+          return {
+            ...item,
+            children: item.children.filter(
+              (child) => child?.key !== "/manage/live" || isAdmin,
+            ),
+          };
+        }
+        if (item && item.key === "sub-system" && "children" in item && Array.isArray(item.children)) {
+          return {
+            ...item,
+            children: item.children.filter(
+              (child) => child?.key !== "/manage/system/invites" || registrationMode === "invite",
+            ),
+          };
+        }
+        return item;
+      });
   }, [userInfo?.isAdmin, registrationMode]);
   // 选中项加粗：给当前选中的菜单项挂本地类
   const menuItemsWithSelected = useMemo(() => {
@@ -394,17 +416,18 @@ function ManageLayoutInner({
           {/* 内容区的卡片统一圆角和边框：通过 ConfigProvider 给 Card 挂本地类 */}
           <ConfigProvider card={{ className: styles.contentCard }}>
             <ManagePermissionProvider
-              canWrite={userInfo?.canWrite !== false}
+              canWrite={Boolean(userInfo?.canWrite)}
               isAdmin={Boolean(userInfo?.isAdmin)}
+              currentUser={userInfo}
             >
-              {children}
+              {(pathname.startsWith("/manage/system") || pathname.startsWith("/manage/live")) && !userInfo?.isAdmin ? null : children}
             </ManagePermissionProvider>
           </ConfigProvider>
         </Content>
       </Layout>
       <ManageTour
         isMobile={isMobile}
-        canWrite={userInfo?.canWrite !== false}
+        canWrite={Boolean(userInfo?.canWrite)}
         permissionReady={userInfo != null}
         onNeedMenu={onNeedMenu}
       />
@@ -425,11 +448,12 @@ function ManageLayoutInner({
 
 export default function ManageLayoutView({
   children,
-  adminId,
+  initialUser,
 }: {
   children: React.ReactNode;
-  adminId?: number;
+  initialUser?: ManageCurrentUser;
 }) {
+  const initialUserId = initialUser?.id;
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     let pending: AbortController | undefined;
@@ -443,7 +467,7 @@ export default function ManageLayoutView({
         if (controller.signal.aborted) return;
         const target = response.status === 401 ? "/login"
           : response.status === 403 || (account && !account.isAdmin && !account.isVisitor) ? "/"
-          : account && adminId && account.id !== adminId ? "/manage" : null;
+          : account && initialUserId && account.id !== initialUserId ? "/manage" : null;
         if (target) {
           setLeaving(true);
           window.location.replace(target);
@@ -464,12 +488,12 @@ export default function ManageLayoutView({
       window.removeEventListener("focus", verify);
       window.removeEventListener("pageshow", verify);
     };
-  }, [adminId]);
+  }, [initialUserId]);
 
   if (leaving) return null;
   return (
     <ManagePrimaryProvider>
-      <ManageLayoutInner>{children}</ManageLayoutInner>
+      <ManageLayoutInner initialUser={initialUser}>{children}</ManageLayoutInner>
     </ManagePrimaryProvider>
   );
 }

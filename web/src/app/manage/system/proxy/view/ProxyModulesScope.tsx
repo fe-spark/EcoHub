@@ -242,6 +242,30 @@ export default function ProxyModulesScope({
             </Flex>
           </div>
         </Col>
+        <Col xs={24} sm={12}>
+          <div
+            className={styles.moduleCard}
+            style={{
+              opacity: isEnabled ? 1 : 0.55,
+              transition: "opacity 0.2s ease",
+            }}
+          >
+            <Flex justify="space-between" align="center">
+              <div>
+                <div className={styles.moduleTitle}>电视直播</div>
+                <div className={styles.moduleDesc}>
+                  {isEnabled ? "经由代理拉取直播源与 EPG" : "未开启代理，直连访问"}
+                </div>
+              </div>
+              <Form.Item name={["modules", "live"]} valuePropName="checked" noStyle>
+                <Switch
+                  size="small"
+                  disabled={!isEnabled || !canOperate}
+                />
+              </Form.Item>
+            </Flex>
+          </div>
+        </Col>
       </Row>
     </div>
   );

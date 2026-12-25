@@ -41,11 +41,12 @@
 
 - **Multi-source collect**: JSON / XML APIs with scheduled full and incremental collects, collect record tracking, and failed-page retries.
 - **Main source and search**: explicit global main source and independent poster source, in-memory pinyin/word search, and TMDB scraping.
-- **Viewing site**: homepage banners and chart recommendations, multi-filter browsing, watch history, Artplayer with danmaku, and private access control.
+- **Viewing site**: homepage banners and chart recommendations, multi-filter browsing, watch history, Artplayer with danmaku, IPTV-API live TV with EPG, and private access control.
 - **Admin panel**: library and category rules, homepage management, analytics, outbound network proxy, backup/restore, and Telegram notifications.
 - **Subscription endpoints**: exposes unified APIs for multiple clients:
   - `/api/provide/tvbox`: TVBox / 影视仓
   - `/api/provide/vod`: MacCMS
+  - `/api/provide/live` (plus `/epg.xml`, `/epg.xml.gz`, `/epg/diyp`): Live TV & EPG
 
 ### Companion clients
 
@@ -104,7 +105,7 @@ EcoHub/
 ├── app-for-ohos/        # OHOS client (git submodule)
 ├── deploy/release/      # Release compose file (compose.yml)
 ├── scripts/             # Install and CLI script install-release.sh (ecohub)
-├── docs/                # Project documentation (guide/, dev/, en/)
+├── docs/                # Project documentation (deploy.md, faq.md, architecture.md, RELEASE.md, en/)
 ├── .github/workflows/   # GitHub Release and Docker image workflows
 ├── Dockerfile           # All-in-One release image
 ├── docker-compose.yml   # Local development compose

@@ -47,6 +47,8 @@ export function getTaskActionText(model: number) {
       return "清理过期运行日志";
     case 5:
       return "定期清理超过 30 天的采集运行记录与快照";
+    case 6:
+      return "同步直播频道与节目单";
     default:
       return "计划任务";
   }
@@ -62,6 +64,8 @@ export function getTaskTypeText(model: number) {
       return "日志清理";
     case 5:
       return "记录清理";
+    case 6:
+      return "直播同步";
     default:
       return "计划任务";
   }
