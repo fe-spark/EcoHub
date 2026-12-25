@@ -11,6 +11,7 @@ import (
 	"server/internal/analytics"
 	"server/internal/danmaku"
 	"server/internal/httpx"
+	"server/internal/live"
 	"server/internal/mediaproxy"
 	"server/internal/middleware"
 	"server/internal/model"
@@ -76,12 +77,14 @@ func (h *ManageHandler) SiteBasicConfig(c *gin.Context) {
 		cfg.Danmaku.AppID = ""
 		cfg.Danmaku.AppSecret = ""
 		cfg.Danmaku.ApiURL = ""
+		cfg.MediaProxy.Template = ""
 	}
 	cfg.Telemetry = analytics.PublicTelemetryConfig()
 	dto.Success(struct {
 		model.BasicConfig
 		SubscriptionMode model.SubscriptionMode `json:"subscriptionMode"`
-	}{cfg, cfg.SubscriptionMode()}, "网站基本信息获取成功", c)
+		LiveEnabled      bool                   `json:"liveEnabled"`
+	}{cfg, cfg.SubscriptionMode(), live.LiveSvc.IsIPTVApiEnabled()}, "网站基本信息获取成功", c)
 }
 
 // UpdateSiteBasic 更新网站配置信息

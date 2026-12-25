@@ -138,6 +138,7 @@ var migrations = []Migration{
 	},
 	{Version: "20261212_viewer_review_subscription", Name: "审核反馈与个人订阅", Run: func(gdb *gorm.DB) error { return gdb.AutoMigrate(&model.User{}, &model.ViewerSettings{}) }},
 	{Version: "20261213_viewer_retention", Name: "用户数据保留策略", Run: func(gdb *gorm.DB) error { return gdb.AutoMigrate(&model.User{}, &model.ViewerSettings{}) }},
+	{Version: "20261225_live_iptv_api_and_epg", Name: "直播 IPTV-API 托管、EPG 与频道维护字段", Run: func(gdb *gorm.DB) error { return gdb.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{}) }},
 }
 
 func migrateBaseline(*gorm.DB) error {

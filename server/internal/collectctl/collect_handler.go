@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"server/internal/collect"
+	"server/internal/httpx"
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/repobase"
@@ -32,6 +33,11 @@ func (h *CollectHandler) FilmSourceList(c *gin.Context) {
 		dto.Failed(err.Error(), c)
 		return
 	}
+	if !httpx.IsAdminRequest(c) {
+		for i := range list {
+			list[i].Uri = ""
+		}
+	}
 	log.Printf("[Collect][List] 完成 count=%d cost=%s", len(list), cost)
 	dto.Success(list, "影视源站点信息获取成功", c)
 }
@@ -45,6 +51,12 @@ func (h *CollectHandler) FindFilmSource(c *gin.Context) {
 	fs := CollectSvc.GetFilmSource(id)
 	if fs == nil {
 		dto.Failed("数据异常,资源站信息不存在", c)
+		return
+	}
+	if !httpx.IsAdminRequest(c) {
+		copied := *fs
+		copied.Uri = ""
+		dto.Success(&copied, "原站点详情信息查找成功", c)
 		return
 	}
 	dto.Success(fs, "原站点详情信息查找成功", c)

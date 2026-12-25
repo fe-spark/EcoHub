@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	filmrepo "server/internal/film"
@@ -22,10 +23,20 @@ var CronCollect *cron.Cron = CreateCron()
 // taskCidMap 运行时内存注册表：task.Id → cron.EntryID
 // Cid 是内存值，不持久化到 DB，每次重启重新注册
 var (
-	taskCidMap   = make(map[string]cron.EntryID)
-	taskCidLock  sync.RWMutex
-	cronReloadMu sync.Mutex
+	taskCidMap      = make(map[string]cron.EntryID)
+	taskCidLock     sync.RWMutex
+	cronReloadMu    sync.Mutex
+	liveSyncHandler atomic.Pointer[func(manual bool) (bool, error)]
 )
+
+// RegisterLiveSyncHandler 注册直播定时同步回调（由 bootstrap 启动时注入，避免包循环依赖）。
+func RegisterLiveSyncHandler(fn func(manual bool) (bool, error)) {
+	if fn == nil {
+		liveSyncHandler.Store(nil)
+		return
+	}
+	liveSyncHandler.Store(&fn)
+}
 
 // runningCronCounts 记录当前正在执行的定时任务并发数,用于前端展示"执行中"以及禁用编辑操作。
 var (
@@ -151,6 +162,11 @@ func AddLogCleanCron(id, spec string) (cron.EntryID, error) {
 	return addFilmCron(id, spec)
 }
 
+// AddLiveSyncCron 添加直播源定时同步任务。
+func AddLiveSyncCron(id, spec string) (cron.EntryID, error) {
+	return addFilmCron(id, spec)
+}
+
 // ReloadCronTask 重新加载定时任务（当配置或状态发生变化时）
 func ReloadCronTask(id string) error {
 	cronReloadMu.Lock()
@@ -179,6 +195,8 @@ func ReloadCronTask(id string) error {
 		cid, err = AddLogCleanCron(ft.Id, ft.Spec)
 	case model.TaskModelCollectClean:
 		cid, err = AddCollectRecordCleanCron(ft.Id, ft.Spec)
+	case model.TaskModelLiveSync:
+		cid, err = AddLiveSyncCron(ft.Id, ft.Spec)
 	default:
 		return fmt.Errorf("不支持的定时任务类型: %d", ft.Model)
 	}
@@ -225,6 +243,9 @@ func runTaskBody(ft model.FilmCollectTask, manual bool) {
 	case model.TaskModelCollectClean:
 		executeCollectRecordCleanTask(ft, manual)
 		return
+	case model.TaskModelLiveSync:
+		executeLiveSyncTask(ft, manual)
+		return
 	default:
 		errMsg := fmt.Sprintf("定时任务[%s]类型[%d]已废弃，跳过执行", ft.Id, ft.Model)
 		log.Println(errMsg)
@@ -239,17 +260,22 @@ var runningMaintenanceTasks sync.Map
 // ValidTaskModel 判断定时任务模型是否受支持。
 func ValidTaskModel(taskModel int) bool {
 	switch taskModel {
-	case model.TaskModelAutoCollect, model.TaskModelOrphanClean, model.TaskModelLogClean, model.TaskModelCollectClean:
+	case model.TaskModelAutoCollect, model.TaskModelOrphanClean, model.TaskModelLogClean, model.TaskModelCollectClean, model.TaskModelLiveSync:
 		return true
 	default:
 		return false
 	}
 }
 
-// isMaintenanceModel 维护任务：除自动采集之外，其余受支持的定时任务均属于维护任务。
-// 维护任务进串行队列依次执行，执行时占用维护闸门（停止采集、独占执行），同时段到点的采集跳过。
+// isMaintenanceModel 维护任务：仅片库/日志/记录清理类任务属于维护任务。
+// 维护任务进串行队列依次执行，执行时占用维护闸门（停止采集、独占执行）；直播同步与自动采集并行不抢闸门。
 func isMaintenanceModel(taskModel int) bool {
-	return ValidTaskModel(taskModel) && taskModel != model.TaskModelAutoCollect
+	switch taskModel {
+	case model.TaskModelOrphanClean, model.TaskModelLogClean, model.TaskModelCollectClean:
+		return true
+	default:
+		return false
+	}
 }
 
 func maintenanceRunningDetail() string {
@@ -399,6 +425,32 @@ func executeCollectRecordCleanTask(ft model.FilmCollectTask, manual bool) {
 	})
 }
 
+func executeLiveSyncTask(ft model.FilmCollectTask, manual bool) {
+	startedAt := time.Now()
+	fnPtr := liveSyncHandler.Load()
+	if fnPtr == nil || *fnPtr == nil {
+		log.Printf("[LiveSync] 定时任务未注册处理器，跳过")
+		return
+	}
+	executed, err := (*fnPtr)(manual)
+	if !executed && err == nil {
+		return
+	}
+	noteTaskRan(ft.Id, startedAt)
+	if err != nil {
+		syslog.Errorf("[LiveSync] 定时同步失败: %v", err)
+		if !manual {
+			remark := strings.TrimSpace(ft.Remark)
+			if remark == "" {
+				remark = "同步直播频道与节目单"
+			}
+			emitCronFailedNotify(ft.Id, remark, err.Error())
+		}
+		return
+	}
+	log.Printf("[LiveSync] 定时同步完成，耗时 %s", time.Since(startedAt))
+}
+
 // 手动执行的结果提示。
 const (
 	RunOnceStarted = "定时任务已触发，执行结果请查看运行日志"
@@ -408,6 +460,9 @@ const (
 // RunTaskOnceWithStatus 立即手动执行一次任务，并返回给用户的提示。
 // 维护任务进串行队列：前面有维护在跑时排队等待；采集在维护中直接拒绝。
 func RunTaskOnceWithStatus(id string) (string, error) {
+	if IsSiteResetRunning() {
+		return "", fmt.Errorf("系统重置中，暂不支持手动执行")
+	}
 	ft, err := GetFilmTaskById(id)
 	if err != nil {
 		return "", err
@@ -430,7 +485,10 @@ func RunTaskOnceWithStatus(id string) (string, error) {
 		}
 		return RunOnceStarted, nil
 	}
-	enterCronTaskRun(ft.Id, false)
+	exclusive := ft.Model != model.TaskModelAutoCollect
+	if !enterCronTaskRun(ft.Id, exclusive) {
+		return "", fmt.Errorf("定时任务正在执行中，请等待当前执行完成")
+	}
 	go func() {
 		defer leaveCronTaskRun(ft.Id)
 		withCronRecover(ft, func() { runTaskBody(ft, true) })

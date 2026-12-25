@@ -1,61 +1,72 @@
 .pageStack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.filterBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
 }
 
-.filterLeft {
+.tabBar {
+  flex: none;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  gap: 24px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  background: transparent;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.tabItem {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
+  height: 42px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.2s ease;
+
+  &:hover {
+    color: #fa8c16;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: #fa8c16;
+    border-radius: 2px 2px 0 0;
+    opacity: 0;
+    transform: scaleX(0.7);
+    transition: all 0.2s ease;
+  }
 }
 
-.searchInput {
-  width: 260px;
-  max-width: 100%;
+.tabItemActive {
+  color: #fa8c16;
+  font-weight: 600;
+
+  &::after {
+    opacity: 1;
+    transform: scaleX(1);
+  }
 }
 
-.tableCard {
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 12px;
-  background: var(--ant-color-bg-container);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-}
-
-html[data-theme="dark"] .tableCard {
-  border-color: rgba(255, 255, 255, 0.18);
-}
-
-.tableHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.tableTitle {
-  display: flex;
+.tabIcon {
+  display: inline-flex;
   align-items: center;
   font-size: 15px;
-  font-weight: 600;
-  line-height: 24px;
-}
-
-.tableActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
 }
 
 .userCell {
@@ -81,26 +92,6 @@ html[data-theme="dark"] .tableCard {
   color: var(--ant-color-text-secondary);
 }
 
-.pagination {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-@media (max-width: 768px) {
-  .filterBar,
-  .filterLeft,
-  .filterRight {
-    width: 100%;
-  }
-
-  .searchInput {
-    width: 100%;
-  }
-
-  .pagination {
-    justify-content: flex-start;
-  }
+.errorBlock {
+  padding: 16px;
 }

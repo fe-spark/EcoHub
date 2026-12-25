@@ -92,8 +92,9 @@ func SetupRouter() *gin.Engine {
 	account.PUT("/favorites/:mid", user.UserHd.AddFavorite)
 	account.DELETE("/favorites/:mid", user.UserHd.RemoveFavorite)
 
-	// HLS 过滤子清单单独守卫：前台需登录访问时兼容登录态或有效订阅密钥（含个人 s_ 链接）
+	// HLS 过滤子清单与直播台标反代单独守卫：前台需登录访问时兼容登录态或有效订阅密钥（含个人 s_ 链接）
 	api.GET(`/hls/clean`, middleware.HlsCleanGuard(), hlsfilter.HlsFilterHd.Clean)
+	api.GET(`/live/logo/:hash`, middleware.HlsCleanGuard(), live.LiveHd.ServeProxiedLogo)
 
 	// 前台业务接口，开启前台需登录访问时仅校验有效登录态
 	frontApi := api.Group("/", middleware.PrivateAccessGuard())
@@ -112,6 +113,8 @@ func SetupRouter() *gin.Engine {
 		frontApi.GET(`/film/danmaku`, danmaku.DanmakuHd.GetDanmaku)
 		frontApi.POST(`/film/danmaku`, danmaku.DanmakuHd.PostDanmaku)
 		frontApi.GET(`/live/channels`, live.LiveHd.GetPublicChannels)
+		frontApi.GET(`/live/epg/now`, live.LiveHd.GetPublicEpgNow)
+		frontApi.GET(`/live/epg`, live.LiveHd.GetPublicChannelEpg)
 	}
 
 	manageRoute := api.Group(`/manage`)
@@ -292,7 +295,7 @@ func SetupRouter() *gin.Engine {
 		{
 			filmRoute.GET(`/detail`, film.FilmHd.FilmDetail)
 			filmRoute.POST(`/save`, film.FilmHd.FilmSave)
-			filmRoute.GET(`/import/preview`, film.FilmHd.FilmImportPreview)
+			filmRoute.GET(`/import/preview`, middleware.AdminAccess(), film.FilmHd.FilmImportPreview)
 			filmRoute.POST(`/import`, film.FilmHd.FilmImport)
 			filmRoute.POST(`/import/sync`, film.FilmHd.FilmImportSync)
 			filmRoute.POST(`/refresh`, film.FilmHd.FilmRefresh)
@@ -305,11 +308,11 @@ func SetupRouter() *gin.Engine {
 		}
 
 		// TMDB 刮削相关
-		tmdbRoute := manageRoute.Group(`/tmdb`)
+		tmdbRoute := manageRoute.Group(`/tmdb`, middleware.AdminAccess())
 		{
 			tmdbRoute.GET(`/config`, tmdb.TMDBHd.GetConfig)
-			tmdbRoute.POST(`/config`, middleware.AdminAccess(), tmdb.TMDBHd.UpdateConfig)
-			tmdbRoute.POST(`/config/test`, middleware.AdminAccess(), tmdb.TMDBHd.TestConfig)
+			tmdbRoute.POST(`/config`, tmdb.TMDBHd.UpdateConfig)
+			tmdbRoute.POST(`/config/test`, tmdb.TMDBHd.TestConfig)
 			tmdbRoute.GET(`/search`, tmdb.TMDBHd.Search)
 			tmdbRoute.POST(`/apply`, tmdb.TMDBHd.Apply)
 			tmdbRoute.GET(`/prefill`, tmdb.TMDBHd.Prefill)
@@ -338,15 +341,17 @@ func SetupRouter() *gin.Engine {
 			tvboxRoute.POST(`/config`, portal.TVBoxHd.UpdateConfig)
 		}
 
-		// 直播源管理
-		liveRoute := manageRoute.Group(`/live`)
+		// 直播 IPTV-API 与频道管理（仅管理员）
+		liveRoute := manageRoute.Group(`/live`, middleware.AdminAccess())
 		{
-			liveRoute.GET(`/sources`, live.LiveHd.ListSources)
-			liveRoute.POST(`/sources`, live.LiveHd.SaveSource)
-			liveRoute.POST(`/sources/:id/sync`, live.LiveHd.SyncSource)
-			liveRoute.POST(`/sources/:id/state`, live.LiveHd.SetSourceState)
-			liveRoute.DELETE(`/sources/:id`, live.LiveHd.DeleteSource)
-			liveRoute.GET(`/channels`, live.LiveHd.ListChannels)
+			liveRoute.GET(`/iptv-api`, live.LiveHd.GetIPTVApi)
+			liveRoute.POST(`/iptv-api`, live.LiveHd.SaveIPTVApi)
+			liveRoute.POST(`/iptv-api/test`, live.LiveHd.TestIPTVApi)
+			liveRoute.POST(`/iptv-api/sync`, live.LiveHd.SyncIPTVApi)
+			liveRoute.GET(`/channels`, live.LiveHd.ListManageChannels)
+			liveRoute.PUT(`/channels/:id`, live.LiveHd.UpdateManageChannel)
+			liveRoute.POST(`/channels/batch-enabled`, live.LiveHd.BatchSetChannelsEnabled)
+			liveRoute.POST(`/channels/reset-customized`, live.LiveHd.ResetManageChannels)
 		}
 
 		// 文件管理
@@ -366,6 +371,9 @@ func SetupRouter() *gin.Engine {
 		// TODO(清理旧版App源): 仅为旧版客户端保留，清理清单见 portal.HandleProvideApp
 		provideRoute.GET(`/app`, portal.ProvideHd.HandleProvideApp)
 		provideRoute.GET(`/live`, live.LiveHd.HandleProvideLive)
+		provideRoute.GET(`/live/epg.xml`, live.LiveHd.HandleProvideEpgXML)
+		provideRoute.GET(`/live/epg.xml.gz`, live.LiveHd.HandleProvideEpgXML)
+		provideRoute.GET(`/live/epg/diyp`, live.LiveHd.HandleProvideEpgDIYP)
 	}
 
 	return r

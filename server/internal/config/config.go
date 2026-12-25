@@ -145,6 +145,10 @@ const (
 	ProvideListKey = RedisKeyPrefix + ":Provide:List"
 	// LiveChannelsCacheKey 聚合直播频道缓存 key
 	LiveChannelsCacheKey = RedisKeyPrefix + ":Live:Channels"
+	// LiveEpgIndexCacheKey 直播 EPG 紧凑索引缓存 key
+	LiveEpgIndexCacheKey = RedisKeyPrefix + ":Live:EPG:Index"
+	// LiveEpgXMLCacheKey 直播 EPG 精简 XMLTV 缓存 key
+	LiveEpgXMLCacheKey = RedisKeyPrefix + ":Live:EPG:XML"
 
 	// --- 5. 首页聚合 (Index) ---
 	// IndexPageCacheKey 首页数据缓存 key

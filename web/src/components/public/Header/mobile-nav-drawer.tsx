@@ -22,6 +22,7 @@ interface MobileNavDrawerProps {
   siteName?: string;
   navList: NavItem[];
   isHomeActive: boolean;
+  isLiveEnabled: boolean;
   isLiveActive: boolean;
   isCategoryActive: (id: string | number) => boolean;
   mode: string;
@@ -37,6 +38,7 @@ export default function MobileNavDrawer({
   siteName,
   navList,
   isHomeActive,
+  isLiveEnabled,
   isLiveActive,
   isCategoryActive,
   mode,
@@ -65,12 +67,14 @@ export default function MobileNavDrawer({
           >
             <HomeOutlined /> <span>首页</span>
           </div>
-          <div
-            className={`${styles.mobileNavItem} ${isLiveActive ? styles.mobileNavItemActive : ""}`}
-            onClick={onNavigateLive}
-          >
-            <VideoCameraOutlined /> <span>直播</span>
-          </div>
+          {isLiveEnabled && (
+            <div
+              className={`${styles.mobileNavItem} ${isLiveActive ? styles.mobileNavItemActive : ""}`}
+              onClick={onNavigateLive}
+            >
+              <VideoCameraOutlined /> <span>直播</span>
+            </div>
+          )}
           {navList.map((nav) => {
             const isActive = isCategoryActive(nav.id);
             return (

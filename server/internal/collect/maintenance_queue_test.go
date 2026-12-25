@@ -119,6 +119,13 @@ func TestPlanCronBatch_MaintenanceWinsCollectSkipped(t *testing.T) {
 	if len(collects) != 1 || len(skipped) != 0 {
 		t.Fatalf("collect only: run=%v skipped=%v", collects, skipped)
 	}
+
+	// 直播同步不抢片库维护闸门：维护期间仅跳过自动采集，直播同步照常执行。
+	liveSync := mt("live_sync", model.TaskModelLiveSync)
+	collects, maint, skipped = planCronBatch([]model.FilmCollectTask{collect, liveSync, orphan}, true)
+	if len(collects) != 1 || collects[0].Id != "live_sync" || len(maint) != 1 || fmt.Sprint(skipped) != "[collect]" {
+		t.Fatalf("live sync should not be skipped by maintenance: run=%v maint=%v skipped=%v", collects, maint, skipped)
+	}
 }
 
 func TestFlushCronQueue_SameSecondCollectSkippedMaintenanceInOrder(t *testing.T) {
@@ -423,5 +430,53 @@ func TestCleanOrphanData_ReportsStepError(t *testing.T) {
 
 	if _, _, err := cleanOrphanData(); err == nil || !strings.Contains(err.Error(), "清理孤儿播放列表失败") {
 		t.Fatalf("unexpected err: %v", err)
+	}
+}
+
+func TestRunTaskOnce_LiveSyncExclusiveSkipPrevAndSiteReset(t *testing.T) {
+	setupCronTaskDB(t)
+	if err := SaveFilmTask(model.FilmCollectTask{
+		Id: model.TaskIDLiveSync, Spec: "0 0 */6 * * *", Model: model.TaskModelLiveSync, State: true,
+	}); err != nil {
+		t.Fatalf("save live task: %v", err)
+	}
+
+	// 1. 回调返回 (false, nil) 时不得刷新上次执行时间 TaskPrev
+	taskRanAt.Delete(model.TaskIDLiveSync)
+	RegisterLiveSyncHandler(func(manual bool) (bool, error) {
+		return false, nil
+	})
+	t.Cleanup(func() { RegisterLiveSyncHandler(nil) })
+	executeLiveSyncTask(mt(model.TaskIDLiveSync, model.TaskModelLiveSync), false)
+	if !TaskPrev(model.TaskIDLiveSync).IsZero() {
+		t.Fatalf("skipped live sync should not update TaskPrev, got %v", TaskPrev(model.TaskIDLiveSync))
+	}
+
+	// 2. 手动执行同任务互斥
+	started := make(chan struct{})
+	release := make(chan struct{})
+	RegisterLiveSyncHandler(func(manual bool) (bool, error) {
+		close(started)
+		<-release
+		return true, nil
+	})
+	if msg, err := RunTaskOnceWithStatus(model.TaskIDLiveSync); err != nil || msg != RunOnceStarted {
+		t.Fatalf("first manual live sync = %q, %v", msg, err)
+	}
+	<-started
+	if _, err := RunTaskOnceWithStatus(model.TaskIDLiveSync); err == nil {
+		t.Fatal("second overlapping manual live sync must be rejected")
+	}
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for IsCronTaskRunning(model.TaskIDLiveSync) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 3. 系统重置期间拒绝手动执行
+	siteResetting.Store(true)
+	defer siteResetting.Store(false)
+	if _, err := RunTaskOnceWithStatus(model.TaskIDLiveSync); err == nil {
+		t.Fatal("manual run during site reset must be rejected")
 	}
 }

@@ -1,174 +1,47 @@
 package live
 
 import (
-	"bytes"
-	"compress/gzip"
-	"encoding/json"
-	"fmt"
-	"io"
+	"sort"
 	"strings"
-	"time"
 
 	"server/internal/config"
 	"server/internal/infra/db"
 	"server/internal/mediaproxy"
 	"server/internal/model"
+
+	"gorm.io/gorm"
 )
 
 const (
 	defaultLivePageSize = 80
-	maxLivePageSize     = 200
+	maxLivePageSize     = 2000
 )
-
-type liveBuildResult struct {
-	payload model.LiveChannelsPayload
-	stale   bool
-}
-
-func loadLiveMemCache() (model.LiveChannelsPayload, bool) {
-	now := time.Now()
-	liveCacheMu.Lock()
-	defer liveCacheMu.Unlock()
-	if !liveMemSnapshot.valid ||
-		liveMemSnapshot.ver != liveCacheVer.Load() ||
-		liveMemSnapshot.mdb != db.Mdb ||
-		liveMemSnapshot.rdb != db.Rdb ||
-		now.After(liveMemSnapshot.expiresAt) {
-		return model.LiveChannelsPayload{}, false
-	}
-	return liveMemSnapshot.payload, true
-}
-
-func encodeLiveCacheBytes(payload model.LiveChannelsPayload) ([]byte, error) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	if _, err := gz.Write(raw); err != nil {
-		_ = gz.Close()
-		return nil, err
-	}
-	if err := gz.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-func decodeLiveCacheBytes(raw []byte) (model.LiveChannelsPayload, error) {
-	var payload model.LiveChannelsPayload
-	data := raw
-	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
-		gz, err := gzip.NewReader(bytes.NewReader(raw))
-		if err != nil {
-			return payload, err
-		}
-		defer gz.Close()
-		uncompressed, err := io.ReadAll(gz)
-		if err != nil {
-			return payload, err
-		}
-		data = uncompressed
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return payload, err
-	}
-	return payload, nil
-}
-
-func readLiveRedisCache() (model.LiveChannelsPayload, bool) {
-	if db.Rdb == nil {
-		return model.LiveChannelsPayload{}, false
-	}
-	verBefore := liveCacheVer.Load()
-	mdbSnap, rdbSnap := db.Mdb, db.Rdb
-	raw, err := rdbSnap.Get(db.Cxt, config.LiveChannelsCacheKey).Bytes()
-	if err != nil || len(raw) == 0 {
-		return model.LiveChannelsPayload{}, false
-	}
-	cached, err := decodeLiveCacheBytes(raw)
-	if err != nil {
-		return model.LiveChannelsPayload{}, false
-	}
-
-	liveCacheMu.Lock()
-	if liveCacheVer.Load() == verBefore && db.Mdb == mdbSnap && db.Rdb == rdbSnap {
-		liveMemSnapshot = liveCacheSnapshot{
-			ver:       verBefore,
-			valid:     true,
-			expiresAt: time.Now().Add(liveCacheTTL),
-			mdb:       mdbSnap,
-			rdb:       rdbSnap,
-			payload:   cached,
-		}
-	}
-	liveCacheMu.Unlock()
-	return cached, true
-}
-
-func storeLiveCacheIfCurrent(verBefore uint64, payload model.LiveChannelsPayload) bool {
-	var encoded []byte
-	if db.Rdb != nil {
-		if data, err := encodeLiveCacheBytes(payload); err == nil {
-			encoded = data
-		}
-	}
-
-	liveCacheMu.Lock()
-	defer liveCacheMu.Unlock()
-	if liveCacheVer.Load() != verBefore {
-		return true
-	}
-	liveMemSnapshot = liveCacheSnapshot{
-		ver:       verBefore,
-		valid:     true,
-		expiresAt: time.Now().Add(liveCacheTTL),
-		mdb:       db.Mdb,
-		rdb:       db.Rdb,
-		payload:   payload,
-	}
-	if db.Rdb != nil && len(encoded) > 0 {
-		db.Rdb.Set(db.Cxt, config.LiveChannelsCacheKey, encoded, liveCacheTTL)
-	}
-	return false
-}
 
 // GetPublicChannels 获取聚合后的前台可用直播分组与多线路频道列表
 func (s *LiveService) GetPublicChannels() (model.LiveChannelsPayload, error) {
 	if db.Mdb == nil {
 		return model.LiveChannelsPayload{Groups: []model.LiveGroupVO{}, Channels: []model.LiveChannelVO{}}, nil
 	}
-	if snap, ok := loadLiveMemCache(); ok {
+	if snap, ok := liveChannelsCache.get(config.LiveChannelsCacheKey, liveCacheTTL); ok {
 		return snap, nil
-	}
-	if cached, ok := readLiveRedisCache(); ok {
-		return cached, nil
 	}
 
 	val, err, _ := liveSfGroup.Do("public-channels", func() (any, error) {
-		verBefore := liveCacheVer.Load()
-		if snap, ok := loadLiveMemCache(); ok {
-			return liveBuildResult{payload: snap}, nil
+		if snap, ok := liveChannelsCache.get(config.LiveChannelsCacheKey, liveCacheTTL); ok {
+			return snap, nil
 		}
-		if cached, ok := readLiveRedisCache(); ok {
-			return liveBuildResult{payload: cached}, nil
-		}
-		payload, buildErr := buildPublicChannelsFromDB()
+		verBefore := liveChannelsCache.version()
+		payload, buildErr := buildPublicChannelsFromDB(verBefore)
 		if buildErr != nil {
-			return liveBuildResult{}, buildErr
+			return model.LiveChannelsPayload{}, buildErr
 		}
-		stale := storeLiveCacheIfCurrent(verBefore, payload)
-		return liveBuildResult{payload: payload, stale: stale}, nil
+		liveChannelsCache.setIfVersion(verBefore, config.LiveChannelsCacheKey, payload, liveCacheTTL)
+		return payload, nil
 	})
 	if err != nil {
 		return model.LiveChannelsPayload{}, err
 	}
-	res := val.(liveBuildResult)
-	if res.stale {
-		return buildPublicChannelsFromDB()
-	}
-	return res.payload, nil
+	return val.(model.LiveChannelsPayload), nil
 }
 
 // GetPublicChannelsPage 按分组、关键词和页码返回分页后的前台直播频道列表
@@ -202,10 +75,12 @@ func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSiz
 			if grp != "" && ch.GroupName != grp {
 				continue
 			}
-			if kw != "" &&
-				!strings.Contains(strings.ToLower(ch.Name), kw) &&
-				!strings.Contains(strings.ToLower(ch.GroupName), kw) {
-				continue
+			if kw != "" {
+				hit := strings.Contains(strings.ToLower(ch.Name), kw) ||
+					strings.Contains(strings.ToLower(ch.GroupName), kw)
+				if !hit {
+					continue
+				}
 			}
 			matched = append(matched, ch)
 		}
@@ -216,15 +91,14 @@ func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSiz
 	if start > total {
 		start = total
 	}
-	end := start + pageSize
-	if end > total {
-		end = total
-	}
+	end := min(start+pageSize, total)
 
 	pageItems := make([]model.LiveChannelVO, end-start)
 	copy(pageItems, matched[start:end])
 	for i := range pageItems {
-		pageItems[i].Logo = mediaproxy.WrapMediaURL(pageItems[i].Logo)
+		if !strings.HasPrefix(pageItems[i].Logo, "/api/live/logo/") {
+			pageItems[i].Logo = mediaproxy.WrapMediaURL(pageItems[i].Logo)
+		}
 	}
 
 	groups := payload.Groups
@@ -243,98 +117,185 @@ func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSiz
 	}, nil
 }
 
-func buildPublicChannelsFromDB() (model.LiveChannelsPayload, error) {
+func resolveChannelMergeKey(tvgName, normName, name string) string {
+	if key := NormalizeChannelName(tvgName); key != "" {
+		return key
+	}
+	if key := strings.TrimSpace(normName); key != "" {
+		return key
+	}
+	if key := NormalizeChannelName(name); key != "" {
+		return key
+	}
+	return name
+}
+
+// BackfillChannelMergeKeys 按主键游标分批为存量缺少 merge_key 的直播频道回填归并键（幂等、防 N+1）
+func BackfillChannelMergeKeys(gdb *gorm.DB) error {
+	if gdb == nil {
+		return nil
+	}
+	const batchSize = 500
+	var lastID uint
+	for {
+		var rows []struct {
+			ID       uint
+			TvgName  string
+			NormName string
+			Name     string
+		}
+		if err := gdb.Model(&model.LiveChannel{}).
+			Select("id, tvg_name, norm_name, name").
+			Where("id > ? AND merge_key = ''", lastID).
+			Order("id asc").
+			Limit(batchSize).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		lastID = rows[len(rows)-1].ID
+
+		var sqlCase strings.Builder
+		sqlCase.WriteString("CASE id")
+		args := make([]any, 0, len(rows)*2)
+		ids := make([]uint, 0, len(rows))
+		for _, r := range rows {
+			mk := truncateRunes(resolveChannelMergeKey(r.TvgName, r.NormName, r.Name), 128)
+			sqlCase.WriteString(" WHEN ? THEN ?")
+			args = append(args, r.ID, mk)
+			ids = append(ids, r.ID)
+		}
+		sqlCase.WriteString(" END")
+
+		liveWriteMu.Lock()
+		txErr := gdb.Model(&model.LiveChannel{}).
+			Where("id IN ? AND merge_key = ''", ids).
+			Update("merge_key", gorm.Expr(sqlCase.String(), args...)).Error
+		liveWriteMu.Unlock()
+		if txErr != nil {
+			return txErr
+		}
+		if len(rows) < batchSize {
+			return nil
+		}
+	}
+}
+
+func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, error) {
 	empty := model.LiveChannelsPayload{
 		Groups:   []model.LiveGroupVO{},
 		Channels: []model.LiveChannelVO{},
 	}
-	var sources []model.LiveSource
-	if err := db.Mdb.Where("enabled = ?", true).Order("sort asc, id asc").Find(&sources).Error; err != nil {
-		if isMissingLiveTableErr(err) {
-			return empty, nil
-		}
+
+	src, err := findManagedIPTVApiSource()
+	if err != nil {
 		return empty, err
 	}
-	if len(sources) == 0 {
+	if src == nil || !src.Enabled {
+		resetProxiedLogosIfVersion(verBefore, make(map[string]logoProxyEntry))
 		return empty, nil
 	}
 
-	// 按源配置的优先级逐源读取并归并同名频道
 	channelIdxByKey := make(map[string]int, 128)
 	streamSeen := make(map[string]map[string]struct{}, 128)
 	channels := make([]model.LiveChannelVO, 0, 128)
-	groupCount := make(map[string]int)
-	groupOrder := make([]string, 0, 16)
+	nextLogoMap := make(map[string]logoProxyEntry)
 
-	for _, src := range sources {
-		var rows []model.LiveChannel
-		if err := db.Mdb.
-			Select("group_name, name, norm_name, logo, tvg_id, stream_url").
-			Where("source_id = ? AND enabled = ?", src.ID, true).
-			Order("sort asc, id asc").
-			Find(&rows).Error; err != nil {
-			if isMissingLiveTableErr(err) {
-				return empty, nil
-			}
-			return empty, err
-		}
-
-		for _, ch := range rows {
-			norm := ch.NormName
-			if norm == "" {
-				norm = NormalizeChannelName(ch.Name)
-			}
-			if norm == "" {
-				norm = ch.Name
-			}
-			group := strings.TrimSpace(ch.GroupName)
-			if group == "" {
-				group = defaultLiveGroup
-			}
-
-			// 同归并键跨分组归入首次出现分组，避免同一卫视在不同源分入不同组被拆散
-			key := norm
-			idx, exists := channelIdxByKey[key]
-			if !exists {
-				idx = len(channels)
-				channelIdxByKey[key] = idx
-				streamSeen[key] = make(map[string]struct{}, 2)
-				channels = append(channels, model.LiveChannelVO{
-					Key:       key,
-					GroupName: group,
-					Name:      ch.Name,
-					Logo:      strings.TrimSpace(ch.Logo),
-					TvgID:     ch.TvgID,
-					Streams:   []model.LiveStreamVO{},
-				})
-				if _, seenGroup := groupCount[group]; !seenGroup {
-					groupOrder = append(groupOrder, group)
-				}
-				groupCount[group]++
-			} else {
-				if channels[idx].Logo == "" && ch.Logo != "" {
-					channels[idx].Logo = strings.TrimSpace(ch.Logo)
-				}
-				if channels[idx].TvgID == "" && ch.TvgID != "" {
-					channels[idx].TvgID = ch.TvgID
-				}
-			}
-
-			if _, dupURL := streamSeen[key][ch.StreamURL]; dupURL {
-				continue
-			}
-			streamSeen[key][ch.StreamURL] = struct{}{}
-			channels[idx].Streams = append(channels[idx].Streams, model.LiveStreamVO{
-				SourceID:   src.ID,
-				SourceName: src.Name,
-				URL:        ch.StreamURL,
-				IsM3u8:     IsLikelyM3U8(ch.StreamURL),
-			})
-		}
+	var rows []model.LiveChannel
+	if err := db.Mdb.
+		Select("group_name, name, norm_name, logo, tvg_id, tvg_name, stream_url").
+		Where("source_id = ? AND enabled = ?", src.ID, true).
+		Order("sort asc, id asc").
+		Find(&rows).Error; err != nil {
+		return empty, err
 	}
 
+	for _, ch := range rows {
+		group := normalizeGroupName(ch.GroupName)
+		// 优先按规范化 tvg-name 归并，避免同频道因显示名带不同后缀被拆成多个单线频道
+		key := resolveChannelMergeKey(ch.TvgName, ch.NormName, ch.Name)
+
+		logoVal := strings.TrimSpace(ch.Logo)
+		// 跨源内网台标禁止继承 allowPrivateNet；公网 HTTP 台标走公网安全拨号反代解决混合内容
+		if allowLogoPrivate, needProxy := resolveLogoProxyPolicy(src.URI, logoVal, src.AllowPrivateNet); needProxy {
+			h := computeLogoHash(logoVal)
+			if _, exists := nextLogoMap[h]; exists || len(nextLogoMap) < maxLogoEntries {
+				nextLogoMap[h] = logoProxyEntry{
+					targetURL:    logoVal,
+					allowPrivate: allowLogoPrivate,
+					token:        tokenForSameOrigin(src.URI, logoVal, src.AuthToken),
+				}
+				logoVal = "/api/live/logo/" + h
+			}
+		}
+
+		idx, exists := channelIdxByKey[key]
+		if !exists {
+			idx = len(channels)
+			channelIdxByKey[key] = idx
+			streamSeen[key] = make(map[string]struct{}, 2)
+			channels = append(channels, model.LiveChannelVO{
+				Key:       key,
+				GroupName: group,
+				Name:      ch.Name,
+				Logo:      logoVal,
+				TvgID:     ch.TvgID,
+				TvgName:   ch.TvgName,
+				Streams:   []model.LiveStreamVO{},
+			})
+		} else {
+			if channels[idx].Logo == "" && logoVal != "" {
+				channels[idx].Logo = logoVal
+			}
+			if channels[idx].TvgID == "" && ch.TvgID != "" {
+				channels[idx].TvgID = ch.TvgID
+			}
+			if channels[idx].TvgName == "" && ch.TvgName != "" {
+				channels[idx].TvgName = ch.TvgName
+			}
+		}
+
+		if _, dupURL := streamSeen[key][ch.StreamURL]; dupURL {
+			continue
+		}
+		streamSeen[key][ch.StreamURL] = struct{}{}
+		channels[idx].Streams = append(channels[idx].Streams, model.LiveStreamVO{
+			SourceID:   src.ID,
+			SourceName: src.Name,
+			URL:        ch.StreamURL,
+			IsM3u8:     IsLikelyM3U8(ch.StreamURL),
+		})
+	}
+
+	resetProxiedLogosIfVersion(verBefore, nextLogoMap)
 	if len(channels) == 0 {
 		return empty, nil
+	}
+
+	groupCount := make(map[string]int)
+	groupOrder := make([]string, 0, 16)
+	for i := range channels {
+		ch := &channels[i]
+		if _, seen := groupCount[ch.GroupName]; !seen {
+			groupOrder = append(groupOrder, ch.GroupName)
+		}
+		groupCount[ch.GroupName]++
+	}
+
+	// “其他”分组固定沉底排在末尾，其余分组保持上游顺序
+	if len(groupOrder) > 1 {
+		sort.SliceStable(groupOrder, func(i, j int) bool {
+			return groupOrder[i] != defaultLiveGroup && groupOrder[j] == defaultLiveGroup
+		})
+		groupRank := make(map[string]int, len(groupOrder))
+		for i, name := range groupOrder {
+			groupRank[name] = i
+		}
+		sort.SliceStable(channels, func(i, j int) bool {
+			return groupRank[channels[i].GroupName] < groupRank[channels[j].GroupName]
+		})
 	}
 
 	groups := make([]model.LiveGroupVO, 0, len(groupOrder))
@@ -356,95 +317,18 @@ func (s *LiveService) HasEnabledChannels() bool {
 	if db.Mdb == nil {
 		return false
 	}
-	if snap, ok := loadLiveMemCache(); ok {
+	if snap, ok := liveChannelsCache.getMem(); ok {
 		return len(snap.Channels) > 0
 	}
-	var sourceIDs []uint
-	if err := db.Mdb.Model(&model.LiveSource{}).Where("enabled = ?", true).Pluck("id", &sourceIDs).Error; err != nil {
-		return false
-	}
-	if len(sourceIDs) == 0 {
+	src, err := findManagedIPTVApiSource()
+	if err != nil || src == nil || !src.Enabled {
 		return false
 	}
 	var chID uint
-	err := db.Mdb.Model(&model.LiveChannel{}).
+	err = db.Mdb.Model(&model.LiveChannel{}).
 		Select("id").
-		Where("source_id IN ? AND enabled = ?", sourceIDs, true).
+		Where("source_id = ? AND enabled = ?", src.ID, true).
 		Limit(1).
 		Scan(&chID).Error
 	return err == nil && chID > 0
-}
-
-// WriteProvideLiveText 流式输出供 TVBox 或播放器订阅的直播列表文本
-func (s *LiveService) WriteProvideLiveText(w io.Writer, format string) error {
-	payload, err := s.GetPublicChannels()
-	if err != nil {
-		return err
-	}
-	return writeProvideLivePayload(w, payload, format)
-}
-
-var (
-	lineBreakReplacer = strings.NewReplacer("\r", " ", "\n", " ")
-	txtFieldReplacer  = strings.NewReplacer("\r", " ", "\n", " ", ",", "，")
-)
-
-func writeProvideLivePayload(w io.Writer, payload model.LiveChannelsPayload, format string) error {
-	if strings.EqualFold(strings.TrimSpace(format), model.LiveSourceKindM3U) {
-		if _, err := io.WriteString(w, "#EXTM3U\n"); err != nil {
-			return err
-		}
-		for _, ch := range payload.Channels {
-			displayName := strings.TrimSpace(lineBreakReplacer.Replace(ch.Name))
-			wrappedLogo := mediaproxy.WrapMediaURL(ch.Logo)
-			for _, st := range ch.Streams {
-				if _, err := fmt.Fprintf(
-					w,
-					"#EXTINF:-1 tvg-id=%q tvg-name=%q tvg-logo=%q group-title=%q,%s\n%s\n",
-					strings.TrimSpace(lineBreakReplacer.Replace(ch.TvgID)),
-					displayName,
-					wrappedLogo,
-					strings.TrimSpace(lineBreakReplacer.Replace(ch.GroupName)),
-					displayName,
-					st.URL,
-				); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-
-	channelsByGroup := make(map[string][]model.LiveChannelVO, len(payload.Groups))
-	for _, ch := range payload.Channels {
-		channelsByGroup[ch.GroupName] = append(channelsByGroup[ch.GroupName], ch)
-	}
-	for i, grp := range payload.Groups {
-		if i > 0 {
-			if _, err := io.WriteString(w, "\n"); err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprintf(w, "%s,#genre#\n", strings.TrimSpace(txtFieldReplacer.Replace(grp.Name))); err != nil {
-			return err
-		}
-		for _, ch := range channelsByGroup[grp.Name] {
-			safeName := strings.TrimSpace(txtFieldReplacer.Replace(ch.Name))
-			for _, st := range ch.Streams {
-				if _, err := fmt.Fprintf(w, "%s,%s\n", safeName, st.URL); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// BuildProvideLiveText 生成供 TVBox 或播放器订阅的直播列表文本
-func (s *LiveService) BuildProvideLiveText(format string) (string, error) {
-	var b strings.Builder
-	if err := s.WriteProvideLiveText(&b, format); err != nil {
-		return "", err
-	}
-	return b.String(), nil
 }

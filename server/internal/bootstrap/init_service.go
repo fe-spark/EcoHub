@@ -14,6 +14,7 @@ import (
 	filmrepo "server/internal/film"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/syslog"
+	"server/internal/live"
 	"server/internal/model"
 	"server/internal/notify"
 	"server/internal/repobase"
@@ -89,6 +90,7 @@ func (s *InitService) seedRuntimeDefaults(seedSources, runBootSpiderInit bool) e
 
 	taxonomy.InitMappingEngine()
 	catalog.InitMainCategories()
+	collect.RegisterLiveSyncHandler(live.LiveSvc.RunScheduledSync)
 
 	if err := s.SiteWebConfigInit(); err != nil {
 		return err
@@ -244,7 +246,13 @@ func (s *InitService) SpiderInit() error {
 	utils.GoSafe("启动补全缺失来源分类", func() {
 		collect.SpiderSvc.SyncMissingSourceCategories()
 	})
-	return s.CollectCrontabInit()
+	if err := s.CollectCrontabInit(); err != nil {
+		return err
+	}
+	utils.GoSafe("启动预热直播EPG", func() {
+		live.LiveSvc.WarmupEpgOnStartup()
+	})
+	return nil
 }
 
 func (s *InitService) CollectCrontabInit() error {
@@ -305,6 +313,8 @@ func (s *InitService) registerTask(task model.FilmCollectTask) error {
 		cid, err = collect.AddLogCleanCron(task.Id, task.Spec)
 	case model.TaskModelCollectClean:
 		cid, err = collect.AddCollectRecordCleanCron(task.Id, task.Spec)
+	case model.TaskModelLiveSync:
+		cid, err = collect.AddLiveSyncCron(task.Id, task.Spec)
 	default:
 		return nil
 	}
@@ -336,5 +346,10 @@ func defaultFilmTasks() []model.FilmCollectTask {
 		Model: model.TaskModelCollectClean, State: true, Remark: "定期清理超过 30 天的采集运行记录与快照",
 	}
 
-	return []model.FilmCollectTask{task, orphanTask, logCleanTask, collectCleanTask}
+	liveSyncTask := model.FilmCollectTask{
+		Id: model.TaskIDLiveSync, Time: 0, Spec: "0 0 */6 * * *",
+		Model: model.TaskModelLiveSync, State: true, Remark: "同步直播频道与节目单",
+	}
+
+	return []model.FilmCollectTask{task, orphanTask, logCleanTask, collectCleanTask, liveSyncTask}
 }

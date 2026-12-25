@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"server/internal/collect"
+	"server/internal/live"
 	"server/internal/model"
 )
 
@@ -21,10 +22,14 @@ func (s *CronService) GetFilmCrontab() ([]model.CronTaskVo, error) {
 	}
 
 	for _, t := range tl {
+		var disabledReason string
+		if t.Model == model.TaskModelLiveSync && !live.LiveSvc.IsIPTVApiEnabled() {
+			disabledReason = "未启用 IPTV-API"
+		}
 		e := collect.GetEntryByTaskId(t.Id)
 		var preV, nextV string
-		// 只有任务开启时，Next 才有意义
-		if t.State && !e.Next.IsZero() {
+		// 只有任务开启且未被业务锁定时，Next 才有意义
+		if t.State && disabledReason == "" && !e.Next.IsZero() {
 			nextV = e.Next.In(time.Local).Format(time.DateTime)
 		}
 		// 上次执行时间是任务真正开工的时间。入队、让行和跳过不算。
@@ -37,6 +42,7 @@ func (s *CronService) GetFilmCrontab() ([]model.CronTaskVo, error) {
 			Next:            nextV,
 			Running:         collect.IsCronTaskRunning(t.Id),
 			Queued:          collect.IsCronTaskQueued(t.Id),
+			DisabledReason:  disabledReason,
 		}
 
 		l = append(l, taskVo)
@@ -94,5 +100,10 @@ func (s *CronService) UpdateFilmCron(t model.FilmCollectTask) error {
 
 // RunFilmCronTaskOnce 立即手动执行一次定时任务。返回给用户的提示：已触发，或维护任务已排队。
 func (s *CronService) RunFilmCronTaskOnce(id string) (string, error) {
+	if ft, err := collect.GetFilmTaskById(id); err == nil {
+		if ft.Model == model.TaskModelLiveSync && !live.LiveSvc.IsIPTVApiEnabled() {
+			return "", fmt.Errorf("未启用 IPTV-API")
+		}
+	}
 	return collect.RunTaskOnceWithStatus(id)
 }

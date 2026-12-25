@@ -1,19 +1,28 @@
 package live
 
 import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"server/internal/config"
 	"server/internal/infra/db"
-	"server/internal/mediaproxy"
 	"server/internal/model"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -42,8 +51,12 @@ func setupLiveTestEnv(t *testing.T) {
 	}
 	prevMdb := db.Mdb
 	db.Mdb = gdb
+	DropLiveCache()
+	DropEpgCache()
 
 	t.Cleanup(func() {
+		DropLiveCache()
+		DropEpgCache()
 		db.Rdb = prevRdb
 		db.Mdb = prevMdb
 		_ = rdb.Close()
@@ -67,430 +80,1327 @@ func TestNormalizeChannelName(t *testing.T) {
 	}
 }
 
-func TestParsePlaylist_M3UAndTXT(t *testing.T) {
-	m3uRaw := `#EXTM3U
-#EXTINF:-1 tvg-id="CCTV1" tvg-name="CCTV-1" tvg-logo="https://img.example/cctv1.png" group-title="央视频道",CCTV-1 综合
-https://stream.example/cctv1/index.m3u8
-#EXTINF:-1 group-title="卫视频道",湖南卫视 HD
-http://stream.example/hunan/live.m3u8
-#EXTINF:-1 group-title="非法",非法协议
+func TestParsePlaylist_M3UAndPlaceholderGroup(t *testing.T) {
+	raw := `#EXTM3U x-tvg-url="https://epg.example/a.xml, https://epg.example/b.xml.gz"
+#EXTINF:-1 tvg-id="cctv1" tvg-name="CCTV-1" tvg-logo="https://img.example/1.png" group-title="Undefined",CCTV1 综合
+https://stream.example/cctv1.m3u8
+#EXTINF:-1 group-title="央视",CCTV2
 javascript:alert(1)
 `
-	m3uItems := ParsePlaylist(m3uRaw, model.LiveSourceKindM3U)
-	if len(m3uItems) != 2 {
-		t.Fatalf("expected 2 valid M3U items, got %d", len(m3uItems))
+	pl := ParsePlaylistEx(raw, model.LiveSourceKindM3U)
+	if len(pl.EpgURLs) != 2 {
+		t.Fatalf("unexpected EpgURLs: %+v", pl.EpgURLs)
 	}
-	if m3uItems[0].GroupName != "央视频道" || m3uItems[0].TvgID != "CCTV1" || m3uItems[0].Logo != "https://img.example/cctv1.png" {
-		t.Fatalf("unexpected first M3U item: %+v", m3uItems[0])
-	}
-	if m3uItems[1].NormName != "湖南卫视" {
-		t.Fatalf("expected normalized name 湖南卫视, got %q", m3uItems[1].NormName)
-	}
-
-	txtRaw := `卫视频道,#genre#
-湖南卫视,https://a.example/hn.m3u8#https://b.example/hn.m3u8$备用
-浙江卫视,https://a.example/zj.m3u8
-`
-	txtItems := ParsePlaylist(txtRaw, model.LiveSourceKindTXT)
-	if len(txtItems) != 3 {
-		t.Fatalf("expected 3 TXT items, got %d", len(txtItems))
-	}
-	if txtItems[0].GroupName != "卫视频道" || txtItems[1].StreamURL != "https://b.example/hn.m3u8" {
-		t.Fatalf("unexpected TXT items: %+v", txtItems)
+	if len(pl.Channels) != 1 || pl.Channels[0].GroupName != defaultLiveGroup || pl.Channels[0].TvgName != "CCTV-1" {
+		t.Fatalf("unexpected parsed channels: %+v", pl.Channels)
 	}
 }
 
-func TestLiveService_SaveAggregateAndProvide(t *testing.T) {
+func TestIPTVApi_LifecycleEPGLogoAndBackup(t *testing.T) {
 	setupLiveTestEnv(t)
 
-	// 1. 手动源（源 A）
-	srcA, warnA, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "备用手动源",
-		Kind:    model.LiveSourceKindManual,
-		Content: "卫视频道,#genre#\n湖南卫视,https://manual.example/hn.m3u8\n东方卫视,https://manual.example/df.m3u8",
-		Enabled: true,
-		Sort:    10,
+	now := time.Now().In(epgLocSH)
+	curStart := now.Add(-15 * time.Minute).Format(epgTimeLayout)
+	curEnd := now.Add(45 * time.Minute).Format(epgTimeLayout)
+	xmltv := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="ch1"><display-name>CCTV-1</display-name></channel>
+  <programme start="%s" stop="%s" channel="ch1"><title>新闻联播</title></programme>
+</tv>`, curStart, curEnd)
+	var gzBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzBuf)
+	_, _ = gz.Write([]byte(xmltv))
+	_ = gz.Close()
+
+	var srvURL string
+	var seenAuth string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/m3u", func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("Authorization")
+		fmt.Fprintf(w, "#EXTM3U x-tvg-url=\"%s/epg.xml.gz\"\n", srvURL)
+		fmt.Fprintf(w, "#EXTINF:-1 group-title=\"Undefined\",未分类频道\n%s/live/other.m3u8\n", srvURL)
+		fmt.Fprintf(w, "#EXTINF:-1 tvg-id=\"ch1\" tvg-name=\"CCTV-1\" tvg-logo=\"%s/logo.png\" group-title=\"央视\",CCTV1\n%s/live/cctv1.m3u8\n", srvURL, srvURL)
 	})
-	if err != nil || warnA != "" {
-		t.Fatalf("SaveSource manual failed: err=%v warn=%s", err, warnA)
+	mux.HandleFunc("/epg.xml.gz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		_, _ = w.Write(gzBuf.Bytes())
+	})
+	mux.HandleFunc("/logo.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	srvURL = srv.URL
+
+	// 1. 连通性测试
+	testRes, err := LiveSvc.TestIPTVApi(model.LiveIPTVApiConfig{
+		BaseURL:         srv.URL,
+		ListPath:        "/m3u",
+		EpgPath:         "/epg.xml.gz",
+		AuthToken:       "api-tok",
+		AllowPrivateNet: true,
+	})
+	if err != nil || testRes.ChannelCount != 2 || !testRes.EpgAvailable {
+		t.Fatalf("unexpected TestIPTVApi: res=%+v err=%v", testRes, err)
 	}
-	if srcA.ChannelCount != 2 {
-		t.Fatalf("expected 2 channels, got %d", srcA.ChannelCount)
-	}
-	if _, manualSyncErr := LiveSvc.SyncSource(srcA.ID); manualSyncErr == nil {
-		t.Fatalf("expected manual source SyncSource to be rejected")
+	if seenAuth != "Bearer api-tok" {
+		t.Fatalf("expected Bearer token, got %q", seenAuth)
 	}
 
-	// 非 http/https 协议阻断测试
-	if _, _, badErr := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "非法协议测试",
-		Kind:    model.LiveSourceKindM3U,
-		URI:     "ftp://example.com/live.m3u",
-		Enabled: true,
-	}); badErr == nil {
-		t.Fatalf("expected non-http URI to be rejected")
+	// 2. 保存并启用，同步频道 + EPG + “其他”分组排末尾
+	saved, warn, didSync, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled:         true,
+		BaseURL:         srv.URL,
+		ListPath:        "/m3u",
+		EpgPath:         "/epg.xml.gz",
+		AuthToken:       "api-tok",
+		AllowPrivateNet: true,
+	})
+	if err != nil || warn != "" || !didSync || !saved.Enabled || !saved.AuthTokenConfigured || saved.ChannelCount != 2 || saved.EpgCount != 1 {
+		t.Fatalf("unexpected SaveIPTVApiConfig: saved=%+v didSync=%v warn=%q err=%v", saved, didSync, warn, err)
+	}
+	// 无有效改动再次保存时，不重复触发主动同步
+	_, warn, didSyncAgain, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled:         true,
+		BaseURL:         srv.URL,
+		ListPath:        "/m3u",
+		EpgPath:         "/epg.xml.gz",
+		AllowPrivateNet: true,
+	})
+	if err != nil || warn != "" || didSyncAgain {
+		t.Fatalf("expected no sync when saving unchanged enabled config: didSync=%v warn=%q err=%v", didSyncAgain, warn, err)
 	}
 
-	// 全局代理未开启时禁止开启出站代理
-	if _, _, proxyErr := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:     "未开全局代理测试",
-		Kind:     model.LiveSourceKindM3U,
-		URI:      "https://example.com/live.m3u",
-		UseProxy: true,
-		Enabled:  true,
-	}); proxyErr == nil {
-		t.Fatalf("expected error when UseProxy=true without global proxy enabled")
+	if !LiveSvc.IsIPTVApiEnabled() {
+		t.Fatalf("expected IsIPTVApiEnabled=true after enable")
+	}
+	pub, err := LiveSvc.GetPublicChannels()
+	if err != nil || len(pub.Groups) != 2 || pub.Groups[0].Name != "央视" || pub.Groups[1].Name != defaultLiveGroup {
+		t.Fatalf("expected 央视 then %s, got err=%v groups=%+v", defaultLiveGroup, err, pub.Groups)
+	}
+	if pub.Channels[0].Name != "CCTV1" || !strings.HasPrefix(pub.Channels[0].Logo, "/api/live/logo/") {
+		t.Fatalf("expected CCTV1 with proxied logo first, got %+v", pub.Channels[0])
+	}
+	if nowMap := LiveSvc.GetEpgNow([]string{pub.Channels[0].Key}); nowMap[pub.Channels[0].Key].Current == nil {
+		t.Fatalf("expected current EPG for CCTV1, got %+v", nowMap)
+	}
+	var m3uBuf, txtBuf bytes.Buffer
+	if err := writeProvideLivePayload(&m3uBuf, pub, "m3u", "https://hub.example", "https://hub.example/api/provide/live/epg.xml", "k1"); err != nil {
+		t.Fatalf("writeProvideLivePayload m3u: %v", err)
+	}
+	if err := writeProvideLivePayload(&txtBuf, pub, "txt", "", "", ""); err != nil {
+		t.Fatalf("writeProvideLivePayload txt: %v", err)
 	}
 
-	// 2. 远端 M3U 源（源 B，优先级更高，使用 httptest 验证真实拉取与解析）
+	// 3. 缓存与台标反代
+	if exists, err := db.Rdb.Exists(db.Cxt, config.LiveChannelsCacheKey).Result(); err != nil || exists == 0 {
+		t.Fatalf("expected redis live cache set, exists=%d err=%v", exists, err)
+	}
+	hash := strings.TrimPrefix(pub.Channels[0].Logo, "/api/live/logo/")
+	invalidateProxiedLogos()
+	if data, ct, err := LiveSvc.FetchProxiedLogo(hash); err != nil || len(data) == 0 || !strings.HasPrefix(ct, "image/") {
+		t.Fatalf("FetchProxiedLogo after invalidate failed: err=%v ct=%q len=%d", err, ct, len(data))
+	}
+
+	// 4. 备份导出（不泄露 Token）与恢复
+	exp, err := LiveSvc.ExportIPTVApiBackup()
+	if err != nil || exp.AuthToken != "" || exp.BaseURL != srv.URL {
+		t.Fatalf("unexpected ExportIPTVApiBackup: exp=%+v err=%v", exp, err)
+	}
+	if err := LiveSvc.ImportIPTVApiBackup(&exp); err != nil {
+		t.Fatalf("ImportIPTVApiBackup: %v", err)
+	}
+
+	// 5. 关闭并清除 Token 与服务地址
+	disabled, warn, didSyncDisable, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled:         false,
+		BaseURL:         "",
+		ListPath:        "/m3u",
+		ClearAuthToken:  true,
+		AllowPrivateNet: true,
+	})
+	if err != nil || warn != "" || didSyncDisable || disabled.Enabled || disabled.AuthTokenConfigured || disabled.BaseURL != "" {
+		t.Fatalf("unexpected disabled config: %+v didSync=%v warn=%q err=%v", disabled, didSyncDisable, warn, err)
+	}
+	if persisted, err := LiveSvc.GetIPTVApiConfig(); err != nil || persisted.BaseURL != "" {
+		t.Fatalf("expected persisted baseUrl cleared, got %+v err=%v", persisted, err)
+	}
+	if err := db.Mdb.Create(&model.LiveSource{Name: "legacy-ghost", Kind: model.LiveSourceKindM3U, Enabled: true}).Error; err != nil {
+		t.Fatalf("seed legacy ghost source: %v", err)
+	}
+	var ghost model.LiveSource
+	db.Mdb.Where("name = ?", "legacy-ghost").First(&ghost)
+	if err := db.Mdb.Create(&model.LiveChannel{SourceID: ghost.ID, GroupName: "幽灵", Name: "GhostTV", NormName: "GHOSTTV", StreamURL: "https://ghost.example/1.m3u8", Enabled: true}).Error; err != nil {
+		t.Fatalf("seed legacy ghost channel: %v", err)
+	}
+	DropLiveCache()
+	if LiveSvc.IsIPTVApiEnabled() || LiveSvc.HasEnabledChannels() {
+		t.Fatalf("expected IsIPTVApiEnabled=false and HasEnabledChannels=false after disable even with legacy ghost source")
+	}
+	if pubAfter, err := LiveSvc.GetPublicChannels(); err != nil || len(pubAfter.Channels) != 0 {
+		t.Fatalf("expected legacy ghost source ignored in public channels, err=%v got=%+v", err, pubAfter.Channels)
+	}
+}
+
+func TestLogoProxy_SecurityHeadersAndPenetrationGuard(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/evil.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = w.Write([]byte(`<svg onload="alert(1)"></svg>`))
+	})
+	mux.HandleFunc("/ok.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	svgHash := computeLogoHash(srv.URL + "/evil.svg")
+	okHash := computeLogoHash(srv.URL + "/ok.png")
+	resetProxiedLogosIfVersion(liveChannelsCache.version(), map[string]logoProxyEntry{
+		svgHash: {targetURL: srv.URL + "/evil.svg", allowPrivate: true},
+		okHash:  {targetURL: srv.URL + "/ok.png", allowPrivate: true},
+	})
+	if _, _, err := LiveSvc.FetchProxiedLogo(svgHash); err == nil {
+		t.Fatalf("expected svg rejected")
+	}
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/live/logo/"+okHash, nil)
+	c.Params = gin.Params{{Key: "hash", Value: okHash}}
+	LiveHd.ServeProxiedLogo(c)
+	if w.Code != http.StatusOK || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("unexpected logo response: code=%d nosniff=%q", w.Code, w.Header().Get("X-Content-Type-Options"))
+	}
+
+	// 空库未知 hash 首次穿透重建后 logoProxyLoaded 必须置 true
+	DropLiveCache()
+	if _, _, err := LiveSvc.FetchProxiedLogo("nonexistent"); err == nil {
+		t.Fatalf("expected error for unknown hash")
+	}
+	if _, _, loaded := lookupProxiedLogo("nonexistent"); !loaded {
+		t.Fatalf("expected logoProxyLoaded=true after empty rebuild")
+	}
+}
+
+func TestEpgNow_EmptyCapAndBinarySearch(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	now := time.Now().Unix()
+	byKey := make(map[string][]model.LiveEpgProgramVO, 250)
+	keys := make([]string, 0, 250)
+	for i := 0; i < 250; i++ {
+		k := fmt.Sprintf("ch-%03d", i)
+		keys = append(keys, k)
+		byKey[k] = []model.LiveEpgProgramVO{
+			{Title: "past", Start: now - 7200, End: now - 3600},
+			{Title: "now", Start: now - 600, End: now + 600},
+			{Title: "next", Start: now + 600, End: now + 3600},
+		}
+	}
+	epgIndexCache.set("", &epgIndex{UpdatedAt: now, ByKey: byKey}, 0)
+
+	if empty := LiveSvc.GetEpgNow(nil); len(empty) != 0 {
+		t.Fatalf("expected empty map for nil keys, got %d", len(empty))
+	}
+	if got := LiveSvc.GetEpgNow([]string{"ch-000"})["ch-000"]; got.Current == nil || got.Current.Title != "now" || got.Next == nil || got.Next.Title != "next" {
+		t.Fatalf("unexpected GetEpgNow result: %+v", got)
+	}
+	if capped := LiveSvc.GetEpgNow(keys); len(capped) != maxEpgNowKeys {
+		t.Fatalf("expected capped to %d keys, got %d", maxEpgNowKeys, len(capped))
+	}
+	deduped := dedupeAndSortPrograms([]model.LiveEpgProgramVO{
+		{Start: 1700000040, End: 1700001840, Title: "晚间新闻"},
+		{Start: 1700000070, End: 1700001870, Title: "晚间新闻"}, // 同一分钟差 30 秒，应去重
+		{Start: 1700001840, End: 1700002400, Title: "天气预报"},
+	})
+	if len(deduped) != 2 {
+		t.Fatalf("expected 2 deduped programs, got %d: %+v", len(deduped), deduped)
+	}
+}
+
+func TestSourceToken_SameOriginAndURLErrorRedacted(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	if got := tokenForSameOrigin("http://a.local:8080/m3u", "http://b.local:8080/epg.xml", "tok"); got != "" {
+		t.Fatalf("expected token stripped on cross-origin, got %q", got)
+	}
+	if got := tokenForSameOrigin("http://a.local:8080/m3u", "http://a.local:8080/epg.xml", "tok"); got != "tok" {
+		t.Fatalf("expected token preserved on same-origin, got %q", got)
+	}
+	_, _, err := liveGETBytes(nil, "http://127.0.0.1:1/m3u?token=leak-me-not", 500*time.Millisecond, 1024, true, "")
+	if err == nil || strings.Contains(err.Error(), "leak-me-not") {
+		t.Fatalf("expected redacted error, got %v", err)
+	}
+}
+
+func TestManageChannels_UpdateBatchAndSyncPreservesCustomized(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	m3u := strings.Join([]string{
+		"#EXTM3U",
+		`#EXTINF:-1 tvg-id="c1" group-title="央视",CCTV-1`,
+		"http://stream.local/cctv1.m3u8",
+		`#EXTINF:-1 tvg-id="c2" group-title="卫视",湖南卫视`,
+		"http://stream.local/hunan.m3u8",
+	}, "\n")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1 group-title=\"卫视频道\" tvg-logo=\"https://logo.example/hn.png\",湖南卫视 HD\nhttps://primary.example/hn.m3u8\n"))
+		_, _ = w.Write([]byte(m3u))
 	}))
 	defer srv.Close()
 
-	srcB, warnB, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "主订阅源",
-		Kind:    model.LiveSourceKindM3U,
-		URI:     srv.URL + "/live.m3u",
-		Enabled: true,
-		Sort:    1,
+	src := model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             srv.URL + "/m3u",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	if _, err := LiveSvc.syncSourceRecord(&src); err != nil {
+		t.Fatalf("initial sync: %v", err)
+	}
+
+	page, err := LiveSvc.ListManageChannels("", "", "all", 1, 20)
+	if err != nil || page.Total != 2 || len(page.Items) != 2 {
+		t.Fatalf("unexpected list: total=%d len=%d err=%v", page.Total, len(page.Items), err)
+	}
+
+	// 手动维护第 1 条（修改名称/分组/排序/停用）
+	targetID := page.Items[0].Streams[0].ID
+	updated, err := LiveSvc.UpdateManageChannel(targetID, model.LiveChannelUpdateReq{
+		Name:      "央视一套",
+		GroupName: "精选",
+		Logo:      "http://logo.local/c1.png",
+		Sort:      99,
+		Enabled:   false,
 	})
-	if err != nil || warnB != "" {
-		t.Fatalf("SaveSource remote failed: err=%v warn=%s", err, warnB)
-	}
-	if srcB.ID == 0 || srcB.ChannelCount != 1 {
-		t.Fatalf("expected synced remote source with 1 channel, got %+v", srcB)
+	if err != nil || !updated.Customized || updated.Enabled || updated.Name != "央视一套" || updated.GroupName != "精选" {
+		t.Fatalf("unexpected update: %+v err=%v", updated, err)
 	}
 
-	payload, err := LiveSvc.GetPublicChannels()
-	if err != nil {
-		t.Fatalf("GetPublicChannels: %v", err)
-	}
-	if len(payload.Channels) != 2 {
-		t.Fatalf("expected 2 merged channels (湖南卫视 + 东方卫视), got %d", len(payload.Channels))
-	}
-	if payload.Channels[0].Name != "湖南卫视 HD" || len(payload.Channels[0].Streams) != 2 {
-		t.Fatalf("expected 湖南卫视 with 2 streams, got %+v", payload.Channels[0])
-	}
-	if payload.Channels[0].Streams[0].URL != "https://primary.example/hn.m3u8" {
-		t.Fatalf("expected sort=1 source stream first, got %+v", payload.Channels[0].Streams)
-	}
-
-	// 验证 Redis 缓存已写入
-	if cached, err := db.Rdb.Get(db.Cxt, config.LiveChannelsCacheKey).Result(); err != nil || cached == "" {
-		t.Fatalf("expected live cache populated, err=%v", err)
-	}
-
-	// 验证订阅输出
-	txtOut, err := LiveSvc.BuildProvideLiveText("txt")
-	if err != nil || !strings.Contains(txtOut, "卫视频道,#genre#") || !strings.Contains(txtOut, "https://primary.example/hn.m3u8") {
-		t.Fatalf("unexpected txt output: err=%v out=%s", err, txtOut)
-	}
-	m3uOut, err := LiveSvc.BuildProvideLiveText("m3u")
-	if err != nil || !strings.Contains(m3uOut, "#EXTM3U") || !strings.Contains(m3uOut, "logo.example/hn.png") {
-		t.Fatalf("unexpected m3u output: err=%v out=%s", err, m3uOut)
-	}
-
-	// 停用源 A 后仅剩 1 个频道
-	if err := LiveSvc.SetSourceState(srcA.ID, false); err != nil {
-		t.Fatalf("SetSourceState: %v", err)
-	}
-	payloadAfterDisable, err := LiveSvc.GetPublicChannels()
-	if err != nil {
-		t.Fatalf("GetPublicChannels after disable: %v", err)
-	}
-	if len(payloadAfterDisable.Channels) != 1 || len(payloadAfterDisable.Channels[0].Streams) != 1 {
-		t.Fatalf("expected 1 channel with 1 stream after disable, got %+v", payloadAfterDisable.Channels)
-	}
-}
-
-func TestLiveService_TruncatesOverlongFieldsAndPaginates(t *testing.T) {
-	setupLiveTestEnv(t)
-
-	longGroup := strings.Repeat("分", 80)
-	longName := strings.Repeat("台", 150)
-	longTvgID := strings.Repeat("X", 150)
-	content := strings.Join([]string{
-		longGroup + ",#genre#",
-		longName + ",https://a.example/long.m3u8",
-		"CCTV1,https://a.example/cctv1.m3u8",
-		"湖南卫视,https://a.example/hn.m3u8",
+	// 再次同步，上游改了 CCTV-1 的名称和分组，但应保留手动维护字段；新增第 3 条应为未维护状态
+	m3u = strings.Join([]string{
+		"#EXTM3U",
+		`#EXTINF:-1 tvg-id="c1" group-title="央视新版",CCTV-1 HD`,
+		"http://stream.local/cctv1.m3u8",
+		`#EXTINF:-1 tvg-id="c2" group-title="卫视",湖南卫视`,
+		"http://stream.local/hunan.m3u8",
+		`#EXTINF:-1 tvg-id="c3" group-title="卫视",浙江卫视`,
+		"http://stream.local/zhejiang.m3u8",
 	}, "\n")
+	if _, err := LiveSvc.syncSourceRecord(&src); err != nil {
+		t.Fatalf("re-sync: %v", err)
+	}
 
-	src, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "长字段测试源",
-		Kind:    model.LiveSourceKindManual,
-		Content: content,
-		Enabled: true,
-		Sort:    1,
+	after, err := LiveSvc.ListManageChannels("", "", "all", 1, 20)
+	if err != nil || after.Total != 3 {
+		t.Fatalf("unexpected after re-sync: total=%d err=%v", after.Total, err)
+	}
+	var c1, c3 *model.LiveChannel
+	for i := range after.Items {
+		for j := range after.Items[i].Streams {
+			st := &after.Items[i].Streams[j]
+			switch st.StreamURL {
+			case "http://stream.local/cctv1.m3u8":
+				c1 = st
+			case "http://stream.local/zhejiang.m3u8":
+				c3 = st
+			}
+		}
+	}
+	if c1 == nil || !c1.Customized || c1.Name != "央视一套" || c1.GroupName != "精选" || c1.Sort != 99 || c1.Enabled || c1.MergeKey != "央视一套" {
+		t.Fatalf("expected customized fields and merge_key preserved on re-sync, got %+v", c1)
+	}
+	if c3 == nil || c3.Customized || !c3.Enabled || c3.Name != "浙江卫视" {
+		t.Fatalf("expected new channel synced normally, got %+v", c3)
+	}
+
+	// 恢复默认：清除 customized 并立即从上游同步还原元数据（停用状态按 enabled=false 保留，仅还原原数据）
+	affectedReset, syncWarn, err := LiveSvc.ResetChannelsCustomized(model.LiveChannelResetReq{
+		IDs: []uint{c1.ID},
 	})
-	if err != nil || warn != "" {
-		t.Fatalf("SaveSource failed: err=%v warn=%s", err, warn)
+	if err != nil || syncWarn != "" || affectedReset != 1 {
+		t.Fatalf("ResetChannelsCustomized failed: affected=%d warn=%q err=%v", affectedReset, syncWarn, err)
 	}
-	if src.ChannelCount != 3 {
-		t.Fatalf("expected 3 channels, got %d", src.ChannelCount)
-	}
-
-	var ch model.LiveChannel
-	if err := db.Mdb.Where("source_id = ?", src.ID).Order("sort asc").First(&ch).Error; err != nil {
-		t.Fatalf("query channel: %v", err)
-	}
-	if len([]rune(ch.GroupName)) != 64 || len([]rune(ch.Name)) != 128 || len([]rune(ch.NormName)) != 128 {
-		t.Fatalf("expected truncated rune lengths (64/128/128), got group=%d name=%d norm=%d",
-			len([]rune(ch.GroupName)), len([]rune(ch.Name)), len([]rune(ch.NormName)))
-	}
-
-	// 验证分页与筛选
-	page1, err := LiveSvc.GetPublicChannelsPage("", "", 1, 2)
+	afterReset, err := LiveSvc.ListManageChannels("", "", "all", 1, 20)
 	if err != nil {
-		t.Fatalf("GetPublicChannelsPage p1: %v", err)
+		t.Fatalf("list after reset: %v", err)
 	}
-	if page1.Total != 3 || page1.TotalChannels != 3 || len(page1.Channels) != 2 || !page1.HasMore {
-		t.Fatalf("unexpected page1: %+v", page1)
+	var restored *model.LiveChannel
+	for i := range afterReset.Items {
+		for j := range afterReset.Items[i].Streams {
+			if afterReset.Items[i].Streams[j].StreamURL == "http://stream.local/cctv1.m3u8" {
+				restored = &afterReset.Items[i].Streams[j]
+			}
+		}
 	}
-	page2, err := LiveSvc.GetPublicChannelsPage("", "", 2, 2)
-	if err != nil {
-		t.Fatalf("GetPublicChannelsPage p2: %v", err)
-	}
-	if len(page2.Channels) != 1 || page2.HasMore {
-		t.Fatalf("unexpected page2: %+v", page2)
-	}
-	filtered, err := LiveSvc.GetPublicChannelsPage("", "cctv", 1, 10)
-	if err != nil {
-		t.Fatalf("GetPublicChannelsPage filter: %v", err)
-	}
-	if filtered.Total != 1 || filtered.TotalChannels != 3 || filtered.Channels[0].Name != "CCTV1" {
-		t.Fatalf("unexpected filtered page: %+v", filtered)
+	if restored == nil || restored.Customized || restored.Enabled || restored.Name != "CCTV-1 HD" || restored.GroupName != "央视新版" {
+		t.Fatalf("expected c1 metadata restored to upstream default and enabled=false kept, got %+v", restored)
 	}
 
-	// 验证 M3U tvg-id 截断
-	m3uSrc, m3uWarn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "超长TvgID源",
-		Kind:    model.LiveSourceKindManual,
-		Content: fmt.Sprintf("#EXTM3U\n#EXTINF:-1 tvg-id=%q group-title=%q,%s\nhttps://a.example/m3u.m3u8\n", longTvgID, longGroup, longName),
-		Enabled: true,
-		Sort:    2,
-	})
-	if err != nil || m3uWarn != "" {
-		t.Fatalf("SaveSource m3u failed: err=%v warn=%s", err, m3uWarn)
-	}
-	var m3uCh model.LiveChannel
-	if err := db.Mdb.Where("source_id = ?", m3uSrc.ID).First(&m3uCh).Error; err != nil {
-		t.Fatalf("query m3u channel: %v", err)
-	}
-	if len([]rune(m3uCh.TvgID)) != 128 {
-		t.Fatalf("expected tvgId truncated to 128 runes, got %d", len([]rune(m3uCh.TvgID)))
-	}
-}
-
-func TestLiveService_CacheDropPreventsStaleWriteback(t *testing.T) {
-	setupLiveTestEnv(t)
-
-	src, _, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "待删源",
-		Kind:    model.LiveSourceKindManual,
-		Content: "央视频道,#genre#\nCCTV1,https://a.example/cctv1.m3u8",
-		Enabled: true,
-	})
-	if err != nil {
-		t.Fatalf("SaveSource: %v", err)
-	}
-	stalePayload, err := LiveSvc.GetPublicChannels()
-	if err != nil {
-		t.Fatalf("GetPublicChannels: %v", err)
-	}
-
-	verBefore := liveCacheVer.Load()
-	if err := LiveSvc.DeleteSource(src.ID); err != nil {
-		t.Fatalf("DeleteSource: %v", err)
-	}
-
-	// 模拟构建期跨越 DeleteSource + DropLiveCache 的写回竞态，必须被版本号拦截
-	if !storeLiveCacheIfCurrent(verBefore, stalePayload) {
-		t.Fatalf("expected stale writeback after DropLiveCache to be rejected")
-	}
-	if exists, err := db.Rdb.Exists(db.Cxt, config.LiveChannelsCacheKey).Result(); err != nil || exists != 0 {
-		t.Fatalf("expected redis cache key to stay deleted, exists=%d err=%v", exists, err)
-	}
-	if LiveSvc.HasEnabledChannels() {
-		t.Fatalf("expected HasEnabledChannels=false after deleting only source")
-	}
-}
-
-func TestLiveService_ParserEdgeCasesTXTSanitizeCursorAndMediaProxy(t *testing.T) {
-	setupLiveTestEnv(t)
-	mediaproxy.UpdateMediaProxyRuntime(model.MediaProxyConfig{Enabled: false}, "https://hub.example")
-	t.Cleanup(func() {
-		mediaproxy.InvalidateMediaProxyMemoryCache()
-	})
-
-	// 1. M3U 保留 URL 中的 $，允许频道名含逗号；TXT 支持 #GENRE# 与带空格的 , #genre#
-	parsedM3U := ParsePlaylist(
-		"#EXTM3U\n#EXTINF:-1 tvg-logo=\"https://img.example/bbc.png\" group-title=\"新闻, 资讯\",BBC, News\nhttps://cdn.example/live.m3u8?auth=a$b\n",
-		model.LiveSourceKindM3U,
-	)
-	if len(parsedM3U) != 1 || parsedM3U[0].StreamURL != "https://cdn.example/live.m3u8?auth=a$b" {
-		t.Fatalf("M3U 不应截断 URL 中的 $: %+v", parsedM3U)
-	}
-
-	parsedTXT := ParsePlaylist(
-		"央视频道, #GENRE#\nCCTV1,https://a.example/a$b/live.m3u8$高清\n",
-		model.LiveSourceKindTXT,
-	)
-	if len(parsedTXT) != 1 || parsedTXT[0].GroupName != "央视频道" || parsedTXT[0].StreamURL != "https://a.example/a$b/live.m3u8" {
-		t.Fatalf("TXT 解析 #GENRE# 或 $ 后缀异常: %+v", parsedTXT)
-	}
-
-	// 2. 写入含逗号频道名的 M3U 记录 + 超 500 条频道验证游标跨批读取不漏不重
-	var b strings.Builder
-	b.WriteString("#EXTM3U\n")
-	b.WriteString("#EXTINF:-1 tvg-logo=\"https://img.example/bbc.png\" group-title=\"新闻, 资讯\",BBC, News\n")
-	b.WriteString("https://cdn.example/live.m3u8?auth=a$b\n")
-	for i := 1; i <= 540; i++ {
-		fmt.Fprintf(&b, "#EXTINF:-1 group-title=\"测试组\",频道%d\nhttps://cdn.example/ch/%d.m3u8\n", i, i)
-	}
-
-	src, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "大批量手动源",
-		Kind:    model.LiveSourceKindManual,
-		Content: b.String(),
-		Enabled: true,
-		Sort:    1,
-	})
-	if err != nil || warn != "" {
-		t.Fatalf("SaveSource failed: err=%v warn=%s", err, warn)
-	}
-	if src.ChannelCount != 541 {
-		t.Fatalf("expected 541 channels, got %d", src.ChannelCount)
-	}
-
-	page1, err := LiveSvc.GetPublicChannelsPage("", "", 1, 10)
-	if err != nil {
-		t.Fatalf("GetPublicChannelsPage: %v", err)
-	}
-	if page1.TotalChannels != 541 {
-		t.Fatalf("expected TotalChannels=541 across cursor batches, got %d", page1.TotalChannels)
-	}
-
-	// 3. TXT 导出必须清洗分组与频道名中的逗号，避免断行/断链
-	txtOut, err := LiveSvc.BuildProvideLiveText("txt")
-	if err != nil {
-		t.Fatalf("BuildProvideLiveText txt: %v", err)
-	}
-	if !strings.Contains(txtOut, "新闻， 资讯,#genre#\nBBC， News,https://cdn.example/live.m3u8?auth=a$b\n") {
-		t.Fatalf("TXT 输出未正确替换逗号: %s", txtOut[:min(len(txtOut), 300)])
-	}
-
-	// 4. 开启媒体反代后，无需清直播缓存即可在分页与 M3U 导出中动态生效
-	mediaproxy.UpdateMediaProxyRuntime(model.MediaProxyConfig{
-		Enabled:  true,
-		Template: "https://cdn-proxy.example/img?url={url}",
-	}, "https://hub.example")
-	pageWithProxy, err := LiveSvc.GetPublicChannelsPage("", "BBC", 1, 10)
-	if err != nil || len(pageWithProxy.Channels) != 1 {
-		t.Fatalf("GetPublicChannelsPage BBC: err=%v len=%d", err, len(pageWithProxy.Channels))
-	}
-	if !strings.HasPrefix(pageWithProxy.Channels[0].Logo, "https://cdn-proxy.example/img?url=") {
-		t.Fatalf("expected dynamic wrapped logo after media proxy toggle, got %s", pageWithProxy.Channels[0].Logo)
-	}
-	m3uOut, err := LiveSvc.BuildProvideLiveText("m3u")
-	if err != nil {
-		t.Fatalf("BuildProvideLiveText m3u: %v", err)
-	}
-	if !strings.Contains(m3uOut, "https://cdn-proxy.example/img?url=") {
-		t.Fatalf("expected M3U logo to use updated media proxy")
-	}
-}
-
-func TestLiveService_SaveSourceEnabledToggle(t *testing.T) {
-	setupLiveTestEnv(t)
-
-	// 1. 新建时关闭启用开关（Enabled=false）必须保留为 false，不能被 gorm default:true 覆盖
-	createdDisabled, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name:    "新建停用源",
-		Kind:    model.LiveSourceKindManual,
-		Content: "央视频道,#genre#\nCCTV1,https://a.example/cctv1.m3u8",
+	// 批量停用“卫视”分组：不应打上 customized，且重新同步后仍保持停用
+	affected, err := LiveSvc.BatchSetChannelsEnabled(model.LiveChannelBatchEnabledReq{
+		Group:   "卫视",
 		Enabled: false,
-		Sort:    1,
 	})
-	if err != nil || warn != "" {
-		t.Fatalf("SaveSource create disabled failed: err=%v warn=%s", err, warn)
+	if err != nil || affected != 2 {
+		t.Fatalf("expected 2 affected in group, got %d err=%v", affected, err)
 	}
-	var reloaded model.LiveSource
-	if err := db.Mdb.First(&reloaded, createdDisabled.ID).Error; err != nil {
-		t.Fatalf("reload created source: %v", err)
+	if _, err := LiveSvc.syncSourceRecord(&src); err != nil {
+		t.Fatalf("sync after group disable: %v", err)
 	}
-	if reloaded.Enabled {
-		t.Fatalf("expected newly created disabled source to stay false in DB, got true")
+	afterDisableSync, err := LiveSvc.ListManageChannels("", "", "all", 1, 20)
+	if err != nil {
+		t.Fatalf("list after disable sync: %v", err)
 	}
-
-	// 2. 编辑时开启（false -> true）与再次关闭（true -> false）均须生效
-	editedEnabled, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		ID:      createdDisabled.ID,
-		Name:    "新建停用源",
-		Kind:    model.LiveSourceKindManual,
-		Content: "央视频道,#genre#\nCCTV1,https://a.example/cctv1.m3u8",
-		Enabled: true,
-		Sort:    1,
-	})
-	if err != nil || warn != "" {
-		t.Fatalf("SaveSource edit enable failed: err=%v warn=%s", err, warn)
+	for _, item := range afterDisableSync.Items {
+		if item.Customized {
+			t.Fatalf("toggle enabled should not mark customized, got %+v", item)
+		}
 	}
-	if !editedEnabled.Enabled {
-		t.Fatalf("expected edited source to be enabled")
-	}
-
-	editedDisabled, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		ID:      createdDisabled.ID,
-		Name:    "新建停用源",
-		Kind:    model.LiveSourceKindManual,
-		Content: "央视频道,#genre#\nCCTV1,https://a.example/cctv1.m3u8",
-		Enabled: false,
-		Sort:    1,
-	})
-	if err != nil || warn != "" {
-		t.Fatalf("SaveSource edit disable failed: err=%v warn=%s", err, warn)
-	}
-	if err := db.Mdb.First(&reloaded, editedDisabled.ID).Error; err != nil {
-		t.Fatalf("reload edited source: %v", err)
-	}
-	if reloaded.Enabled {
-		t.Fatalf("expected edited disabled source to stay false in DB, got true")
+	enabledList, err := LiveSvc.ListManageChannels("", "", "true", 1, 20)
+	if err != nil || enabledList.Total != 0 {
+		t.Fatalf("expected 0 enabled channels after disabling all, got %d err=%v", enabledList.Total, err)
 	}
 }
 
-func TestLiveService_HTTPSOnlyFilteringPreservesProvide(t *testing.T) {
+func TestManageChannels_DuplicateStreamURLAcrossGroups(t *testing.T) {
 	setupLiveTestEnv(t)
 
-	_, warn, err := LiveSvc.SaveSource(model.LiveSourceSaveReq{
-		Name: "混合协议源",
-		Kind: model.LiveSourceKindManual,
-		Content: strings.Join([]string{
-			"央视,#genre#",
-			"CCTV1,http://plain.example/cctv1.m3u8#https://tls.example/cctv1.m3u8",
-			"CCTV11,http://plain.example/cctv11.m3u8",
-			"地方,#genre#",
-			"北京卫视,http://plain.example/btv.m3u8",
-		}, "\n"),
-		Enabled: true,
-		Sort:    1,
-	})
-	if err != nil || warn != "" {
-		t.Fatalf("SaveSource failed: err=%v warn=%s", err, warn)
+	const dupURL = "http://stream.local/shared.m3u8"
+	m3u := strings.Join([]string{
+		"#EXTM3U",
+		`#EXTINF:-1 tvg-id="c1" group-title="央视",CCTV-1`,
+		dupURL,
+		`#EXTINF:-1 tvg-id="c1" group-title="推荐",CCTV-1 推荐`,
+		dupURL,
+	}, "\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(m3u))
+	}))
+	defer srv.Close()
+
+	src := model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             srv.URL + "/m3u",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	if _, err := LiveSvc.syncSourceRecord(&src); err != nil {
+		t.Fatalf("initial sync: %v", err)
 	}
 
-	// 不按协议过滤：保留全部 3 个频道、2 个分组及所有 http:// 与 https:// 线路
-	page, err := LiveSvc.GetPublicChannelsPage("", "", 1, 10)
+	page, err := LiveSvc.ListManageChannels("", "", "all", 1, 10)
+	if err != nil || page.Total != 2 {
+		t.Fatalf("expected 2 rows, got %d err=%v", page.Total, err)
+	}
+	var recID uint
+	for _, it := range page.Items {
+		if it.GroupName == "推荐" && len(it.Streams) > 0 {
+			recID = it.Streams[0].ID
+		}
+	}
+	if _, err := LiveSvc.UpdateManageChannel(recID, model.LiveChannelUpdateReq{
+		Name:      "CCTV-1 推荐",
+		GroupName: "推荐",
+		Sort:      1,
+		Enabled:   false,
+	}); err != nil {
+		t.Fatalf("disable 推荐 row: %v", err)
+	}
+	if _, err := LiveSvc.syncSourceRecord(&src); err != nil {
+		t.Fatalf("re-sync: %v", err)
+	}
+
+	after, err := LiveSvc.ListManageChannels("", "", "all", 1, 10)
+	if err != nil || after.Total != 2 {
+		t.Fatalf("expected 2 rows after re-sync, got %d err=%v", after.Total, err)
+	}
+	byGroup := map[string]model.LiveManageChannelGroupVO{}
+	for _, it := range after.Items {
+		byGroup[it.GroupName] = it
+	}
+	if !byGroup["央视"].Enabled || byGroup["推荐"].Enabled {
+		t.Fatalf("expected 央视 enabled and 推荐 disabled, got 央视=%v 推荐=%v", byGroup["央视"].Enabled, byGroup["推荐"].Enabled)
+	}
+}
+
+func TestLogoProxy_DisallowsPrivateWhenFlagFalse(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	if _, need := resolveLogoProxyPolicy("http://127.0.0.1:8080/m3u", "http://127.0.0.1:8080/logo.png", false); need {
+		t.Fatalf("resolveLogoProxyPolicy must return false when allowPrivateNet is false")
+	}
+	// 开启 allowPrivateNet 时，跨源内网台标同样不得放行，防止外部 M3U 注入内网 SSRF
+	if _, need := resolveLogoProxyPolicy("http://iptv-api:8080/m3u", "http://127.0.0.1:9999/secret.png", true); need {
+		t.Fatalf("cross-origin internal logo must not be proxied even when allowPrivateNet is true")
+	}
+	// 公网 HTTP 台标可反代，但 allowPrivate 必须为 false
+	if allowPriv, need := resolveLogoProxyPolicy("http://iptv-api:8080/m3u", "http://img.example.com/1.png", true); !need || allowPriv {
+		t.Fatalf("public http logo should proxy with allowPrivate=false, got allowPriv=%v need=%v", allowPriv, need)
+	}
+	// 拨号层强制拦截云元数据 IP
+	if _, err := dialPrivateExceptMetadata(context.Background(), "tcp", "169.254.169.254:80"); err == nil {
+		t.Fatalf("expected dialPrivateExceptMetadata to block metadata IP")
+	}
+
+	src := model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             "https://example.com/m3u",
+		AllowPrivateNet: false,
+		Enabled:         true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	ch := model.LiveChannel{
+		SourceID:  src.ID,
+		GroupName: "央视",
+		Name:      "CCTV1",
+		NormName:  "CCTV1",
+		Logo:      "http://127.0.0.1:9999/secret.png",
+		StreamURL: "https://example.com/live.m3u8",
+		Enabled:   true,
+	}
+	if err := db.Mdb.Create(&ch).Error; err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	pub, err := LiveSvc.GetPublicChannels()
+	if err != nil || len(pub.Channels) != 1 {
+		t.Fatalf("unexpected channels: %+v err=%v", pub.Channels, err)
+	}
+	if strings.HasPrefix(pub.Channels[0].Logo, "/api/live/logo/") {
+		t.Fatalf("internal logo must not be proxied when allowPrivateNet is false, got %q", pub.Channels[0].Logo)
+	}
+	if _, _, err := LiveSvc.FetchProxiedLogo(computeLogoHash(ch.Logo)); err == nil {
+		t.Fatalf("expected internal logo absent from proxy allowlist")
+	}
+}
+
+func TestProvideHandlers_LiveEpgXMLAndDIYP(t *testing.T) {
+	setupLiveTestEnv(t)
+	prevProxies := config.TrustedProxies
+	config.TrustedProxies = []string{"127.0.0.1"}
+	t.Cleanup(func() { config.TrustedProxies = prevProxies })
+
+	src := model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             "http://127.0.0.1:8080/m3u",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	if err := db.Mdb.Create(&model.LiveChannel{
+		SourceID:  src.ID,
+		GroupName: "央视",
+		Name:      "CCTV1",
+		NormName:  "CCTV1",
+		Logo:      "http://127.0.0.1:8080/logo.png",
+		StreamURL: "https://example.com/cctv1.m3u8",
+		Enabled:   true,
+	}).Error; err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	day := parseTargetDay("")
+	epgIndexCache.set("", &epgIndex{
+		UpdatedAt:    time.Now().Unix(),
+		SourceCount:  1,
+		ChannelCount: 1,
+		ProgramCount: 1,
+		DisplayNames: map[string]string{"CCTV1": "CCTV1"},
+		AliasToKey:   map[string]string{"cctv1": "CCTV1"},
+		ByKey: map[string][]model.LiveEpgProgramVO{
+			"CCTV1": {{Start: day.Unix() + 3600, End: day.Unix() + 7200, Title: "早间新闻"}},
+		},
+	}, 0)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/provide/live", LiveHd.HandleProvideLive)
+	r.GET("/api/provide/live/epg.xml", LiveHd.HandleProvideEpgXML)
+	r.GET("/api/provide/live/epg.xml.gz", LiveHd.HandleProvideEpgXML)
+	r.GET("/api/provide/live/epg/diyp", LiveHd.HandleProvideEpgDIYP)
+
+	// M3U + 可信反向代理头
+	req := httptest.NewRequest(http.MethodGet, "/api/provide/live?format=m3u&key=abc", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Host = "server:8080"
+	req.Header.Set("X-Forwarded-Host", "tv.example.com")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, `x-tvg-url="https://tv.example.com/api/provide/live/epg.xml?key=abc"`) {
+		t.Fatalf("unexpected m3u provide response: code=%d body=%s", w.Code, body)
+	}
+	if !strings.Contains(body, "https://tv.example.com/api/live/logo/") {
+		t.Fatalf("expected proxied logo with forwarded host, got %s", body)
+	}
+
+	// 非法 X-Forwarded-Proto 不得注入
+	badReq := httptest.NewRequest(http.MethodGet, "/api/provide/live?format=m3u", nil)
+	badReq.RemoteAddr = "127.0.0.1:12345"
+	badReq.Header.Set("X-Forwarded-Proto", "javascript")
+	badW := httptest.NewRecorder()
+	r.ServeHTTP(badW, badReq)
+	if strings.Contains(badW.Body.String(), "javascript://") {
+		t.Fatalf("invalid forwarded proto leaked into m3u: %s", badW.Body.String())
+	}
+
+	// XMLTV 明文与 gzip
+	xmlW := httptest.NewRecorder()
+	r.ServeHTTP(xmlW, httptest.NewRequest(http.MethodGet, "/api/provide/live/epg.xml", nil))
+	if xmlW.Code != http.StatusOK || !strings.Contains(xmlW.Body.String(), "早间新闻") {
+		t.Fatalf("unexpected epg.xml response: code=%d body=%s", xmlW.Code, xmlW.Body.String())
+	}
+	gzW := httptest.NewRecorder()
+	r.ServeHTTP(gzW, httptest.NewRequest(http.MethodGet, "/api/provide/live/epg.xml.gz", nil))
+	gzReader, err := gzip.NewReader(bytes.NewReader(gzW.Body.Bytes()))
 	if err != nil {
-		t.Fatalf("GetPublicChannelsPage: %v", err)
+		t.Fatalf("epg.xml.gz not valid gzip: %v", err)
 	}
-	if page.TotalChannels != 3 || len(page.Groups) != 2 || len(page.Channels[0].Streams) != 2 {
-		t.Fatalf("expected unfiltered live payload, got %+v", page)
+	rawGZ, _ := io.ReadAll(gzReader)
+	_ = gzReader.Close()
+	if gzW.Code != http.StatusOK || !strings.Contains(string(rawGZ), "早间新闻") {
+		t.Fatalf("unexpected epg.xml.gz content: code=%d body=%s", gzW.Code, string(rawGZ))
 	}
 
-	// 订阅接口同样完整保留 http:// 与 https:// 线路
-	m3uOut, err := LiveSvc.BuildProvideLiveText("m3u")
-	if err != nil || !strings.Contains(m3uOut, "http://plain.example/cctv11.m3u8") || !strings.Contains(m3uOut, "http://plain.example/btv.m3u8") {
-		t.Fatalf("expected provide M3U to retain all http streams, err=%v out=%s", err, m3uOut)
+	// DIYP JSON
+	diypW := httptest.NewRecorder()
+	r.ServeHTTP(diypW, httptest.NewRequest(http.MethodGet, "/api/provide/live/epg/diyp?ch=CCTV1&date="+day.Format("2006-01-02"), nil))
+	var diyp struct {
+		ChannelName string              `json:"channel_name"`
+		EpgData     []map[string]string `json:"epg_data"`
+	}
+	if err := json.Unmarshal(diypW.Body.Bytes(), &diyp); err != nil || len(diyp.EpgData) != 1 || diyp.EpgData[0]["title"] != "早间新闻" {
+		t.Fatalf("unexpected diyp response: err=%v body=%s", err, diypW.Body.String())
+	}
+}
+
+func TestAggregateAndManage_TvgNameMergeAndStreamCounts(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	src := model.LiveSource{
+		ManagedKey: model.LiveManagedKeyIPTVApi,
+		Name:       defaultIPTVApiName,
+		Kind:       model.LiveSourceKindM3U,
+		Enabled:    true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	rows := []model.LiveChannel{
+		{SourceID: src.ID, GroupName: "央视", Name: "CCTV-1 综合", NormName: "CCTV1综合", TvgName: "CCTV-1", StreamURL: "https://a.example/1.m3u8", Enabled: true, Sort: 0},
+		{SourceID: src.ID, GroupName: "央视", Name: "CCTV1", NormName: "CCTV1", TvgName: "CCTV-1", StreamURL: "https://b.example/1.m3u8", Enabled: true, Sort: 1},
+		{SourceID: src.ID, GroupName: "卫视", Name: "湖南卫视", NormName: "湖南卫视", StreamURL: "https://c.example/hn.m3u8", Enabled: true, Sort: 2},
+		{SourceID: src.ID, GroupName: "卫视", Name: "湖南卫视 HD", NormName: "湖南卫视", StreamURL: "https://d.example/hn.m3u8", Enabled: true, Sort: 3},
+	}
+	if err := db.Mdb.Create(&rows).Error; err != nil {
+		t.Fatalf("create channels: %v", err)
+	}
+	if err := BackfillChannelMergeKeys(db.Mdb); err != nil {
+		t.Fatalf("backfill merge_key: %v", err)
+	}
+
+	pub, err := LiveSvc.GetPublicChannels()
+	if err != nil || len(pub.Channels) != 2 {
+		t.Fatalf("expected 2 merged channels, got %d err=%v channels=%+v", len(pub.Channels), err, pub.Channels)
+	}
+	if pub.Channels[0].Key != "CCTV1" || len(pub.Channels[0].Streams) != 2 {
+		t.Fatalf("expected CCTV1 with 2 streams via tvg-name merge, got %+v", pub.Channels[0])
+	}
+	if pub.Channels[1].Key != "湖南卫视" || len(pub.Channels[1].Streams) != 2 {
+		t.Fatalf("expected 湖南卫视 with 2 streams, got %+v", pub.Channels[1])
+	}
+
+	manage, err := LiveSvc.ListManageChannels("", "", "all", 1, 10)
+	if err != nil || manage.Total != 2 || len(manage.Items) != 2 {
+		t.Fatalf("unexpected aggregated manage list: total=%d len=%d err=%v", manage.Total, len(manage.Items), err)
+	}
+	for _, it := range manage.Items {
+		if it.TotalCount != 2 || it.EnabledCount != 2 || !it.Enabled || len(it.Streams) != 2 {
+			t.Fatalf("expected 2/2 enabled streams for %s, got %+v", it.Key, it)
+		}
+	}
+
+	// 按聚合频道 mergeKeys 一键停用 CCTV1 全部线路，前台应立即不可见
+	affected, err := LiveSvc.BatchSetChannelsEnabled(model.LiveChannelBatchEnabledReq{
+		MergeKeys: []string{"CCTV1"},
+		Enabled:   false,
+	})
+	if err != nil || affected != 2 {
+		t.Fatalf("expected 2 streams disabled for CCTV1, got affected=%d err=%v", affected, err)
+	}
+	pubAfter, err := LiveSvc.GetPublicChannels()
+	if err != nil || len(pubAfter.Channels) != 1 || pubAfter.Channels[0].Key != "湖南卫视" {
+		t.Fatalf("expected CCTV1 hidden from public channels immediately, got %+v err=%v", pubAfter.Channels, err)
+	}
+}
+
+func TestLogoProxy_CacheAndSingleflightAndConcurrentSave(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		time.Sleep(30 * time.Millisecond)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
+	}))
+	defer srv.Close()
+
+	h := computeLogoHash(srv.URL + "/logo.png")
+	resetProxiedLogosIfVersion(liveChannelsCache.version(), map[string]logoProxyEntry{
+		h: {targetURL: srv.URL + "/logo.png", allowPrivate: true},
+	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if data, ct, err := LiveSvc.FetchProxiedLogo(h); err != nil || len(data) == 0 || ct != "image/png" {
+				t.Errorf("FetchProxiedLogo failed: err=%v ct=%q len=%d", err, ct, len(data))
+			}
+		}()
+	}
+	wg.Wait()
+	// 再次读取应命中缓存
+	if _, _, err := LiveSvc.FetchProxiedLogo(h); err != nil {
+		t.Fatalf("cached fetch failed: %v", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 upstream fetch via singleflight+cache, got %d", got)
+	}
+
+	// 跨源内网 EPG 地址不得被 collectEpgTargets 收入
+	if err := db.Mdb.Create(&model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             "http://iptv-api:8080/m3u",
+		EpgURL:          "http://127.0.0.1:9999/evil.xml,http://iptv-api:8080/epg.xml",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+	targets := collectEpgTargets()
+	if len(targets) != 1 || targets[0].url != "http://iptv-api:8080/epg.xml" {
+		t.Fatalf("expected only same-origin internal EPG target, got %+v", targets)
+	}
+
+	// 并发首次保存配置只能保留一条托管记录
+	db.Mdb.Where("1 = 1").Delete(&model.LiveSource{})
+	DropLiveCache()
+	var saveWg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		saveWg.Add(1)
+		go func() {
+			defer saveWg.Done()
+			_, _, _, _ = LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+				Enabled:         false,
+				BaseURL:         "http://iptv-api:8080",
+				ListPath:        "/m3u",
+				AllowPrivateNet: true,
+			})
+		}()
+	}
+	saveWg.Wait()
+	var count int64
+	if err := db.Mdb.Model(&model.LiveSource{}).Where("managed_key = ?", model.LiveManagedKeyIPTVApi).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("expected exactly 1 managed iptv_api row under concurrent saves, got count=%d err=%v", count, err)
+	}
+
+	// 锁外迟到写回 Redis 时若版本号已因 drop 推进，应自动删除旧键防止脏缓存残留
+	var cache gzipCache[string]
+	const testKey = "test:live:stale-write"
+	staleVer := cache.version()
+	cache.drop(testKey)
+	encoded := encodeGzipIfEnabled(testKey, "stale-value")
+	cache.writeRedisAndVerify(staleVer, testKey, encoded, time.Minute)
+	if exists, err := db.Rdb.Exists(db.Cxt, testKey).Result(); err != nil || exists != 0 {
+		t.Fatalf("expected stale redis write cleaned up after version bump, exists=%d err=%v", exists, err)
+	}
+}
+
+func TestRunScheduledSync_DisabledBusyAndEpgError(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	// 1. 未启用 IPTV-API：定时静默跳过，手动返回错误
+	if executed, err := LiveSvc.RunScheduledSync(false); executed || err != nil {
+		t.Fatalf("disabled scheduled sync want (false, nil), got (%v, %v)", executed, err)
+	}
+	if executed, err := LiveSvc.RunScheduledSync(true); executed || err == nil {
+		t.Fatalf("disabled manual sync want (false, err), got (%v, %v)", executed, err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/m3u", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1 group-title=\"央视\",CCTV1\nhttps://stream.example/cctv1.m3u8\n"))
+	})
+	mux.HandleFunc("/epg.xml", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "epg down", http.StatusInternalServerError)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	if err := db.Mdb.Create(&model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             srv.URL + "/m3u",
+		CustomEpgURL:    srv.URL + "/epg.xml",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+	DropLiveCache()
+
+	// 2. 与手动同步撞车：定时应跳过且不报失败告警
+	liveSyncRunning.Store(true)
+	executed, err := LiveSvc.RunScheduledSync(false)
+	liveSyncRunning.Store(false)
+	if executed || err != nil {
+		t.Fatalf("busy scheduled sync want (false, nil), got (%v, %v)", executed, err)
+	}
+
+	// 3. 频道成功但 EPG 失败：不得静默吞掉，必须返回 (true, err)
+	executed, err = LiveSvc.RunScheduledSync(false)
+	if !executed || err == nil || !strings.Contains(err.Error(), "EPG 刷新失败") {
+		t.Fatalf("epg failure scheduled sync want (true, EPG err), got (%v, %v)", executed, err)
+	}
+}
+
+func TestLiveReviewFixes_RedirectBackupLogoAndVersionGuards(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	// 1. 重定向安全：同源保留 Authorization；私网跨端口与公网->私网重定向必须拒绝；公网跨源重定向剥离 Authorization
+	var targetHit atomic.Bool
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHit.Store(true)
+		_, _ = w.Write([]byte("secret"))
+	}))
+	defer targetSrv.Close()
+
+	var sameOriginAuth string
+	var originSrv *httptest.Server
+	originSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cross":
+			http.Redirect(w, r, targetSrv.URL+"/dest", http.StatusFound)
+		case "/same":
+			http.Redirect(w, r, originSrv.URL+"/same-dest", http.StatusFound)
+		case "/same-dest":
+			sameOriginAuth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte("ok"))
+		}
+	}))
+	defer originSrv.Close()
+
+	if _, _, err := liveGETBytes(nil, originSrv.URL+"/cross", 5*time.Second, 1024, true, "secret-tok"); err == nil || targetHit.Load() {
+		t.Fatalf("expected cross-port private redirect blocked, err=%v targetHit=%v", err, targetHit.Load())
+	}
+	client := newLiveHTTPClient(5*time.Second, "", true)
+	pubOrigin := httptest.NewRequest(http.MethodGet, "https://public.example.com/m3u", nil)
+	pubToPriv := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6379/", nil)
+	if err := client.CheckRedirect(pubToPriv, []*http.Request{pubOrigin}); err == nil {
+		t.Fatalf("expected public->private redirect blocked even when allowPrivate=true")
+	}
+	pubToPub := httptest.NewRequest(http.MethodGet, "https://other.example.com/m3u", nil)
+	pubToPub.Header.Set("Authorization", "Bearer secret-tok")
+	if err := client.CheckRedirect(pubToPub, []*http.Request{pubOrigin}); err != nil {
+		t.Fatalf("expected public->public redirect allowed, got %v", err)
+	}
+	if pubToPub.Header.Get("Authorization") != "" {
+		t.Fatalf("expected Authorization stripped on cross-origin public redirect, got %q", pubToPub.Header.Get("Authorization"))
+	}
+	if _, _, err := liveGETBytes(nil, originSrv.URL+"/same", 5*time.Second, 1024, true, "secret-tok"); err != nil {
+		t.Fatalf("same-origin redirect request failed: %v", err)
+	}
+	if sameOriginAuth != "Bearer secret-tok" {
+		t.Fatalf("expected Authorization preserved on same-origin redirect, got %q", sameOriginAuth)
+	}
+
+	// 2. ImportIPTVApiBackup 导入空配置时必须停用并清空已有启用源及缓存
+	if err := db.Mdb.Create(&model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             originSrv.URL + "/m3u",
+		CustomEpgURL:    originSrv.URL + "/epg.xml",
+		AuthToken:       "old-tok",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}).Error; err != nil {
+		t.Fatalf("seed enabled source: %v", err)
+	}
+	DropLiveCache()
+	if !LiveSvc.IsIPTVApiEnabled() {
+		t.Fatalf("expected enabled before empty backup import")
+	}
+	if err := LiveSvc.ImportIPTVApiBackup(&model.LiveIPTVApiConfig{Enabled: false, BaseURL: ""}); err != nil {
+		t.Fatalf("ImportIPTVApiBackup empty failed: %v", err)
+	}
+	if LiveSvc.IsIPTVApiEnabled() {
+		t.Fatalf("expected IsIPTVApiEnabled=false after importing empty backup")
+	}
+	cfgAfter, err := LiveSvc.GetIPTVApiConfig()
+	if err != nil || cfgAfter.Enabled || cfgAfter.BaseURL != "" || cfgAfter.AuthTokenConfigured {
+		t.Fatalf("expected managed source disabled and cleared, got %+v err=%v", cfgAfter, err)
+	}
+
+	// 3. UpdateManageChannel 必须拒绝非法台标协议与畸形地址
+	var src model.LiveSource
+	if err := db.Mdb.Where("managed_key = ?", model.LiveManagedKeyIPTVApi).First(&src).Error; err != nil {
+		t.Fatalf("load source: %v", err)
+	}
+	ch := model.LiveChannel{
+		SourceID:  src.ID,
+		GroupName: "央视",
+		Name:      "CCTV1",
+		NormName:  "CCTV1",
+		MergeKey:  "CCTV1",
+		StreamURL: "https://stream.example/cctv1.m3u8",
+		Enabled:   true,
+	}
+	if err := db.Mdb.Create(&ch).Error; err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	for _, badLogo := range []string{"javascript:alert(1)", "data:image/png;base64,abc", "http://", "https://example.com/a b.png"} {
+		if _, err := LiveSvc.UpdateManageChannel(ch.ID, model.LiveChannelUpdateReq{
+			Name:      "CCTV1",
+			GroupName: "央视",
+			Logo:      badLogo,
+			Enabled:   true,
+		}); err == nil {
+			t.Fatalf("expected invalid logo %q rejected", badLogo)
+		}
+	}
+	if updated, err := LiveSvc.UpdateManageChannel(ch.ID, model.LiveChannelUpdateReq{
+		Name:      "CCTV1",
+		GroupName: "央视",
+		Logo:      "https://img.example/cctv1.png",
+		Enabled:   true,
+	}); err != nil || updated.Logo != "https://img.example/cctv1.png" {
+		t.Fatalf("expected valid logo accepted, got %+v err=%v", updated, err)
+	}
+
+	// 4. resetProxiedLogosIfVersion 在 DropLiveCache 推进版本后拒绝写回旧白名单
+	staleVer := liveChannelsCache.version()
+	DropLiveCache()
+	staleHash := computeLogoHash("http://127.0.0.1:8080/stale.png")
+	if ok := resetProxiedLogosIfVersion(staleVer, map[string]logoProxyEntry{
+		staleHash: {targetURL: "http://127.0.0.1:8080/stale.png", allowPrivate: true, token: "revoked"},
+	}); ok {
+		t.Fatalf("expected stale logo proxy write rejected after DropLiveCache")
+	}
+	if _, exists, loaded := lookupProxiedLogo(staleHash); exists || loaded {
+		t.Fatalf("expected stale logo entry not installed, exists=%v loaded=%v", exists, loaded)
+	}
+}
+
+func TestSyncSourceRecord_SkipsStaleWriteWhenConfigChanges(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	var epgHits atomic.Int32
+	fetchStarted := make(chan struct{}, 1)
+	releaseFetch := make(chan struct{})
+	var failOldFetch atomic.Bool
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/old.m3u":
+			select {
+			case fetchStarted <- struct{}{}:
+			default:
+			}
+			<-releaseFetch
+			if failOldFetch.Load() {
+				http.Error(w, "old boom", http.StatusInternalServerError)
+				return
+			}
+			fmt.Fprintf(w, "#EXTM3U x-tvg-url=\"%s/old-epg.xml\"\n#EXTINF:-1 group-title=\"旧组\",旧频道\nhttps://old.example/1.m3u8\n", srv.URL)
+		case "/old-epg.xml":
+			epgHits.Add(1)
+			_, _ = w.Write([]byte(`<tv></tv>`))
+		case "/new.m3u":
+			fmt.Fprintf(w, "#EXTM3U x-tvg-url=\"%s/new-epg.xml\"\n#EXTINF:-1 group-title=\"新组\",新频道\nhttps://new.example/1.m3u8\n", srv.URL)
+		}
+	}))
+	defer srv.Close()
+
+	src := model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             srv.URL + "/old.m3u",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	// 场景 1：旧同步拉取途中管理员保存了新地址（并发）
+	done := make(chan struct {
+		executed bool
+		err      error
+	}, 1)
+	go func() {
+		exec, err := LiveSvc.RunScheduledSync(false)
+		done <- struct {
+			executed bool
+			err      error
+		}{exec, err}
+	}()
+	<-fetchStarted
+
+	// 模拟新配置已落库并写入新频道数据
+	if err := db.Mdb.Model(&model.LiveSource{}).Where("id = ?", src.ID).Updates(map[string]any{
+		"uri":           srv.URL + "/new.m3u",
+		"epg_url":       srv.URL + "/new-epg.xml",
+		"channel_count": 1,
+		"last_error":    "",
+	}).Error; err != nil {
+		t.Fatalf("update source to new config: %v", err)
+	}
+	if err := db.Mdb.Create(&model.LiveChannel{
+		SourceID:  src.ID,
+		GroupName: "新组",
+		Name:      "新频道",
+		NormName:  "新频道",
+		MergeKey:  "新频道",
+		StreamURL: "https://new.example/1.m3u8",
+		Enabled:   true,
+	}).Error; err != nil {
+		t.Fatalf("seed new channel: %v", err)
+	}
+	close(releaseFetch)
+
+	res := <-done
+	if res.executed || res.err != nil {
+		t.Fatalf("expected stale scheduled sync skipped with (false, nil), got (%v, %v)", res.executed, res.err)
+	}
+	if epgHits.Load() != 0 {
+		t.Fatalf("expected RefreshEpg skipped for stale sync, got %d hits", epgHits.Load())
+	}
+	var gotSrc model.LiveSource
+	if err := db.Mdb.First(&gotSrc, src.ID).Error; err != nil {
+		t.Fatalf("reload source: %v", err)
+	}
+	if gotSrc.EpgURL != srv.URL+"/new-epg.xml" || gotSrc.ChannelCount != 1 {
+		t.Fatalf("expected new source metadata preserved, got %+v", gotSrc)
+	}
+	var chs []model.LiveChannel
+	if err := db.Mdb.Where("source_id = ?", src.ID).Find(&chs).Error; err != nil {
+		t.Fatalf("list channels: %v", err)
+	}
+	if len(chs) != 1 || chs[0].Name != "新频道" {
+		t.Fatalf("expected new channel preserved, got %+v", chs)
+	}
+
+	// 场景 2：旧快照拉取失败时，不得将 last_error 写到新配置上
+	failOldFetch.Store(true)
+	releaseFetch = make(chan struct{})
+	close(releaseFetch)
+	oldSnap := src // URI 仍为 old.m3u
+	_, err := LiveSvc.syncSourceRecord(&oldSnap)
+	if err == nil || errors.Is(err, errLiveSyncStale) {
+		t.Fatalf("expected fetch error from old url, got %v", err)
+	}
+	if err := db.Mdb.First(&gotSrc, src.ID).Error; err != nil {
+		t.Fatalf("reload source after failed old fetch: %v", err)
+	}
+	if gotSrc.LastError != "" {
+		t.Fatalf("expected new source last_error untouched, got %q", gotSrc.LastError)
+	}
+}
+
+func TestRefreshEpgAndSwitchSource_NoStaleCacheOrOldChannels(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	// 1. EPG 刷新期间触发 DropEpgCache 后，旧索引不得写回内存或 Redis
+	verBefore := epgIndexCache.version()
+	DropEpgCache()
+	staleIdx := &epgIndex{
+		UpdatedAt:    time.Now().Unix(),
+		SourceCount:  1,
+		ChannelCount: 1,
+		ProgramCount: 1,
+		ByKey:        map[string][]model.LiveEpgProgramVO{"CCTV1": {{Title: "过期节目", Start: 1, End: 2}}},
+	}
+	if persistEpgIndexIfVersion(verBefore, staleIdx) {
+		t.Fatalf("expected persistEpgIndexIfVersion rejected after DropEpgCache")
+	}
+	if got := loadEpgIndex(); got != nil {
+		t.Fatalf("expected no stale epg index persisted, got %+v", got)
+	}
+
+	// 2. 切换源地址（保存撞锁或导入新备份）必须立即清空旧源频道与同步状态
+	src := model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             "http://old-src.local:8080/m3u",
+		EpgURL:          "http://old-src.local:8080/epg.xml",
+		ChannelCount:    1,
+		LastSyncAt:      123456,
+		LastError:       "old err",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+	if err := db.Mdb.Create(&model.LiveChannel{
+		SourceID:  src.ID,
+		GroupName: "旧组",
+		Name:      "旧频道",
+		NormName:  "旧频道",
+		MergeKey:  "旧频道",
+		StreamURL: "http://old-src.local:8080/1.m3u8",
+		Enabled:   true,
+	}).Error; err != nil {
+		t.Fatalf("seed old channel: %v", err)
+	}
+
+	liveSyncRunning.Store(true)
+	saved, warn, didSync, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+		Enabled:         true,
+		BaseURL:         "http://new-src.local:8080",
+		ListPath:        "/m3u",
+		AllowPrivateNet: true,
+	})
+	liveSyncRunning.Store(false)
+	if err != nil || !didSync || warn == "" || saved.ChannelCount != 0 || saved.LastSyncAt != 0 {
+		t.Fatalf("expected source reset on switch even when sync busy: saved=%+v warn=%q didSync=%v err=%v", saved, warn, didSync, err)
+	}
+	var chCount int64
+	if err := db.Mdb.Model(&model.LiveChannel{}).Where("source_id = ?", src.ID).Count(&chCount).Error; err != nil || chCount != 0 {
+		t.Fatalf("expected old channels cleared after source switch, count=%d err=%v", chCount, err)
+	}
+
+	// 导入新备份同样清空旧源频道与同步状态
+	if err := db.Mdb.Create(&model.LiveChannel{
+		SourceID:  src.ID,
+		GroupName: "旧组2",
+		Name:      "旧频道2",
+		NormName:  "旧频道2",
+		MergeKey:  "旧频道2",
+		StreamURL: "http://new-src.local:8080/2.m3u8",
+		Enabled:   true,
+	}).Error; err != nil {
+		t.Fatalf("seed old channel 2: %v", err)
+	}
+	if err := db.Mdb.Model(&model.LiveSource{}).Where("id = ?", src.ID).Updates(map[string]any{
+		"epg_url":       "http://new-src.local:8080/epg.xml",
+		"channel_count": 1,
+		"last_sync_at":  654321,
+	}).Error; err != nil {
+		t.Fatalf("seed source stats: %v", err)
+	}
+	if err := LiveSvc.ImportIPTVApiBackup(&model.LiveIPTVApiConfig{
+		Enabled:         true,
+		BaseURL:         "http://backup-src.local:8080",
+		ListPath:        "/m3u",
+		AllowPrivateNet: true,
+	}); err != nil {
+		t.Fatalf("ImportIPTVApiBackup switch failed: %v", err)
+	}
+	if err := db.Mdb.Model(&model.LiveChannel{}).Where("source_id = ?", src.ID).Count(&chCount).Error; err != nil || chCount != 0 {
+		t.Fatalf("expected old channels cleared after backup import switch, count=%d err=%v", chCount, err)
+	}
+	var gotSrc model.LiveSource
+	if err := db.Mdb.First(&gotSrc, src.ID).Error; err != nil {
+		t.Fatalf("reload source: %v", err)
+	}
+	if gotSrc.EpgURL != "" || gotSrc.ChannelCount != 0 || gotSrc.LastSyncAt != 0 || gotSrc.LastError != "" {
+		t.Fatalf("expected source runtime state cleared after backup import switch, got %+v", gotSrc)
+	}
+}
+
+func TestSaveIPTVApiConfig_StaleSyncReportsFailure(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	fetchStarted := make(chan struct{}, 1)
+	releaseFetch := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/old.m3u" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case fetchStarted <- struct{}{}:
+		default:
+		}
+		<-releaseFetch
+		fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 group-title=\"旧组\",旧频道\nhttps://old.example/1.m3u8\n")
+	}))
+	defer srv.Close()
+
+	src := model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             srv.URL + "/old.m3u",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}
+	if err := db.Mdb.Create(&src).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	type saveResult struct {
+		warn    string
+		didSync bool
+		err     error
+	}
+	done := make(chan saveResult, 1)
+	go func() {
+		_, warn, didSync, err := LiveSvc.SaveIPTVApiConfig(model.LiveIPTVApiConfig{
+			Enabled:         true,
+			BaseURL:         srv.URL,
+			ListPath:        "/old.m3u",
+			AllowPrivateNet: true,
+		})
+		done <- saveResult{warn: warn, didSync: didSync, err: err}
+	}()
+	<-fetchStarted
+
+	if err := db.Mdb.Model(&model.LiveSource{}).Where("id = ?", src.ID).Update("uri", srv.URL+"/new.m3u").Error; err != nil {
+		t.Fatalf("change uri during sync: %v", err)
+	}
+	close(releaseFetch)
+
+	res := <-done
+	if res.err != nil || res.didSync || res.warn != errLiveSyncStale.Error() {
+		t.Fatalf("expected stale save to report failure, got didSync=%v warn=%q err=%v", res.didSync, res.warn, res.err)
+	}
+}
+
+func TestLiveMinimalReviewFixes(t *testing.T) {
+	setupLiveTestEnv(t)
+
+	// 1. setIfVersion 写入成功后必须递增版本，避免旧并发构建通过版本复核写回旧快照
+	var c gzipCache[string]
+	v0 := c.version()
+	if !c.setIfVersion(v0, "", "v1", time.Minute) {
+		t.Fatalf("expected setIfVersion to succeed on matching version")
+	}
+	if c.version() <= v0 {
+		t.Fatalf("expected version incremented after setIfVersion, before=%d after=%d", v0, c.version())
+	}
+
+	// 2. metadata.google.internal 始终拦截，且 isSafeProxyTargetURL 真实覆盖 DNS 解析分支
+	if !isBlockedMetadataHost("metadata.google.internal") {
+		t.Fatalf("expected metadata.google.internal blocked")
+	}
+	prevLookup := lookupLiveIPAddrs
+	defer func() { lookupLiveIPAddrs = prevLookup }()
+	lookupLiveIPAddrs = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		switch host {
+		case "mixed.example":
+			return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}, {IP: net.ParseIP("10.0.0.1")}}, nil
+		case "meta.example":
+			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
+		default:
+			return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}}, nil
+		}
+	}
+	if isSafeProxyTargetURL(context.Background(), "https://mixed.example/m3u", false) {
+		t.Fatalf("expected mixed public/private DNS rejected when allowPrivate=false")
+	}
+	if isSafeProxyTargetURL(context.Background(), "https://meta.example/m3u", true) {
+		t.Fatalf("expected metadata DNS always rejected even when allowPrivate=true")
+	}
+	if !isSafeProxyTargetURL(context.Background(), "https://ok.example/m3u", false) {
+		t.Fatalf("expected public DNS allowed")
+	}
+
+	// 2.1 looksLikeXMLTV 拒绝 HTML 200 误报，识别 XMLTV 明文与截断 gzip
+	if looksLikeXMLTV([]byte("<html><body>login</body></html>")) {
+		t.Fatalf("expected HTML page rejected by looksLikeXMLTV")
+	}
+	if !looksLikeXMLTV([]byte(`<?xml version="1.0"?><tv></tv>`)) {
+		t.Fatalf("expected XMLTV accepted by looksLikeXMLTV")
+	}
+	var sampleGz bytes.Buffer
+	sgw := gzip.NewWriter(&sampleGz)
+	_, _ = sgw.Write([]byte(`<?xml version="1.0"?><tv><channel id="1"></channel></tv>`))
+	_ = sgw.Close()
+	if !looksLikeXMLTV(sampleGz.Bytes()) {
+		t.Fatalf("expected gzipped XMLTV accepted by looksLikeXMLTV")
+	}
+
+	// 3. Redis 中的 EPG XML 缓存为 gzip 格式，且可被明文与 gzip 接口共同复用
+	day := time.Now().In(epgLocSH)
+	epgIndexCache.set(config.LiveEpgIndexCacheKey, &epgIndex{
+		UpdatedAt:    time.Now().Unix(),
+		SourceCount:  1,
+		ChannelCount: 1,
+		ProgramCount: 1,
+		DisplayNames: map[string]string{"CCTV1": "CCTV1"},
+		AliasToKey:   map[string]string{"cctv1": "CCTV1"},
+		ByKey: map[string][]model.LiveEpgProgramVO{
+			"CCTV1": {{Start: day.Unix(), End: day.Unix() + 3600, Title: "晚间新闻"}},
+		},
+	}, epgCacheTTL)
+	gzBytes, err := LiveSvc.BuildEpgXMLGzip()
+	if err != nil || len(gzBytes) < 2 || gzBytes[0] != 0x1f || gzBytes[1] != 0x8b {
+		t.Fatalf("expected gzip EPG XML bytes, len=%d err=%v", len(gzBytes), err)
+	}
+	cachedRaw, err := db.Rdb.Get(context.Background(), config.LiveEpgXMLCacheKey).Bytes()
+	if err != nil || len(cachedRaw) < 2 || cachedRaw[0] != 0x1f || cachedRaw[1] != 0x8b {
+		t.Fatalf("expected Redis EPG XML cache stored as gzip, len=%d err=%v", len(cachedRaw), err)
+	}
+	plainXML, err := LiveSvc.BuildEpgXML()
+	if err != nil || !strings.Contains(string(plainXML), "晚间新闻") {
+		t.Fatalf("expected plain EPG XML decoded from gzip cache, err=%v xml=%s", err, string(plainXML))
+	}
+
+	// 4. 存在 EPG 目标但无可用频道列表时，refreshEpgOnce 不得把已有 EPG 索引覆写为空
+	if err := db.Mdb.Create(&model.LiveSource{
+		ManagedKey:      model.LiveManagedKeyIPTVApi,
+		Name:            defaultIPTVApiName,
+		Kind:            model.LiveSourceKindM3U,
+		URI:             "https://example.test/m3u",
+		CustomEpgURL:    "https://example.test/epg.xml",
+		AllowPrivateNet: true,
+		Enabled:         true,
+	}).Error; err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+	DropLiveCache()
+	prevCount := LiveSvc.GetEpgStats().ProgramCount
+	if prevCount != 1 {
+		t.Fatalf("expected 1 program before refresh, got %d", prevCount)
+	}
+	if _, err := LiveSvc.refreshEpgOnce(); err != nil {
+		t.Fatalf("unexpected refreshEpgOnce error: %v", err)
+	}
+	if got := LiveSvc.GetEpgStats().ProgramCount; got != 1 {
+		t.Fatalf("expected existing EPG index preserved when no channels returned, got %d", got)
 	}
 }

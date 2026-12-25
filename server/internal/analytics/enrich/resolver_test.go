@@ -143,7 +143,7 @@ func TestResolveLiveChannelMetas_EnabledSourceOnlyAndCached(t *testing.T) {
 	if err := gdb.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{}); err != nil {
 		t.Fatal(err)
 	}
-	gdb.Create(&model.LiveSource{ID: 1, Name: "启用源", Kind: "m3u", Enabled: true, Sort: 2})
+	gdb.Create(&model.LiveSource{ID: 1, ManagedKey: model.LiveManagedKeyIPTVApi, Name: "启用源", Kind: "m3u", Enabled: true, Sort: 2})
 	gdb.Create(&model.LiveSource{ID: 2, Name: "停用源", Kind: "m3u", Enabled: true, Sort: 1})
 	gdb.Model(&model.LiveSource{}).Where("id = ?", 2).Update("enabled", false)
 

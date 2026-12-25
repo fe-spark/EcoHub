@@ -80,7 +80,6 @@ docker compose up -d --build web
 ```text
 web/
 ├── src/app/(public)/    # 前台
-├── src/app/api/         # Next.js 路由接口
 ├── src/app/login/       # 登录页
 ├── src/app/register/    # 注册页
 ├── src/app/manage/      # 管理后台

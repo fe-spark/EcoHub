@@ -19,6 +19,7 @@ type ConfigBackup struct {
 	Analytics    *AnalyticsConfig    `json:"analytics,omitempty"`
 	Notify       *NotifyConfig       `json:"notify,omitempty"`
 	TVBoxConfigs []TVBoxConfig       `json:"tvboxConfigs"`
+	IPTVApi      *LiveIPTVApiConfig  `json:"iptvApi,omitempty"`
 }
 
 // MappingRuleExport 映射规则导出结构（不带数据库 ID）
@@ -42,6 +43,7 @@ type ConfigBackupModules struct {
 	Analytics    bool `json:"analytics"`
 	Notify       bool `json:"notify"`
 	TVBox        bool `json:"tvbox"`
+	Live         bool `json:"live"`
 }
 
 // ConfigBackupExportRequest 配置备份导出请求
@@ -58,5 +60,5 @@ type ConfigBackupImportRequest struct {
 
 // Any 是否至少勾选一个模块
 func (m ConfigBackupModules) Any() bool {
-	return m.Site || m.FilmSources || m.Banners || m.MappingRules || m.Proxy || m.TMDB || m.Notify || m.Analytics || m.TVBox
+	return m.Site || m.FilmSources || m.Banners || m.MappingRules || m.Proxy || m.TMDB || m.Notify || m.Analytics || m.TVBox || m.Live
 }
