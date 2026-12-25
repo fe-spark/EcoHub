@@ -7,12 +7,12 @@
 
 ### v3.4.5-beta.2 更新内容
 
-- **IPTV-API 托管直播**：改为单源托管 IPTV-API 并移除旧多源管理，升级时自动重建 `live_sources` / `live_channels` 表且不保留历史直播数据。
-- **EPG 节目单**：新增 XMLTV / DIYP 节目单解析、缓存、前后台展示与每 6 小时定时同步。
-- **台标反代与订阅**：新增 `/api/live/logo/:hash` 受控台标反代，TVBox `lives` 调整为标准 M3U + DIYP EPG 格式。
-- **后台集成与权限**：弹幕配置拆出 `/manage/system/danmaku`，新增 `/manage/system/iptv-api` 与网络代理直播开关；直播、TMDB 与跨站导入预览接口收紧为仅管理员可访问，并统一写权限判定口径、跳过访客端 TMDB 配置请求。
-- **内网直连与并发修复**：统一内网/容器服务名直连及云元数据地址拦截，修复直播同步锁排空唤醒竞态与 EPG 空结果覆盖旧索引问题。
-- **MySQL 默认参数**：默认编排关闭 `performance_schema` 与 `binlog`（缓冲池与重做日志保持 `1G` / `512M`）。
+- **IPTV-API 托管**：改为单源托管并重建直播表，不保留旧直播数据。
+- **EPG 节目单**：支持 XMLTV/DIYP 解析、展示与每 6 小时同步。
+- **台标与订阅**：新增台标反代，TVBox 直播改用 M3U + DIYP。
+- **菜单与权限**：弹幕配置独立成页，直播与 TMDB 仅管理员可访问。
+- **代理与连接**：新增直播代理开关，内网服务自动直连。
+- **MySQL 参数**：默认关闭 `performance_schema` 与 `binlog`。
 
 ---
 
