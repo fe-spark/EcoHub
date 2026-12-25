@@ -1,3 +1,21 @@
+测试版 **v3.4.5-beta.2**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.2`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.2/docs/deploy.md)。
+
+### 升级说明
+
+- v3.x：将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.2` 后更新；本版会重建直播表且不保留旧直播配置与频道，升级后请在后台「服务集成 → IPTV-API」重新配置。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.2/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.5-beta.2 更新内容
+
+- **IPTV-API 托管直播**：改为单源托管 IPTV-API 并移除旧多源管理，升级时自动重建 `live_sources` / `live_channels` 表且不保留历史直播数据。
+- **EPG 节目单**：新增 XMLTV / DIYP 节目单解析、缓存、前后台展示与每 6 小时定时同步。
+- **台标反代与订阅**：新增 `/api/live/logo/:hash` 受控台标反代，TVBox `lives` 调整为标准 M3U + DIYP EPG 格式。
+- **后台集成与权限**：弹幕配置拆出 `/manage/system/danmaku`，新增 `/manage/system/iptv-api` 与网络代理直播开关；直播、TMDB 与跨站导入预览接口收紧为仅管理员可访问，并统一写权限判定口径、跳过访客端 TMDB 配置请求。
+- **内网直连与并发修复**：统一内网/容器服务名直连及云元数据地址拦截，修复直播同步锁排空唤醒竞态与 EPG 空结果覆盖旧索引问题。
+- **MySQL 默认参数**：默认编排关闭 `performance_schema` 与 `binlog`（缓冲池与重做日志保持 `1G` / `512M`）。
+
+---
+
 正式版 **v3.4.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.4`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.4/docs/deploy.md)。
 
 ### 升级说明
