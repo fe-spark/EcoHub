@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strings"
 
 	"server/internal/film/shared"
 	"server/internal/film/snapshot"
 	"server/internal/model"
+	"server/internal/repobase"
 	"server/internal/sourcecatalog"
 	"server/internal/utils"
 )
@@ -65,23 +67,27 @@ func peerSourceCategoryVisible() shared.PeerCategoryVisibleFunc {
 	}
 }
 
-func appendPeerPlayRows(mids []int64, rows []model.FilmSourcePlaylist) ([]model.FilmSourcePlaylist, error) {
+func appendPeerPlayRows(mids []int64, rows []model.FilmSourcePlaylist) ([]model.FilmSourcePlaylist, map[int64]model.FilmIndex, error) {
 	if len(mids) == 0 {
-		return rows, nil
+		return rows, nil, nil
 	}
 	films, err := ListFilmIndexBrief(mids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(films) == 0 {
-		return rows, nil
+		return rows, nil, nil
+	}
+	filmsByMid := make(map[int64]model.FilmIndex, len(films))
+	for _, f := range films {
+		filmsByMid[f.Mid] = f
 	}
 	peers, err := shared.LoadActivePeerPlaylistsWithFilter(films, peerSourceCategoryVisible())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(peers) == 0 {
-		return rows, nil
+		return rows, filmsByMid, nil
 	}
 	own := make(map[string]struct{}, len(rows))
 	for _, row := range rows {
@@ -97,7 +103,50 @@ func appendPeerPlayRows(mids []int64, rows []model.FilmSourcePlaylist) ([]model.
 			rows = append(rows, line)
 		}
 	}
-	return rows, nil
+	return rows, filmsByMid, nil
+}
+
+func resolveImportSourceNames(films map[int64]model.FilmIndex, sourcesByID map[string]model.FilmSource) map[string]string {
+	var missing bool
+	for _, f := range films {
+		impID := strings.TrimSpace(f.ImportSourceId)
+		if impID == "" {
+			continue
+		}
+		if _, ok := sourcesByID[impID]; !ok {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return nil
+	}
+	all := sourcecatalog.GetCollectSourceList()
+	names := make(map[string]string, len(all))
+	for _, s := range all {
+		id := strings.TrimSpace(s.Id)
+		if id != "" && strings.TrimSpace(s.Name) != "" {
+			names[id] = strings.TrimSpace(s.Name)
+		}
+	}
+	return names
+}
+
+func resolvePlaySiteName(film model.FilmIndex, rowSourceID, fallbackName string, sourcesByID map[string]model.FilmSource, extraNames map[string]string) string {
+	impID := strings.TrimSpace(film.ImportSourceId)
+	if impID != "" && rowSourceID == strings.TrimSpace(film.FirstSourceId) {
+		if src, ok := sourcesByID[impID]; ok && strings.TrimSpace(src.Name) != "" {
+			return strings.TrimSpace(src.Name)
+		}
+		if name := strings.TrimSpace(extraNames[impID]); name != "" {
+			return name
+		}
+		return impID
+	}
+	if strings.TrimSpace(fallbackName) != "" {
+		return strings.TrimSpace(fallbackName)
+	}
+	return rowSourceID
 }
 
 // LoadPlayAndDownloadSourcesByMid 加载并按站点权重聚合指定影片的播放与下载线路。
@@ -109,7 +158,7 @@ func LoadPlayAndDownloadSourcesByMid(mid int64) ([]model.PlayLinkVo, [][]model.M
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err = appendPeerPlayRows([]int64{mid}, rows)
+	rows, filmsByMid, err := appendPeerPlayRows([]int64{mid}, rows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -127,6 +176,7 @@ func LoadPlayAndDownloadSourcesByMid(mid int64) ([]model.PlayLinkVo, [][]model.M
 		sourcesByID[s.Id] = s
 		sourceOrderMap[s.Id] = idx
 	}
+	extraSourceNames := resolveImportSourceNames(filmsByMid, sourcesByID)
 
 	sourcePlayGroupCounts := make(map[string]int)
 	for _, r := range rows {
@@ -179,16 +229,15 @@ func LoadPlayAndDownloadSourcesByMid(mid int64) ([]model.PlayLinkVo, [][]model.M
 			continue
 		}
 		if r.LineKind == model.LineKindPlay {
-			siteName := source.Name
-			if siteName == "" {
-				siteName = r.SourceId
-			}
+			siteName := resolvePlaySiteName(filmsByMid[r.Mid], r.SourceId, source.Name, sourcesByID, extraSourceNames)
+			rawName := strings.TrimSpace(r.GroupName)
 			displayName := shared.BuildDisplaySourceName(siteName, r.GroupName, r.GroupIndex, sourcePlayGroupCounts[r.SourceId])
 			groupID := fmt.Sprintf("%s#%d", r.SourceId, r.GroupIndex)
 			playList = append(playList, model.PlayLinkVo{
 				Id:       groupID,
 				SourceId: r.SourceId,
 				Name:     displayName,
+				RawName:  rawName,
 				LinkList: links,
 			})
 		} else if r.LineKind == model.LineKindDownload {
@@ -205,6 +254,111 @@ func LoadPlayAndDownloadSourcesByMid(mid int64) ([]model.PlayLinkVo, [][]model.M
 	return playList, downloadList, nil
 }
 
+// PeerPlayLinesReq 后台编辑/新建表单实时预览聚合线路的请求参数。
+type PeerPlayLinesReq struct {
+	Mid             int64
+	SourceId        string
+	ImportSourceId  string
+	ImportSourceMid int64
+	DbId            int64
+	Name            string
+	Pid             int64
+	CName           string
+}
+
+// PreviewPeerPlayLines 按表单当前字段只读计算会命中的跨站聚合线路（不含主站与导入来源站自身）。
+func PreviewPeerPlayLines(req PeerPlayLinesReq) ([]model.PlayLinkVo, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" && req.DbId <= 0 {
+		return []model.PlayLinkVo{}, nil
+	}
+	originMid := req.Mid
+	if originMid <= 0 {
+		originMid = math.MaxInt64
+	}
+	probe := model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{
+			Mid:             originMid,
+			FirstSourceId:   strings.TrimSpace(req.SourceId),
+			ImportSourceId:  strings.TrimSpace(req.ImportSourceId),
+			ImportSourceMid: req.ImportSourceMid,
+			DbId:            req.DbId,
+		},
+		FilmIndexCategory: model.FilmIndexCategory{
+			Pid:              req.Pid,
+			OriginalCategory: strings.TrimSpace(req.CName),
+			CName:            strings.TrimSpace(req.CName),
+		},
+		FilmIndexContent: model.FilmIndexContent{
+			Name: name,
+		},
+	}
+	peers, err := shared.LoadActivePeerPlaylistsWithFilter([]model.FilmIndex{probe}, peerSourceCategoryVisible())
+	if err != nil {
+		return nil, err
+	}
+	rows := peers[originMid]
+	if len(rows) == 0 {
+		return []model.PlayLinkVo{}, nil
+	}
+
+	sources, err := sourcecatalog.GetEnabledCollectSourceList()
+	if err != nil {
+		return nil, err
+	}
+	sourcesByID := make(map[string]model.FilmSource, len(sources))
+	sourceOrderMap := make(map[string]int, len(sources))
+	for idx, s := range sources {
+		sourcesByID[s.Id] = s
+		sourceOrderMap[s.Id] = idx
+	}
+	sourcePlayGroupCounts := make(map[string]int)
+	for _, r := range rows {
+		if r.LineKind == model.LineKindPlay {
+			sourcePlayGroupCounts[r.SourceId]++
+		}
+	}
+
+	playList := make([]model.PlayLinkVo, 0, len(rows))
+	for _, r := range rows {
+		if r.LineKind != model.LineKindPlay {
+			continue
+		}
+		source, hasSource := sourcesByID[r.SourceId]
+		if !hasSource {
+			continue
+		}
+		var links []model.MovieUrlInfo
+		if err := json.Unmarshal([]byte(r.Content), &links); err != nil {
+			skipBadPlaylist(r, err)
+			continue
+		}
+		if source.DomainReplaceRules != "" {
+			if rules := utils.ParseDomainReplaceRules(source.DomainReplaceRules); len(rules) > 0 {
+				links = rewriteURLGroup(links, rules)
+			}
+		}
+		siteName := source.Name
+		if strings.TrimSpace(siteName) == "" {
+			siteName = r.SourceId
+		}
+		rawName := strings.TrimSpace(r.GroupName)
+		playList = append(playList, model.PlayLinkVo{
+			Id:       fmt.Sprintf("%s#%d", r.SourceId, r.GroupIndex),
+			SourceId: r.SourceId,
+			Name:     shared.BuildDisplaySourceName(siteName, r.GroupName, r.GroupIndex, sourcePlayGroupCounts[r.SourceId]),
+			RawName:  rawName,
+			LinkList: links,
+		})
+	}
+	sortPlayListSources(playList, sourceOrderMap)
+	primaryID := strings.TrimSpace(req.SourceId)
+	if cfg, cfgErr := repobase.GetTVBoxConfigForProvide(primaryID); cfgErr == nil {
+		shared.MarkWebPlayableFlags(playList, primaryID, cfg)
+	}
+	return playList, nil
+}
+
 // BatchGetPlayPlaylistsByMids 批量加载影片播放列表（TVBox 批量组装，无 N+1）。
 func BatchGetPlayPlaylistsByMids(mids []int64) (map[int64][]model.PlayLinkVo, map[int64]struct{}, error) {
 	result := make(map[int64][]model.PlayLinkVo, len(mids))
@@ -215,7 +369,7 @@ func BatchGetPlayPlaylistsByMids(mids []int64) (map[int64][]model.PlayLinkVo, ma
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err = appendPeerPlayRows(mids, rows)
+	rows, filmsByMid, err := appendPeerPlayRows(mids, rows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -233,6 +387,7 @@ func BatchGetPlayPlaylistsByMids(mids []int64) (map[int64][]model.PlayLinkVo, ma
 		sourcesByID[s.Id] = s
 		sourceOrderMap[s.Id] = idx
 	}
+	extraSourceNames := resolveImportSourceNames(filmsByMid, sourcesByID)
 
 	sourcePlayGroupCounts := make(map[string]int)
 	seen := make(map[int64]int)
@@ -279,10 +434,8 @@ func BatchGetPlayPlaylistsByMids(mids []int64) (map[int64][]model.PlayLinkVo, ma
 		if !hasSource {
 			continue
 		}
-		siteName := source.Name
-		if siteName == "" {
-			siteName = r.SourceId
-		}
+		siteName := resolvePlaySiteName(filmsByMid[r.Mid], r.SourceId, source.Name, sourcesByID, extraSourceNames)
+		rawName := strings.TrimSpace(r.GroupName)
 		key := fmt.Sprintf("%d#%s", r.Mid, r.SourceId)
 		displayName := shared.BuildDisplaySourceName(siteName, r.GroupName, r.GroupIndex, sourcePlayGroupCounts[key])
 		groupID := fmt.Sprintf("%s#%d", r.SourceId, r.GroupIndex)
@@ -291,6 +444,7 @@ func BatchGetPlayPlaylistsByMids(mids []int64) (map[int64][]model.PlayLinkVo, ma
 			Id:       groupID,
 			SourceId: r.SourceId,
 			Name:     displayName,
+			RawName:  rawName,
 			LinkList: links,
 		})
 	}

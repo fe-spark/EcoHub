@@ -12,7 +12,11 @@ import styles from "./index.module.less";
 
 const { TextArea } = Input;
 
-export default function FilmMetaSections() {
+export default function FilmMetaSections({
+  onMatchFieldBlur,
+}: {
+  onMatchFieldBlur?: () => void;
+}) {
   return (
     <>
       {/* 1. 演职阵容 */}
@@ -117,7 +121,7 @@ export default function FilmMetaSections() {
           </Col>
           <Col xs={24} sm={6}>
             <Form.Item label="豆瓣 ID" name="dbId" className={styles.formItemReset}>
-              <InputNumber style={{ width: "100%" }} placeholder="0" />
+              <InputNumber style={{ width: "100%" }} placeholder="0" onBlur={onMatchFieldBlur} />
             </Form.Item>
           </Col>
           <Col xs={24} sm={6}>

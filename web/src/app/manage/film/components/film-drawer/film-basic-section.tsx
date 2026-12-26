@@ -41,6 +41,7 @@ interface FilmBasicSectionProps {
   onOpenPicker: () => void;
   onCustomUpload: (options: any) => Promise<void>;
   onClassChange: (cid: any) => void;
+  onMatchFieldBlur?: () => void;
 }
 
 const { Text } = Typography;
@@ -60,6 +61,7 @@ export default function FilmBasicSection({
   onOpenPicker,
   onCustomUpload,
   onClassChange,
+  onMatchFieldBlur,
 }: FilmBasicSectionProps) {
   const isCustomMode = watchedFollowPosterSource === false;
   const posterSource = String(loadedDetail?.picture || (!isCustomMode ? watchedPicture : "") || "").trim();
@@ -129,7 +131,7 @@ export default function FilmBasicSection({
                 noStyle
                 rules={[{ required: true, message: "请输入影片名称" }]}
               >
-                <Input placeholder="影片名称" allowClear />
+                <Input placeholder="影片名称" allowClear onBlur={onMatchFieldBlur} />
               </Form.Item>
               {tmdbEnabled && (
                 <Button

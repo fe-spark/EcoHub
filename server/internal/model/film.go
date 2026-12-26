@@ -492,8 +492,10 @@ type PlayLinkVo struct {
 	Id          string         `json:"id"`
 	SourceId    string         `json:"sourceId"`
 	Name        string         `json:"name"`
+	RawName     string         `json:"rawName,omitempty"`
 	IsManual    bool           `json:"isManual"`
 	IsPreferred bool           `json:"isPreferred,omitempty"`
+	WebPlayable *bool          `json:"webPlayable,omitempty"`
 	LinkList    []MovieUrlInfo `json:"linkList"`
 }
 

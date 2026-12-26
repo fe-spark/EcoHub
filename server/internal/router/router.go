@@ -294,6 +294,7 @@ func SetupRouter() *gin.Engine {
 		filmRoute := manageRoute.Group(`/film`)
 		{
 			filmRoute.GET(`/detail`, film.FilmHd.FilmDetail)
+			filmRoute.GET(`/peer-lines`, film.FilmHd.FilmPeerLines)
 			filmRoute.POST(`/save`, film.FilmHd.FilmSave)
 			filmRoute.GET(`/import/preview`, middleware.AdminAccess(), film.FilmHd.FilmImportPreview)
 			filmRoute.POST(`/import`, film.FilmHd.FilmImport)

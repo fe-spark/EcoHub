@@ -79,6 +79,45 @@ export function renderDrawerRequiredMark(
   );
 }
 
+export function buildDisplaySourceName(
+  siteName: string,
+  rawName: string,
+  index: number,
+  total: number,
+): string {
+  const site = String(siteName || "").trim();
+  const raw = String(rawName || "").trim();
+  if (!site) {
+    if (raw) return raw;
+    return total > 1 ? `播放源${index + 1}` : "默认源";
+  }
+  if (total <= 1) return site;
+  if (raw) return `${site}-${raw}`;
+  return `${site}-线路${index + 1}`;
+}
+
+export function isWebPlayableVideoUrl(link: string): boolean {
+  const raw = String(link || "").trim();
+  if (!raw) return false;
+  let path = raw;
+  try {
+    const parsed = new URL(raw);
+    const scheme = parsed.protocol.replace(":", "").toLowerCase();
+    if (scheme !== "http" && scheme !== "https") return false;
+    path = parsed.pathname;
+  } catch {
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return false;
+    path = raw.split("?")[0].split("#")[0];
+  }
+  const lower = path.toLowerCase();
+  return (
+    lower.endsWith(".m3u8") ||
+    lower.endsWith(".mp4") ||
+    lower.endsWith(".flv") ||
+    lower.endsWith(".webm")
+  );
+}
+
 export function formatEpisodesToPlayLink(linkList: { episode: string; link: string }[]): string {
   if (!Array.isArray(linkList) || linkList.length === 0) return "";
   return linkList.map((item) => `${item.episode}$${item.link}`).join("#");
@@ -121,9 +160,9 @@ export function mergePlayLinesForSave(
         lineLinksMap[k] !== undefined
           ? lineLinksMap[k]
           : formatEpisodesToPlayLink(l.linkList || []);
-      const lineName = (lineNamesMap?.[k] ?? l.name ?? l.id ?? "").trim();
+      const lineName = (lineNamesMap?.[k] ?? l.rawName ?? l.name ?? l.id ?? "").trim();
       if (link && link.trim()) {
-        playFromList.push(lineName || l.name || l.id);
+        playFromList.push(lineName || l.rawName || l.name || l.id);
         playLinkList.push(link.trim());
       }
     }
@@ -137,7 +176,7 @@ export function mergePlayLinesForSave(
   } else if (singlePlayLink && singlePlayLink.trim()) {
     const firstKey = ownerLines[0] ? ownerLines[0].id || ownerLines[0].name : "";
     const mappedName = firstKey ? lineNamesMap?.[firstKey] : undefined;
-    const singleForm = (mappedName ?? singlePlayForm ?? ownerLines[0]?.name ?? "默认播放").trim() || "默认播放";
+    const singleForm = (mappedName ?? singlePlayForm ?? ownerLines[0]?.rawName ?? ownerLines[0]?.name ?? "默认播放").trim() || "默认播放";
     return {
       playLink: singlePlayLink.trim(),
       playFrom: [singleForm],
@@ -153,7 +192,7 @@ export function buildFilmDetailFormValues(
   isCustom: boolean,
   customPic: string,
   slidePic: string,
-  ownerLine?: { id?: string; name?: string },
+  ownerLine?: { id?: string; name?: string; rawName?: string },
   formattedPlayLink?: string,
 ) {
   const desc = (filmData.descriptor as Record<string, unknown> | undefined) || {};
@@ -179,7 +218,7 @@ export function buildFilmDetailFormValues(
     remarks: desc.remarks || filmData.remarks || "",
     state: desc.state || filmData.state || "",
     hits: Number(desc.hits || filmData.hits) || 0,
-    playForm: ownerLine?.name || ownerLine?.id || "",
+    playForm: ownerLine?.rawName || ownerLine?.name || ownerLine?.id || "",
     playLink: formattedPlayLink || "",
     dbId: Number(desc.dbId || filmData.dbId) || 0,
     dbScore: desc.dbScore || (filmData.score ? String(filmData.score) : "") || "",
@@ -226,7 +265,7 @@ export function buildCrossImportPayload(params: {
       const raw = lineLinksMap[k] !== undefined ? lineLinksMap[k] : formatEpisodesToPlayLink(l.linkList || []);
       const links = parsePlayLinkToEpisodes(raw);
       if (links.length === 0) continue;
-      const lineName = String(lineNamesMap[k] ?? l.name ?? l.id ?? "").trim() || "默认线路";
+      const lineName = String(lineNamesMap[k] ?? l.rawName ?? l.name ?? l.id ?? "").trim() || "默认线路";
       customLines.push({ name: lineName, links });
       activeSyncNames.push(originLineNameById?.[k] || lineName);
     }
@@ -240,7 +279,7 @@ export function buildCrossImportPayload(params: {
     if (links.length > 0) {
       const firstKey = ownerLines[0] ? ownerLines[0].id || ownerLines[0].name : "";
       const mappedName = firstKey ? lineNamesMap[firstKey] : undefined;
-      const lineName = String(mappedName ?? values.playForm ?? ownerLines[0]?.name ?? "默认播放").trim() || "默认播放";
+      const lineName = String(mappedName ?? values.playForm ?? ownerLines[0]?.rawName ?? ownerLines[0]?.name ?? "默认播放").trim() || "默认播放";
       customLines.push({ name: lineName, links });
       if (firstKey && originLineNameById?.[firstKey]) {
         activeSyncNames.push(originLineNameById[firstKey]);
