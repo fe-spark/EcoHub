@@ -1,3 +1,18 @@
+测试版 **v3.4.5-beta.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.4`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.4/docs/deploy.md)。
+
+### 升级说明
+
+- v3.x：将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.4` 后更新；从 v3.4.4 升级会重建直播表且不保留旧直播数据。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.4/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.5-beta.4 更新内容
+
+- **跨站导入线路**：修正导入线路来源归因与聚合去重，避免重复写入。
+- **聚合预览**：后台影片抽屉新增实时聚合线路预览与非直链标识。
+- **直连规则校验**：统一主站播放源白名单与网页可直连判定逻辑。
+
+---
+
 测试版 **v3.4.5-beta.3**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.3`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.3/docs/deploy.md)。
 
 ### 升级说明
