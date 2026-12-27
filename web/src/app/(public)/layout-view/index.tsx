@@ -1,7 +1,6 @@
 "use client";
 
 import React, { Suspense } from "react";
-import { usePathname } from "next/navigation";
 import Header from "@/components/public/Header";
 import Footer from "@/components/public/Footer";
 import ScrollToTop from "@/components/public/ScrollToTop";
@@ -55,15 +54,13 @@ export default function PublicLayoutView({
   navList: NavItem[];
 }) {
   const { config } = useSiteConfig();
-  const pathname = usePathname();
-  const isLivePage = pathname === "/live";
 
   return (
     // useSearchParams 在 Provider 内：包一层 Suspense 避免 CSR bailout 警告
     <Suspense fallback={null}>
       <PublicContentLoadingProvider>
         <PublicCategoryProvider navList={navList}>
-          <div className={`${styles.layoutWrapper} ${isLivePage ? styles.layoutWrapperLocked : ""}`}>
+          <div className={styles.layoutWrapper}>
             <RouteTracker />
             <ScrollToTop />
             <Header navList={navList} />

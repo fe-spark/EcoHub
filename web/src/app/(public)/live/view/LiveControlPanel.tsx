@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Spin, Switch } from "antd";
 import {
   LeftOutlined,
@@ -31,6 +31,7 @@ interface LiveControlPanelProps {
   epgNow?: LiveEpgNow;
   programs: LiveEpgProgram[];
   epgLoading: boolean;
+  epgFocusToken?: number;
   onPrevChannel: () => void;
   onNextChannel: () => void;
   onSelectStream: (idx: number) => void;
@@ -53,6 +54,7 @@ export default function LiveControlPanel({
   epgNow,
   programs,
   epgLoading,
+  epgFocusToken = 0,
   onPrevChannel,
   onNextChannel,
   onSelectStream,
@@ -62,6 +64,11 @@ export default function LiveControlPanel({
 }: LiveControlPanelProps) {
   const [panelTab, setPanelTab] = useState<"streams" | "epg">("streams");
   const [nowSec, setNowSec] = useState(0);
+  const epgScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeEpgRowRef = useRef<HTMLDivElement | null>(null);
+  const autoScrolledKeyRef = useRef("");
+  const activeChannelKey = activeChannel?.key ?? "";
+
   useEffect(() => {
     if (panelTab !== "epg") return;
     const tick = () => setNowSec(Math.floor(Date.now() / 1000));
@@ -69,6 +76,32 @@ export default function LiveControlPanel({
     const timer = window.setInterval(tick, 30000);
     return () => window.clearInterval(timer);
   }, [panelTab]);
+
+  const activeProgramIdx = useMemo(
+    () => (nowSec > 0 ? programs.findIndex((p) => p.start <= nowSec && nowSec < p.end) : -1),
+    [programs, nowSec],
+  );
+
+  // 切到节目单、切台、节目单加载完成或本次播放开始时自动定位当前播出项，不打断手动浏览
+  useEffect(() => {
+    if (panelTab !== "epg") {
+      autoScrolledKeyRef.current = "";
+      return;
+    }
+    if (epgLoading || activeProgramIdx < 0) return;
+    const activeProgram = programs[activeProgramIdx];
+    const scrollKey = `${epgFocusToken}:${activeChannelKey}:${activeProgram?.start ?? activeProgramIdx}`;
+    if (autoScrolledKeyRef.current === scrollKey) return;
+    const container = epgScrollRef.current;
+    const activeEl = activeEpgRowRef.current;
+    if (!container || !activeEl) return;
+    const cRect = container.getBoundingClientRect();
+    const aRect = activeEl.getBoundingClientRect();
+    const nextTop =
+      container.scrollTop + (aRect.top - cRect.top) - (container.clientHeight - aRect.height) / 2;
+    container.scrollTo({ top: Math.max(0, nextTop), behavior: "auto" });
+    autoScrolledKeyRef.current = scrollKey;
+  }, [panelTab, epgLoading, epgFocusToken, activeChannelKey, programs, activeProgramIdx]);
   const hasHttpsStream = activeChannel
     ? activeChannel.streams.some((s) => !isMixedHttpStream(s.url))
     : false;
@@ -225,7 +258,7 @@ export default function LiveControlPanel({
               })}
             </div>
           ) : (
-            <div className={styles.epgScroll}>
+            <div ref={epgScrollRef} className={styles.epgScroll}>
               {epgLoading ? (
                 <div className={styles.epgEmpty}>
                   <Spin size="small" />
@@ -234,10 +267,11 @@ export default function LiveControlPanel({
                 <div className={styles.epgEmpty}>暂无节目单</div>
               ) : (
                 programs.map((p, i) => {
-                  const isCurrent = p.start <= nowSec && nowSec < p.end;
+                  const isCurrent = i === activeProgramIdx;
                   return (
                     <div
                       key={`${p.start}-${i}`}
+                      ref={isCurrent ? activeEpgRowRef : undefined}
                       className={`${styles.epgRow} ${isCurrent ? styles.epgRowActive : ""}`}
                     >
                       <span className={styles.epgTime}>

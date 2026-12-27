@@ -1,3 +1,25 @@
+正式版 **v3.4.6**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.6`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.6/docs/deploy.md)。
+
+### 配套客户端
+
+- Android：[v1.4.0](https://github.com/fe-spark/EcoHub-for-Android/releases/tag/v1.4.0)
+- OHOS：[v1.7.0](https://github.com/fe-spark/EcoHub-for-OHOS/releases/tag/v1.7.0)
+
+### 升级说明
+
+- v3.x：通过 `ecohub` 安装的，执行 `ecohub update` 或将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.6` 后更新。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.6/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.6 更新内容
+
+新增节目单当前节目自动聚焦。  
+修复切换标签视频窗口跳动。  
+修复直播列表滚动边界卡住。  
+修复切台旧节目单残留问题。  
+优化直播页布局与固定比例。  
+
+---
+
 正式版 **v3.4.5**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5/docs/deploy.md)。
 
 ### 配套客户端

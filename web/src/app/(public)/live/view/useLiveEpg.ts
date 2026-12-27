@@ -6,10 +6,14 @@ import type { LiveChannelItem, LiveEpgChannelData, LiveEpgNow, LiveEpgProgram } 
 
 const EPG_NOW_REFRESH_MS = 60_000;
 const EPG_NOW_BATCH_SIZE = 50;
+const EMPTY_PROGRAMS: LiveEpgProgram[] = [];
 
 export function useLiveEpg(channels: LiveChannelItem[], activeChannelKey: string, refreshToken = 0) {
   const [epgNowMap, setEpgNowMap] = useState<Record<string, LiveEpgNow>>({});
-  const [programs, setPrograms] = useState<LiveEpgProgram[]>([]);
+  const [programsState, setProgramsState] = useState<{ key: string; list: LiveEpgProgram[] }>({
+    key: "",
+    list: EMPTY_PROGRAMS,
+  });
   const [epgLoading, setEpgLoading] = useState(false);
   const requestedKeysRef = useRef<Set<string>>(new Set());
   const channelKeysRef = useRef<string[]>([]);
@@ -93,7 +97,7 @@ export function useLiveEpg(channels: LiveChannelItem[], activeChannelKey: string
 
   useEffect(() => {
     if (!activeChannelKey) {
-      setPrograms([]);
+      setProgramsState({ key: "", list: EMPTY_PROGRAMS });
       return;
     }
     let cancelled = false;
@@ -104,13 +108,16 @@ export function useLiveEpg(channels: LiveChannelItem[], activeChannelKey: string
           key: activeChannelKey,
         });
         if (!cancelled && resp.code === 0 && resp.data) {
-          setPrograms(Array.isArray(resp.data.programs) ? resp.data.programs : []);
+          setProgramsState({
+            key: activeChannelKey,
+            list: Array.isArray(resp.data.programs) ? resp.data.programs : EMPTY_PROGRAMS,
+          });
         } else if (!cancelled) {
-          setPrograms([]);
+          setProgramsState({ key: activeChannelKey, list: EMPTY_PROGRAMS });
         }
       } catch {
         if (!cancelled) {
-          setPrograms([]);
+          setProgramsState({ key: activeChannelKey, list: EMPTY_PROGRAMS });
         }
       } finally {
         if (!cancelled) {
@@ -123,10 +130,14 @@ export function useLiveEpg(channels: LiveChannelItem[], activeChannelKey: string
     };
   }, [activeChannelKey, refreshToken]);
 
+  const programs = programsState.key === activeChannelKey ? programsState.list : EMPTY_PROGRAMS;
+  const effectiveEpgLoading =
+    Boolean(activeChannelKey) && (epgLoading || programsState.key !== activeChannelKey);
+
   return {
     epgNowMap,
     activeEpgNow: activeChannelKey ? epgNowMap[activeChannelKey] : undefined,
     programs,
-    epgLoading,
+    epgLoading: effectiveEpgLoading,
   };
 }

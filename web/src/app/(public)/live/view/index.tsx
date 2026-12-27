@@ -46,6 +46,7 @@ export default function LivePageView() {
   const [searchFocusToken, setSearchFocusToken] = useState<number>(0);
   const [visibleLimit, setVisibleLimit] = useState<number>(VISIBLE_CHANNELS_STEP);
   const [epgRefreshToken, setEpgRefreshToken] = useState<number>(0);
+  const [epgFocusToken, setEpgFocusToken] = useState<number>(0);
 
   const streamIndexRef = useRef(streamIndex);
   streamIndexRef.current = streamIndex;
@@ -53,6 +54,7 @@ export default function LivePageView() {
   activeChannelRef.current = activeChannel;
   const failedStreamsRef = useRef<Set<number>>(new Set());
   const lastTrackedChannelKeyRef = useRef("");
+  const lastFocusedPlayKeyRef = useRef("");
 
   const {
     preferEnabled,
@@ -233,9 +235,9 @@ export default function LivePageView() {
         setSearchFocusToken((n) => n + 1);
         return;
       }
-      // 仅桌面锁屏工作台下响应上下键切台，避免劫持移动端/矮屏页面滚动
-      const isLockedDesktop = window.innerWidth >= 1025 && window.innerHeight >= 620;
-      if (!isLockedDesktop) return;
+      // 仅桌面端页面无纵向滚动溢出时响应上下键切台，避免劫持页面滚动
+      const isScrollable = document.documentElement.scrollHeight > window.innerHeight + 1;
+      if (window.innerWidth < 1025 || isScrollable) return;
       if (e.key === "ArrowUp") {
         e.preventDefault();
         handlePrevChannel();
@@ -300,7 +302,13 @@ export default function LivePageView() {
   const handlePlayStart = useCallback(() => {
     markPlaying();
     const ch = activeChannelRef.current;
-    if (!ch || lastTrackedChannelKeyRef.current === ch.key) return;
+    if (!ch) return;
+    const playKey = `${ch.key}-${streamIndexRef.current}-${playSeq}`;
+    if (lastFocusedPlayKeyRef.current !== playKey) {
+      lastFocusedPlayKeyRef.current = playKey;
+      setEpgFocusToken((n) => n + 1);
+    }
+    if (lastTrackedChannelKeyRef.current === ch.key) return;
     lastTrackedChannelKeyRef.current = ch.key;
     onAnalyticsReady(() => {
       trackPageView({
@@ -314,7 +322,7 @@ export default function LivePageView() {
         page_title: ch.name,
       });
     });
-  }, [markPlaying]);
+  }, [markPlaying, playSeq]);
 
   const mixedBlocked = currentStream ? isMixedHttpStream(currentStream.url) : false;
 
@@ -351,26 +359,28 @@ export default function LivePageView() {
       ) : (
         <div className={styles.workspace}>
           <div className={styles.channelCol}>
-            <LiveChannelGrid
-              totalChannels={totalChannels}
-              filteredTotal={filteredTotal}
-              groups={groups}
-              activeGroup={activeGroup}
-              allGroupKey={ALL_LIVE_GROUP}
-              channels={renderedChannels}
-              activeChannelKey={activeChannelKey}
-              epgNowMap={epgNowMap}
-              keyword={keyword}
-              loading={loading}
-              loadingMore={loadingMore}
-              hasMore={hasMoreVisible}
-              searchFocusToken={searchFocusToken}
-              onSelectGroup={selectGroup}
-              onKeywordChange={setKeyword}
-              onRefresh={handleRefreshAll}
-              onSelectChannel={selectChannel}
-              onLoadMore={handleLoadMoreCombined}
-            />
+            <div className={styles.channelInner}>
+              <LiveChannelGrid
+                totalChannels={totalChannels}
+                filteredTotal={filteredTotal}
+                groups={groups}
+                activeGroup={activeGroup}
+                allGroupKey={ALL_LIVE_GROUP}
+                channels={renderedChannels}
+                activeChannelKey={activeChannelKey}
+                epgNowMap={epgNowMap}
+                keyword={keyword}
+                loading={loading}
+                loadingMore={loadingMore}
+                hasMore={hasMoreVisible}
+                searchFocusToken={searchFocusToken}
+                onSelectGroup={selectGroup}
+                onKeywordChange={setKeyword}
+                onRefresh={handleRefreshAll}
+                onSelectChannel={selectChannel}
+                onLoadMore={handleLoadMoreCombined}
+              />
+            </div>
           </div>
 
           <div className={styles.mainCol}>
@@ -409,6 +419,7 @@ export default function LivePageView() {
               epgNow={activeEpgNow}
               programs={programs}
               epgLoading={epgLoading}
+              epgFocusToken={epgFocusToken}
               onPrevChannel={handlePrevChannel}
               onNextChannel={handleNextChannel}
               onSelectStream={handleSelectStream}
