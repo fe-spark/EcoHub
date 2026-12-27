@@ -12,6 +12,7 @@ const (
 	TaskModelOrphanClean  = 2 // 清理片库冗余和孤儿数据
 	TaskModelLogClean     = 3 // 清理过期运行日志
 	TaskModelCollectClean = 5 // 定期清理超过 30 天的采集运行记录
+	TaskModelLiveSync     = 6 // 同步直播频道与节目单
 )
 
 // 采集触发方式常量。
@@ -24,6 +25,7 @@ const (
 
 const (
 	TaskIDCollectClean = "sys_cron_collect_clean"
+	TaskIDLiveSync     = "sys_cron_live_sync"
 )
 
 // FilmCollectTask 影视采集任务

@@ -7,6 +7,8 @@ export interface PlayLine {
   id: string;
   sourceId?: string;
   name: string;
+  rawName?: string;
+  webPlayable?: boolean;
   linkList: MovieUrlInfo[];
 }
 

@@ -3,6 +3,7 @@ package portal
 import (
 	"strings"
 
+	"server/internal/httpx"
 	"server/internal/infra/db"
 	"server/internal/model"
 	"server/internal/model/dto"
@@ -43,6 +44,14 @@ func (h *TVBoxHandler) GetConfig(c *gin.Context) {
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return
+	}
+	if !httpx.IsAdminRequest(c) && len(cfg.CustomDirectSites) > 0 {
+		masked := make([]model.TVBoxDirectSite, len(cfg.CustomDirectSites))
+		copy(masked, cfg.CustomDirectSites)
+		for i := range masked {
+			masked[i].API = ""
+		}
+		cfg.CustomDirectSites = masked
 	}
 
 	sources, err := sourcecatalog.GetCollectSourceListDB(db.Mdb)

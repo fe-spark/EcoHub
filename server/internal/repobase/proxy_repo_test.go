@@ -89,6 +89,41 @@ func TestResolveDanmakuProxy_LegacyRecordWithoutDanmaku(t *testing.T) {
 	if ok, u, err := ResolveHlsFilterProxy(); err != nil || ok || u != "" {
 		t.Fatalf("hlsFilter legacy got (%v,%q,%v), want direct", ok, u, err)
 	}
+	if ok, u, err := ResolveLiveProxy(); err != nil || ok || u != "" {
+		t.Fatalf("live legacy got (%v,%q,%v), want direct", ok, u, err)
+	}
+}
+
+func TestResolveLiveProxy(t *testing.T) {
+	const proxy = "http://127.0.0.1:7890"
+	cases := []struct {
+		name    string
+		cfg     *model.ProxyConfig
+		wantOK  bool
+		wantURL string
+	}{
+		{name: "no record: global off", cfg: nil},
+		{name: "global off", cfg: &model.ProxyConfig{Enabled: false, ProxyURL: proxy, Modules: model.ProxyModuleScope{Live: true}}},
+		{name: "module off", cfg: &model.ProxyConfig{Enabled: true, ProxyURL: proxy, Modules: model.ProxyModuleScope{Spider: true, Live: false}}},
+		{name: "module on", cfg: &model.ProxyConfig{Enabled: true, ProxyURL: proxy, Modules: model.ProxyModuleScope{Live: true}}, wantOK: true, wantURL: proxy},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupProxyRepoTestDB(t)
+			if tc.cfg != nil {
+				if err := SaveProxyConfig(*tc.cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ok, u, err := ResolveLiveProxy()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != tc.wantOK || u != tc.wantURL {
+				t.Fatalf("got (%v,%q), want (%v,%q)", ok, u, tc.wantOK, tc.wantURL)
+			}
+		})
+	}
 }
 
 func TestResolveHlsFilterProxy(t *testing.T) {

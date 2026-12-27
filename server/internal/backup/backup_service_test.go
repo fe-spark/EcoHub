@@ -49,6 +49,8 @@ func setupBackupTestDB(t *testing.T) *gorm.DB {
 		&model.NotifyConfigRecord{},
 		&model.TVBoxConfigRecord{},
 		&model.AnalyticsConfigRecord{},
+		&model.LiveSource{},
+		&model.LiveChannel{},
 	); err != nil {
 		t.Fatalf("migrate schema: %v", err)
 	}

@@ -32,9 +32,15 @@ interface IntegrationConfigCardProps<T extends { enabled: boolean }> {
   refreshSiteConfig?: boolean;
   normalize: (raw?: Partial<T> | null) => T;
   onData?: (raw?: (Partial<T> & Record<string, unknown>) | null) => void;
+  validateBeforeSave?: (values: T) => string | null;
+  onSaveResult?: (resp: { code: number; msg?: string; data?: unknown }) => void;
   buildTestPayload?: (values: T) => Record<string, unknown> | null;
+  onTestResult?: (resp: { code: number; msg?: string; data?: unknown }) => void;
   renderTestAddon?: (canOperate: boolean) => React.ReactNode;
-  renderFields: (form: FormInstance<T>) => React.ReactNode;
+  renderFields: (
+    form: FormInstance<T>,
+    ctx: { canOperate: boolean; isDirty: boolean; syncDirty: () => void },
+  ) => React.ReactNode;
 }
 
 /** 第三方服务集成通用单页表单骨架：对齐 TMDB / Notify 的代理横幅、卡片结构、测试条与悬浮保存条。 */
@@ -56,7 +62,10 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
   refreshSiteConfig: shouldRefreshSiteConfig = true,
   normalize,
   onData,
+  validateBeforeSave,
+  onSaveResult,
   buildTestPayload,
+  onTestResult,
   renderTestAddon,
   renderFields,
 }: IntegrationConfigCardProps<T>) {
@@ -72,7 +81,7 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
   const [testing, setTesting] = useState(false);
 
   const enabled = Boolean(Form.useWatch("enabled" as never, form));
-  const { isDirty, setBaseline, resetToBaseline, onValuesChange } = useFormDirtyTracker<T>(
+  const { isDirty, syncDirty, setBaseline, resetToBaseline, onValuesChange } = useFormDirtyTracker<T>(
     form,
     baseline,
   );
@@ -104,18 +113,43 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
   const handleSave = async () => {
     if (!canOperate) return;
     try {
-      const values = normalize(await form.validateFields());
+      await form.validateFields();
+      const values = normalize(form.getFieldsValue(true) as Partial<T>);
+      const validationErr = validateBeforeSave?.(values);
+      if (validationErr) {
+        message.error(validationErr);
+        return;
+      }
       setSaving(true);
       const resp = await ApiPost<T>(endpoint, values);
       if (resp.code === 0) {
-        const rawData = (resp.data || values) as Partial<T> & Record<string, unknown>;
-        const saved = normalize(rawData);
-        onData?.(rawData);
+        let rawData: (Partial<T> & Record<string, unknown>) | null =
+          resp.data && typeof resp.data === "object"
+            ? (resp.data as Partial<T> & Record<string, unknown>)
+            : null;
+        if (!rawData) {
+          try {
+            const fresh = await ApiGet<T>(endpoint);
+            if (fresh.code === 0 && fresh.data && typeof fresh.data === "object") {
+              rawData = fresh.data as Partial<T> & Record<string, unknown>;
+            }
+          } catch {
+            // 回拉失败时回退使用刚提交的值
+          }
+        }
+        const saved = normalize((rawData || values) as Partial<T> & Record<string, unknown>);
+        if (rawData) {
+          onData?.(rawData);
+        }
         form.setFieldsValue(saved as never);
         setBaselineState(saved);
         setBaseline(saved);
         if (shouldRefreshSiteConfig) void refreshSiteConfig();
-        message.success(resp.msg || "配置已保存");
+        if (onSaveResult) {
+          onSaveResult(resp);
+        } else {
+          message.success(resp.msg || "配置已保存");
+        }
       } else {
         message.error(resp.msg || "保存失败");
       }
@@ -135,7 +169,9 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
     setTesting(true);
     try {
       const resp = await ApiPost(testEndpoint, payload);
-      if (resp.code === 0) {
+      if (onTestResult) {
+        onTestResult(resp);
+      } else if (resp.code === 0) {
         message.success(resp.msg || "测试事件已发送");
       } else {
         message.error(resp.msg || "测试上报失败");
@@ -204,7 +240,7 @@ export default function IntegrationConfigCard<T extends { enabled: boolean }>({
                   <span>{sectionTitle}</span>
                 </div>
 
-                {renderFields(form)}
+                {renderFields(form, { canOperate, isDirty, syncDirty })}
 
                 <div className={styles.testFooter}>
                   <Space size={8} align="center">

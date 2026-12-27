@@ -1,12 +1,11 @@
 package portal
 
 import (
-	"encoding/base64"
-	"errors"
 	"net/url"
 	"strings"
 
 	"server/internal/config"
+	"server/internal/httpx"
 	"server/internal/live"
 	"server/internal/model"
 	"server/internal/repobase"
@@ -50,23 +49,27 @@ func appendProvideKey(rawURL, key string) string {
 	return rawURL + "?key=" + url.QueryEscape(key)
 }
 
-// buildTVBoxRedirectLives 生成传统 TVBox 与影视仓通用的轻量重定向直播源结构，避免将全量频道内嵌到点播配置 JSON 中。
-func buildTVBoxRedirectLives(liveURL string) []map[string]any {
-	encoded := base64.StdEncoding.EncodeToString([]byte(liveURL))
-	return []map[string]any{
-		{
-			"group": "redirect",
-			"channels": []map[string]any{
-				{
-					"name": "live",
-					"urls": []string{"proxy://do=live&type=txt&ext=" + encoded},
-				},
-			},
-		},
+// buildTVBoxLives 生成 TVBox/影视仓标准 lives 配置（仅存在可用节目单时注入 DIYP EPG 地址）。
+func buildTVBoxLives(baseURL, key string, includeEpg bool) []map[string]any {
+	liveURL := baseURL + "/api/provide/live?format=m3u"
+	if key != "" {
+		liveURL += "&key=" + url.QueryEscape(key)
 	}
+	entry := map[string]any{
+		"name":       "直播",
+		"type":       0,
+		"url":        liveURL,
+		"playerType": 1,
+	}
+	if includeEpg {
+		epgURL := baseURL + "/api/provide/live/epg/diyp?ch={name}&date={date}"
+		if key != "" {
+			epgURL += "&key=" + url.QueryEscape(key)
+		}
+		entry["epg"] = epgURL
+	}
+	return []map[string]any{entry}
 }
-
-var errMissingProvideBaseURL = errors.New("无法解析当前请求域名，请检查反向代理 Host/X-Forwarded-Host 配置")
 
 func resolveEffectiveProvideBaseURL(siteURL, fallbackBaseURL string) (string, error) {
 	if siteURL != "" {
@@ -74,7 +77,7 @@ func resolveEffectiveProvideBaseURL(siteURL, fallbackBaseURL string) (string, er
 	}
 	baseURL := strings.TrimRight(fallbackBaseURL, "/")
 	if baseURL == "" {
-		return "", errMissingProvideBaseURL
+		return "", httpx.ErrMissingBaseURL
 	}
 	return baseURL, nil
 }
@@ -171,8 +174,7 @@ func (p *ProvideService) buildTVBoxConfig(fallbackBaseURL, key string, mode mode
 		"sites":     sites,
 	}
 	if live.LiveSvc.HasEnabledChannels() {
-		liveURL := appendProvideKey(baseURL+"/api/provide/live", key)
-		result["lives"] = buildTVBoxRedirectLives(liveURL)
+		result["lives"] = buildTVBoxLives(baseURL, key, live.LiveSvc.HasEpgData())
 	}
 	return result, nil
 }

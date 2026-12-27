@@ -429,7 +429,7 @@ func buildUserInfoVo(u model.User) model.UserInfoVo {
 		Status:             u.Status,
 		IsAdmin:            isAdmin,
 		IsVisitor:          isVisitor,
-		CanWrite:           model.UserCanWrite(u.Role),
+		CanWrite:           isAdmin,
 		Builtin:            model.IsBuiltinAccount(u.ID, u.UserName),
 		Role:               u.Role,
 		RoleName:           model.GetUserRoleName(u.Role),

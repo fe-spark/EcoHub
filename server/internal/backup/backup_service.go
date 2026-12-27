@@ -14,6 +14,7 @@ import (
 	"server/internal/film/catalog"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/syslog"
+	"server/internal/live"
 	"server/internal/mapping"
 	"server/internal/mediaproxy"
 	"server/internal/model"
@@ -91,29 +92,34 @@ func (s *BackupService) ExportConfig() (model.ConfigBackup, error) {
 	if tvboxConfigs == nil {
 		tvboxConfigs = []model.TVBoxConfig{}
 	}
+	liveCfg, err := live.LiveSvc.ExportIPTVApiBackup()
+	if err != nil {
+		return model.ConfigBackup{}, err
+	}
 
 	exports, err := exportMappingRuleItems()
 	if err != nil {
 		return model.ConfigBackup{}, err
 	}
 
-	syslog.Infof("[Backup] 导出配置备份 filmSources=%d bannerSlots=%d bannerQuickConfigs=%d mappingRules=%d tvboxConfigs=%d",
-		len(sources), len(bannerSlots), len(bannerQuickConfigs), len(exports), len(tvboxConfigs))
+	syslog.Infof("[Backup] 导出配置备份 filmSources=%d bannerSlots=%d bannerQuickConfigs=%d mappingRules=%d tvboxConfigs=%d iptvApiEnabled=%t",
+		len(sources), len(bannerSlots), len(bannerQuickConfigs), len(exports), len(tvboxConfigs), liveCfg.Enabled)
 
 	return model.ConfigBackup{
-		Version:      model.ConfigBackupVersion,
-		ExportedAt:   time.Now().Format(time.RFC3339),
-		AppVersion:   config.Version,
-		Site:         &site,
+		Version:            model.ConfigBackupVersion,
+		ExportedAt:         time.Now().Format(time.RFC3339),
+		AppVersion:         config.Version,
+		Site:               &site,
 		FilmSources:        sources,
 		BannerSlots:        bannerSlots,
 		BannerQuickConfigs: bannerQuickConfigs,
 		MappingRules:       exports,
-		Proxy:        &proxyCfg,
-		TMDB:         &tmdbCfg,
-		Notify:       &notifyCfg,
-		Analytics:    &analyticsCfg,
-		TVBoxConfigs: tvboxConfigs,
+		Proxy:              &proxyCfg,
+		TMDB:               &tmdbCfg,
+		Notify:             &notifyCfg,
+		Analytics:          &analyticsCfg,
+		TVBoxConfigs:       tvboxConfigs,
+		IPTVApi:            &liveCfg,
 	}, nil
 }
 
@@ -310,6 +316,12 @@ func (s *BackupService) ImportConfig(req model.ConfigBackupImportRequest) (retEr
 		}
 		if err := repobase.ReplaceAllTVBoxConfigs(tvboxConfigs); err != nil {
 			return fmt.Errorf("导入 TVBox 配置失败: %w", err)
+		}
+	}
+
+	if req.Modules.Live {
+		if err := live.LiveSvc.ImportIPTVApiBackup(backup.IPTVApi); err != nil {
+			return fmt.Errorf("导入 IPTV-API 配置失败: %w", err)
 		}
 	}
 

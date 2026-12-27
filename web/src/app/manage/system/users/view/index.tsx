@@ -1,29 +1,30 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { Modal, Table, Button, Space, Pagination, Input, Select, Tag, Avatar, Alert, Typography, Segmented, Tabs, Badge } from "antd";
-import { UserOutlined, PlusOutlined, CrownOutlined, CheckCircleOutlined, StopOutlined, SearchOutlined, ReloadOutlined } from "@ant-design/icons";
-import type { ColumnsType } from "antd/es/table";
+import React, { useState, useEffect } from "react";
+import { Modal, Table, Button, Space, Pagination, Input, Select, Alert, Badge } from "antd";
+import {
+  AuditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  TeamOutlined,
+} from "@ant-design/icons";
 import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
+import { useManagePermission } from "@/lib/manage-permission";
 import ManagePageHeader from "@/app/manage/components/page-header";
+import { ContentFilterBar, ContentSectionCard } from "@/app/manage/components/content-shell";
 import { useSiteConfig } from "@/components/common/SiteGuard";
 import { resolveSubscriptionMode } from "@/lib/subscription-mode";
 import { useUserList } from "./use-user-list";
 import { SubscriptionRequestsTab } from "./subscription-requests-tab";
-import { AccountActions, RenewSubscriptionModal } from "./account-actions";
+import { RenewSubscriptionModal } from "./account-actions";
+import { buildAccountColumns } from "./account-columns";
 import { Status, Role, type AccountRow, type AccountForm } from "./account-types";
 import { ViewerDevices } from "@/components/common/ViewerDevices";
 import { ViewerSubscription } from "./viewer-subscription";
 import { UserDrawer } from "./user-drawer";
 import styles from "./index.module.less";
-
-const { Text } = Typography;
-const registrationSourceLabels: Record<string, string> = {
-  admin: "后台创建",
-  public: "公开注册",
-  invite: "邀请码注册",
-};
 
 interface UsersPageViewProps {
   /** 嵌入系统设置 Tabs 时隐藏独立页头 */
@@ -39,7 +40,6 @@ export default function UsersPageView({ embedded = false, initialTab = "accounts
     current,
     pageSize,
     inputValue,
-    searchKeyword,
     roleFilter,
     statusFilter,
     setRoleFilter,
@@ -53,54 +53,38 @@ export default function UsersPageView({ embedded = false, initialTab = "accounts
     loadFailed,
     loading,
   } = useUserList();
-  const [saving, setSaving] = useState(false);
-  const [currentUser, setCurrentUser] = useState<AccountRow | null>(null);
-  const [deviceUser, setDeviceUser] = useState<{ id: number }>();
+
+  const { isAdmin, canWrite, currentUser: layoutUser } = useManagePermission();
+  const { config: siteConfig } = useSiteConfig();
+  const { message } = useAppMessage();
   const [modal, contextHolder] = Modal.useModal();
+
+  const currentUser = (layoutUser as AccountRow | null) ?? null;
+  const [saving, setSaving] = useState(false);
+  const [deviceUser, setDeviceUser] = useState<{ id: number }>();
   const [subscriptionUser, setSubscriptionUser] = useState<{
     id: number;
     userName: string;
     status: number;
     isAdmin?: boolean;
   } | null>(null);
-  const [renewUser, setRenewUser] = useState<{
-    id: number;
-    userName: string;
-    expiresAt: string;
-  } | null>(null);
+  const [renewUser, setRenewUser] = useState<{ id: number; userName: string; expiresAt: string } | null>(null);
   const [renewDays, setRenewDays] = useState<7 | 30 | 90 | 0>(30);
   const [renewing, setRenewing] = useState(false);
   const [activeTab, setActiveTab] = useState<"accounts" | "requests">(initialTab);
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<AccountRow | null>(null);
+
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
-  const [pendingRequestCount, setPendingRequestCount] = useState(0);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingUser, setEditingUser] = useState<AccountRow | null>(null);
-  const { message } = useAppMessage();
-
-  const fetchCurrentUser = useCallback(async () => {
-    try {
-      const resp = await ApiGet("/manage/user/info");
-      if (resp.code === 0) {
-        setCurrentUser(resp.data);
-      }
-    } catch (error) {
-      console.error("Fetch current user info error:", error);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchCurrentUser();
-  }, [fetchCurrentUser]);
-
-  const isAdmin = Boolean(currentUser?.isAdmin);
-  const { config: siteConfig } = useSiteConfig();
   const isAccountMode = resolveSubscriptionMode(siteConfig) === "account";
+  const showRequestsTab = isAdmin && isAccountMode;
 
   useEffect(() => {
-    if (!isAdmin || !isAccountMode) {
+    if (!showRequestsTab) {
       setPendingRequestCount(0);
       return;
     }
@@ -113,9 +97,10 @@ export default function UsersPageView({ embedded = false, initialTab = "accounts
         if (resp.code === 0) setPendingRequestCount(resp.data?.pendingCount ?? 0);
       })
       .catch(() => {
-        // 仅用于角标提示
+        // 忽略角标读取异常
       });
-  }, [isAdmin, isAccountMode]);
+  }, [showRequestsTab]);
+
   const handleAdd = () => {
     setEditingUser(null);
     setIsModalOpen(true);
@@ -130,13 +115,13 @@ export default function UsersPageView({ embedded = false, initialTab = "accounts
     try {
       const resp = await ApiPost("/manage/user/delete", { ids: [id] });
       if (resp.code === 0) {
-        message.success("账号删除成功");
-        fetchData();
+        message.success("已删除");
+        void fetchData();
       } else {
         message.error(resp.msg || "删除失败");
       }
-    } catch (error) {
-      message.error("账号删除失败，请重试");
+    } catch {
+      message.error("删除失败");
     }
   };
 
@@ -157,7 +142,7 @@ export default function UsersPageView({ embedded = false, initialTab = "accounts
       message.success("已续期");
       void fetchData();
     } catch {
-      message.error("续期失败，请重试");
+      message.error("续期失败");
     } finally {
       setRenewing(false);
     }
@@ -165,24 +150,28 @@ export default function UsersPageView({ embedded = false, initialTab = "accounts
 
   const handleSaveUser = async (values: AccountForm) => {
     const warnings: string[] = [];
-    if (editingUser?.status === Status.Active && values.status === Status.Disabled)
-      warnings.push("禁用会退出全部设备，并永久撤销该账号的订阅链接。");
+    if (editingUser?.status === Status.Active && values.status === Status.Disabled) {
+      warnings.push("确认禁用该账号？");
+    }
     const relogin =
       editingUser?.id === currentUser?.id &&
       (values.password ||
         (editingUser?.builtin &&
           (values.email ?? "").trim().toLowerCase() !== (editingUser.email ?? "").trim().toLowerCase()));
-    if (relogin) warnings.push("保存后所有设备都需要重新登录。");
+    if (relogin) {
+      warnings.push("保存后需重新登录。");
+    }
     if (
       warnings.length &&
       !(await modal.confirm({
-        title: "确认修改账号？",
+        title: "确认保存？",
         content: warnings.join(" "),
-        okText: "确认保存",
+        okText: "确认",
         cancelText: "取消",
       }))
-    )
+    ) {
       return;
+    }
     setSaving(true);
     try {
       const payload = editingUser ? { ...values, id: editingUser.id } : values;
@@ -192,296 +181,229 @@ export default function UsersPageView({ embedded = false, initialTab = "accounts
           window.location.assign("/login?redirect=" + encodeURIComponent(location.pathname + location.search));
           return;
         }
-        message.success(editingUser ? "账号信息更新成功" : "新增账号成功");
+        message.success(editingUser ? "已更新" : "已新增");
         setIsModalOpen(false);
-        fetchData();
+        void fetchData();
       } else {
         message.error(resp.msg || "操作失败");
       }
-    } catch (error) {
-      message.error("账号保存失败，请重试");
+    } catch {
+      message.error("保存失败");
     } finally {
       setSaving(false);
     }
   };
 
-  const columns: ColumnsType<AccountRow> = [
-    {
-      title: "ID",
-      dataIndex: "id",
-      key: "id",
-      width: 80,
-      fixed: "left",
-      align: "center",
-      render: (value: number) => (
-        <Text type="secondary" style={{ fontVariantNumeric: "tabular-nums" }}>
-          {value}
-        </Text>
-      ),
+  const columns = buildAccountColumns({
+    currentUser,
+    isAccountMode,
+    onEdit: handleEdit,
+    onSubscription: setSubscriptionUser,
+    onRenew: (record) => {
+      setRenewDays(30);
+      setRenewUser({
+        id: record.id,
+        userName: record.userName,
+        expiresAt: record.subscriptionExpiresAt!,
+      });
     },
-    {
-      title: "用户账户",
-      dataIndex: "userName",
-      key: "userName",
-      align: "left",
-      render: (text: string, record: AccountRow) => (
-        <div className={styles.userCell}>
-          <Avatar
-            src={record.avatar?.trim() && record.avatar !== "empty" ? record.avatar.trim() : null}
-            icon={<UserOutlined />}
-            style={
-              record.isAdmin
-                ? { backgroundColor: "rgba(250, 140, 22, 0.16)", color: "#fa8c16" }
-                : { backgroundColor: "var(--ant-color-fill-tertiary)", color: "var(--ant-color-text-secondary)" }
+    onDevices: setDeviceUser,
+    onDisable: (record) =>
+      modal.confirm({
+        title: "确认禁用该账号？",
+        okText: "禁用",
+        cancelText: "取消",
+        onOk: async () => {
+          try {
+            const response = await ApiPost("/manage/user/save", { id: record.id, status: 1 });
+            if (response.code) {
+              message.error(response.msg);
+              return;
             }
-          />
-          <div className={styles.userInfo}>
-            <span className={styles.userName}>{text}</span>
-            {record.nickName ? <span className={styles.userMeta}>{record.nickName}</span> : null}
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: "身份角色",
-      dataIndex: "roleName",
-      key: "roleName",
-      align: "center",
-      render: (_: string, record: AccountRow) => {
-        if (record.isAdmin) {
-          return (
-            <Tag color="gold" icon={<CrownOutlined />}>
-              {record.builtin ? "超级管理员" : "管理员"}
-            </Tag>
-          );
-        }
-        if (record.isVisitor || record.role === Role.Visitor) {
-          return <Tag color="blue">访客</Tag>;
-        }
-        return <Tag color="green">普通用户</Tag>;
-      },
-    },
-    {
-      title: "邮箱地址",
-      dataIndex: "email",
-      key: "email",
-      align: "left",
-      render: (text: string) => text || <Text type="secondary">-</Text>,
-    },
-    {
-      title: "注册时间",
-      dataIndex: "createdAt",
-      render: (value?: string) => (value ? new Date(value).toLocaleString() : "—"),
-    },
-    {
-      title: "账号来源",
-      dataIndex: "registrationSource",
-      render: (value: string) => registrationSourceLabels[value] ?? "旧记录",
-    },
-    {
-      title: "最近登录",
-      dataIndex: "lastLoginAt",
-      render: (value?: string) => (value ? new Date(value).toLocaleString() : "—"),
-    },
-    {
-      title: "账号状态",
-      dataIndex: "status",
-      key: "status",
-      align: "center",
-      render: (status: number) => (
-        <Tag
-          color={status === Status.Active ? "success" : "error"}
-          icon={status === Status.Active ? <CheckCircleOutlined /> : <StopOutlined />}
-        >
-          {status === Status.Active ? "启用" : "禁用"}
-        </Tag>
-      ),
-    },
-    {
-      title: "操作",
-      key: "action",
-      fixed: "right",
-      align: "center",
-      render: (_, record) => (
-        <AccountActions
-          record={record}
-          current={currentUser}
-          showSubscription={isAccountMode}
-          edit={() => handleEdit(record)}
-          subscription={() => setSubscriptionUser(record)}
-          renew={
-            record.subscriptionExpiresAt
-              ? () => {
-                  setRenewDays(30);
-                  setRenewUser({
-                    id: record.id,
-                    userName: record.userName,
-                    expiresAt: record.subscriptionExpiresAt!,
-                  });
-                }
-              : undefined
+            void fetchData();
+          } catch {
+            message.error("禁用失败");
           }
-          devices={() => setDeviceUser(record)}
-          disable={() =>
-            modal.confirm({
-              title: "禁用该账号？",
-              content: "会退出全部设备，并永久撤销此账号的订阅链接。",
-              okText: "禁用",
-              cancelText: "取消",
-              onOk: async () => {
-                try {
-                  const response = await ApiPost("/manage/user/save", { id: record.id, status: 1 });
-                  if (response.code) {
-                    message.error(response.msg);
-                    return;
-                  }
-                  void fetchData();
-                } catch {
-                  message.error("账号禁用失败，请重试");
-                }
-              },
-            })
-          }
-          remove={() =>
-            modal.confirm({
-              title: "删除该账号？",
-              content: "观看历史、收藏和订阅链接将被删除，无法恢复。",
-              okText: "删除",
-              cancelText: "取消",
-              onOk: () => handleDelete(record.id),
-            })
-          }
-        />
-      ),
-    },
-  ];
+        },
+      }),
+    onRemove: (record) =>
+      modal.confirm({
+        title: "确认删除该账号？",
+        okText: "删除",
+        cancelText: "取消",
+        okButtonProps: { danger: true },
+        onOk: () => handleDelete(record.id),
+      }),
+  });
+
+  const showingRequests = showRequestsTab && activeTab === "requests";
 
   return (
     <div className={styles.pageStack}>
       {contextHolder}
       {deviceUser && <ViewerDevices managed account={deviceUser} onClose={() => setDeviceUser(undefined)} />}
-      {embedded ? null : <ManagePageHeader title="用户账号" description="管理账号和权限。" />}
 
-      {isAdmin && isAccountMode && (
-        <Tabs
-          activeKey={activeTab}
-          onChange={(key) => setActiveTab(key as "accounts" | "requests")}
-          items={[
-            { key: "accounts", label: "账号列表" },
-            {
-              key: "requests",
-              label: (
-                <Space size={6}>
-                  <span>订阅申请</span>
-                  {pendingRequestCount > 0 && <Badge count={pendingRequestCount} size="small" />}
-                </Space>
-              ),
-            },
-          ]}
+      {!embedded && (
+        <ManagePageHeader
+          title="用户账号"
+          actions={
+            !showingRequests ? (
+              <Space wrap>
+                <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchData()}>
+                  刷新
+                </Button>
+                <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd} disabled={!canWrite}>
+                  新增账号
+                </Button>
+              </Space>
+            ) : undefined
+          }
         />
       )}
 
-      {isAdmin && isAccountMode && activeTab === "requests" ? (
+      {showRequestsTab && (
+        <div className={styles.tabBar} role="tablist" aria-label="用户账号分类">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "accounts"}
+            className={`${styles.tabItem} ${activeTab === "accounts" ? styles.tabItemActive : ""}`}
+            onClick={() => setActiveTab("accounts")}
+          >
+            <span className={styles.tabIcon}>
+              <TeamOutlined />
+            </span>
+            <span>账号列表</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "requests"}
+            className={`${styles.tabItem} ${activeTab === "requests" ? styles.tabItemActive : ""}`}
+            onClick={() => setActiveTab("requests")}
+          >
+            <span className={styles.tabIcon}>
+              <AuditOutlined />
+            </span>
+            <span>订阅申请</span>
+            {pendingRequestCount > 0 && <Badge count={pendingRequestCount} size="small" />}
+          </button>
+        </div>
+      )}
+
+      {showingRequests ? (
         <SubscriptionRequestsTab
           onPendingChange={setPendingRequestCount}
           onReviewed={() => void fetchData()}
         />
       ) : (
         <>
-      <div className={styles.filterBar}>
-        <div className={styles.filterLeft}>
-          <Space size={8} wrap>
-            <Select
-              placeholder="全部角色"
-              aria-label="按角色筛选"
-              value={roleFilter}
-              onChange={(value) => {
-                setRoleFilter(value);
-                setCurrent(1);
-              }}
-              options={[
-                { value: -1, label: "全部角色" },
-                { value: Role.Admin, label: "管理员" },
-                { value: Role.Visitor, label: "访客" },
-                { value: Role.Viewer, label: "普通用户" },
-              ]}
-              style={{ width: 130 }}
-            />
-            <Select
-              placeholder="全部状态"
-              aria-label="按状态筛选"
-              value={statusFilter}
-              onChange={(value) => {
-                setStatusFilter(value);
-                setCurrent(1);
-              }}
-              options={[
-                { value: -1, label: "全部状态" },
-                { value: 0, label: "启用" },
-                { value: 1, label: "禁用" },
-              ]}
-              style={{ width: 120 }}
-            />
-            <Input
-              placeholder="搜索用户名"
-              value={inputValue}
-              onChange={handleInputChange}
-              onPressEnter={() => handleSearch(inputValue)}
-              className={styles.searchInput}
-              allowClear
-            />
-            <Button type="primary" icon={<SearchOutlined />} onClick={() => handleSearch(inputValue)}>
-              搜索
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={handleReset}>
-              重置
-            </Button>
-          </Space>
-        </div>
-      </div>
+          <ContentFilterBar
+            lead={
+              <>
+                <Select
+                  placeholder="全部角色"
+                  aria-label="按角色筛选"
+                  value={roleFilter}
+                  onChange={(value) => {
+                    setRoleFilter(value);
+                    setCurrent(1);
+                  }}
+                  options={[
+                    { value: -1, label: "全部角色" },
+                    { value: Role.Admin, label: "管理员" },
+                    { value: Role.Visitor, label: "访客" },
+                    { value: Role.Viewer, label: "普通用户" },
+                  ]}
+                  style={{ width: 120 }}
+                />
+                <Select
+                  placeholder="全部状态"
+                  aria-label="按状态筛选"
+                  value={statusFilter}
+                  onChange={(value) => {
+                    setStatusFilter(value);
+                    setCurrent(1);
+                  }}
+                  options={[
+                    { value: -1, label: "全部状态" },
+                    { value: 0, label: "启用" },
+                    { value: 1, label: "禁用" },
+                  ]}
+                  style={{ width: 112 }}
+                />
+                <Input
+                  placeholder="搜索用户名"
+                  value={inputValue}
+                  onChange={handleInputChange}
+                  onPressEnter={() => handleSearch(inputValue)}
+                  style={{ width: 240 }}
+                  allowClear
+                />
+                <Button type="primary" icon={<SearchOutlined />} onClick={() => handleSearch(inputValue)}>
+                  搜索
+                </Button>
+                <Button icon={<ReloadOutlined />} onClick={handleReset}>
+                  重置
+                </Button>
+              </>
+            }
+          />
 
-      {loadFailed && (
-        <Alert
-          type="error"
-          title="无法读取账号列表"
-          action={<Button onClick={() => void fetchData()}>重试</Button>}
-        />
-      )}
-      <Table
-        columns={columns}
-        dataSource={data}
-        rowKey="id"
-        loading={loading}
-        size="middle"
-        pagination={false}
-        scroll={{ x: "max-content" }}
-        title={() => (
-          <div className={styles.tableHeader}>
-            <div className={styles.tableTitle}>账号列表</div>
-            <div className={styles.tableActions}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd} disabled={!currentUser?.canWrite}>
-                新增账号
-              </Button>
-            </div>
-          </div>
-        )}
-        footer={() => (
-          <div className={styles.pagination}>
-            <Pagination
-              current={current}
-              pageSize={pageSize}
-              total={total}
-              showSizeChanger
-              pageSizeOptions={[10, 20, 50, 100]}
-              showTotal={(total) => `共 ${total} 条`}
-              onChange={(page, size) => {
-                setCurrent(page);
-                setPageSize(size);
-              }}
-            />
-          </div>
-        )}
-      />
+          <ContentSectionCard
+            icon={<TeamOutlined />}
+            title="账号列表"
+            count={total}
+            actions={
+              embedded ? (
+                <Button type="primary" size="small" icon={<PlusOutlined />} onClick={handleAdd} disabled={!canWrite}>
+                  新增账号
+                </Button>
+              ) : undefined
+            }
+            footer={
+              total > 0 ? (
+                <Pagination
+                  size="small"
+                  current={current}
+                  pageSize={pageSize}
+                  total={total}
+                  showSizeChanger
+                  pageSizeOptions={[10, 20, 50, 100]}
+                  showTotal={(count) => `共 ${count} 条`}
+                  onChange={(page, size) => {
+                    setCurrent(page);
+                    setPageSize(size);
+                  }}
+                />
+              ) : null
+            }
+          >
+            {loadFailed ? (
+              <div className={styles.errorBlock}>
+                <Alert
+                  type="error"
+                  showIcon
+                  title="加载失败"
+                  action={
+                    <Button size="small" onClick={() => void fetchData()}>
+                      重试
+                    </Button>
+                  }
+                />
+              </div>
+            ) : (
+              <Table
+                columns={columns}
+                dataSource={data}
+                rowKey="id"
+                loading={loading}
+                size="middle"
+                pagination={false}
+                scroll={{ x: "max-content" }}
+              />
+            )}
+          </ContentSectionCard>
         </>
       )}
 

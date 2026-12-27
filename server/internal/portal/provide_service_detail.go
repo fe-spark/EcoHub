@@ -9,6 +9,7 @@ import (
 
 	"server/internal/config"
 	"server/internal/film"
+	"server/internal/film/shared"
 	filmsnapshot "server/internal/film/snapshot"
 	"server/internal/infra/db"
 	"server/internal/model"
@@ -260,29 +261,7 @@ func formatProvideFilmDetailWithConfig(snapshot model.FilmListSnapshot, movieDet
 // filterPlaySourcesByTVBoxConfig 按当前主站播放源配置过滤播放线路列表：
 // 未启用过滤时原样返回；启用后强制保留当前主站线路，按 IncludeManual 控制自建线路，其余按白名单保留。
 func filterPlaySourcesByTVBoxConfig(sources []model.PlayLinkVo, primarySourceID string, cfg model.TVBoxConfig) []model.PlayLinkVo {
-	if !cfg.FilterSources || len(sources) == 0 {
-		return sources
-	}
-	allowedSet := make(map[string]struct{}, len(cfg.AllowedSourceIDs))
-	for _, id := range cfg.AllowedSourceIDs {
-		allowedSet[id] = struct{}{}
-	}
-	filtered := make([]model.PlayLinkVo, 0, len(sources))
-	for _, source := range sources {
-		isManual := source.IsManual || source.SourceId == "manual"
-		isPrimary := primarySourceID != "" && source.SourceId == primarySourceID
-		if isManual {
-			if !cfg.IncludeManual {
-				continue
-			}
-		} else if !isPrimary {
-			if _, ok := allowedSet[source.SourceId]; !ok {
-				continue
-			}
-		}
-		filtered = append(filtered, source)
-	}
-	return filtered
+	return shared.FilterPlaySourcesByTVBoxConfig(sources, primarySourceID, cfg)
 }
 
 // formatProvidePlayLists 组装电视端 vod_play_from 与 vod_play_url：手动线路置顶，默认全量下发所有线路。

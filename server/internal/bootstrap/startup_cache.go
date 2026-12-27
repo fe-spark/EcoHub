@@ -15,6 +15,8 @@ var startupDerivedExactKeys = []string{
 	config.ActiveCategoryTreeKey,
 	config.TVBoxConfigCacheKey,
 	config.LiveChannelsCacheKey,
+	config.LiveEpgIndexCacheKey,
+	config.LiveEpgXMLCacheKey,
 	config.DailyUpdatesCatCacheKey,
 	config.LatestReleaseCacheKey,
 	config.LatestReleasePreCacheKey,

@@ -15,12 +15,12 @@ import (
 
 const defaultHTTPTimeout = 8 * time.Second
 
-func newHTTPClient(proxyEnabled bool, proxyURL string, timeout time.Duration) *http.Client {
+func newHTTPClient(proxyEnabled bool, proxyURL string, targetURL string, timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = defaultHTTPTimeout
 	}
 	targetProxy := ""
-	if proxyEnabled {
+	if proxyEnabled && !utils.IsPrivateOrLocalURL(targetURL) {
 		targetProxy = strings.TrimSpace(proxyURL)
 	}
 	return &http.Client{
@@ -53,7 +53,7 @@ func postJSON(
 		}
 	}
 
-	resp, err := newHTTPClient(proxyEnabled, proxyURL, timeout).Do(req)
+	resp, err := newHTTPClient(proxyEnabled, proxyURL, endpoint, timeout).Do(req)
 	if err != nil {
 		return err
 	}

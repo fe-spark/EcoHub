@@ -56,15 +56,24 @@ export function useFormDirtyTracker<T extends Record<string, any>>(
     }
   }, [initialValues]);
 
-  // 用户修改表单字段时触发
-  const onValuesChange = useCallback((_changedValues: any, allValues: T) => {
+  // 主动比对当前完整表单值（含未挂载字段与编程式 setFieldsValue 改动）与基准数据
+  const syncDirty = useCallback(() => {
     if (!baselineRef.current) {
       setIsDirty(false);
       return;
     }
-    const equal = isFormValuesEqual(allValues, baselineRef.current);
+    const current = form.getFieldsValue(true) as T;
+    const equal = isFormValuesEqual(current, baselineRef.current);
     setIsDirty(!equal);
-  }, []);
+  }, [form]);
+
+  // 用户修改表单字段时触发（读取完整 store，避免条件卸载字段导致 isDirty 失真）
+  const onValuesChange = useCallback(
+    (_changedValues: any, _allValues: T) => {
+      syncDirty();
+    },
+    [syncDirty]
+  );
 
   // 放弃更改并还原为初始基准
   const resetToBaseline = useCallback(() => {
@@ -77,6 +86,7 @@ export function useFormDirtyTracker<T extends Record<string, any>>(
   return {
     isDirty,
     setIsDirty,
+    syncDirty,
     onValuesChange,
     setBaseline,
     resetToBaseline,

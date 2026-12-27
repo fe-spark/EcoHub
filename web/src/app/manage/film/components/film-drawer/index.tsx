@@ -76,6 +76,143 @@ export default function FilmDrawer({
   const [editAutoSync, setEditAutoSync] = useState(true);
   const [syncingOrigin, setSyncingOrigin] = useState(false);
   const allCategoryListRef = useRef<any[]>([]);
+  const peerPreviewSeqRef = useRef(0);
+  const peerPreviewSigRef = useRef("");
+  const importOriginRef = useRef<{ sourceId: string; sourceMid: number } | null>(null);
+  const playOwnerSourceIdRef = useRef("");
+  playOwnerSourceIdRef.current = playOwnerSourceId;
+
+  const refreshPeerLinesPreview = useCallback(
+    async (override?: {
+      mid?: number;
+      sourceId?: string;
+      importSourceId?: string;
+      importSourceMid?: number;
+      name?: string;
+      dbId?: number;
+      pid?: number;
+      cName?: string;
+      force?: boolean;
+    }) => {
+      const effectiveOwnerSourceId = String(
+        override?.sourceId ?? playOwnerSourceIdRef.current ?? primaryId,
+      ).trim();
+      const mid = override?.mid !== undefined ? override.mid : Number(filmId) || 0;
+      const importSourceId = String(
+        override?.importSourceId ??
+          (filmId
+            ? loadedDetailRef.current?.importSourceId
+            : importOriginRef.current?.sourceId) ??
+          "",
+      ).trim();
+      const importSourceMid =
+        override?.importSourceMid !== undefined
+          ? override.importSourceMid
+          : Number(
+              filmId
+                ? loadedDetailRef.current?.importSourceMid
+                : importOriginRef.current?.sourceMid,
+            ) || 0;
+      const name = String(
+        override?.name !== undefined ? override.name : form.getFieldValue("name") ?? "",
+      ).trim();
+      const dbId =
+        override?.dbId !== undefined
+          ? Number(override.dbId) || 0
+          : Number(form.getFieldValue("dbId")) || 0;
+      const pid =
+        override?.pid !== undefined
+          ? Number(override.pid) || 0
+          : Number(form.getFieldValue("pid")) || 0;
+      const cName = String(
+        override?.cName !== undefined ? override.cName : form.getFieldValue("cName") ?? "",
+      ).trim();
+
+      const sig = JSON.stringify({
+        mid,
+        sourceId: effectiveOwnerSourceId,
+        importSourceId,
+        importSourceMid,
+        name,
+        dbId,
+        pid,
+        cName,
+      });
+      if (!override?.force && sig === peerPreviewSigRef.current) {
+        return;
+      }
+      peerPreviewSigRef.current = sig;
+      const seq = ++peerPreviewSeqRef.current;
+
+      const replacePeerLines = (nextPeers: PlayLine[]) => {
+        setPlayLines((prev) => {
+          const ownerOnly = prev.filter(
+            (l) => !effectiveOwnerSourceId || isSourcePlayLine(l, effectiveOwnerSourceId),
+          );
+          return [...ownerOnly, ...nextPeers];
+        });
+      };
+
+      if (!name && dbId <= 0) {
+        replacePeerLines([]);
+        return;
+      }
+      try {
+        const resp = await ApiGet<PlayLine[]>("/manage/film/peer-lines", {
+          mid: mid || undefined,
+          sourceId: effectiveOwnerSourceId || undefined,
+          importSourceId: importSourceId || undefined,
+          importSourceMid: importSourceMid || undefined,
+          name: name || undefined,
+          dbId: dbId || undefined,
+          pid: pid || undefined,
+          cName: cName || undefined,
+        });
+        if (seq !== peerPreviewSeqRef.current) return;
+        if (resp.code === 0 && Array.isArray(resp.data)) {
+          replacePeerLines(resp.data);
+        } else {
+          peerPreviewSigRef.current = "";
+        }
+      } catch {
+        // 预览失败保持当前线路列表并回滚签名，允许后续同参数重试
+        if (seq === peerPreviewSeqRef.current) {
+          peerPreviewSigRef.current = "";
+        }
+      }
+    },
+    [filmId, form, primaryId],
+  );
+
+  const handleAfterImportPrefill = useCallback(
+    (params: {
+      sourceId: string;
+      importSourceId: string;
+      importSourceMid: number;
+      name: string;
+      dbId: number;
+      pid: number;
+      cName: string;
+    }) => {
+      importOriginRef.current = {
+        sourceId: params.importSourceId,
+        sourceMid: params.importSourceMid,
+      };
+      playOwnerSourceIdRef.current = params.sourceId;
+      void refreshPeerLinesPreview({
+        mid: 0,
+        sourceId: params.sourceId,
+        importSourceId: params.importSourceId,
+        importSourceMid: params.importSourceMid,
+        name: params.name,
+        dbId: params.dbId,
+        pid: params.pid,
+        cName: params.cName,
+        force: true,
+      });
+    },
+    [refreshPeerLinesPreview],
+  );
 
   const {
     importPickerOpen,
@@ -103,6 +240,7 @@ export default function FilmDrawer({
     setLineLinksMap,
     setLineNamesMap,
     onEditExistingFilm,
+    onAfterPrefill: handleAfterImportPrefill,
   });
 
   const watchedFollowPosterSource = Form.useWatch("followPosterSource", form);
@@ -197,13 +335,13 @@ export default function FilmDrawer({
         }
       }
       setPlayOwnerSourceId(resolvedOwnerSourceId);
-      setPlayLines(lines);
+      setPlayLines(allLines);
       const initialLinks: Record<string, string> = {};
       const initialNames: Record<string, string> = {};
       lines.forEach((l) => {
         const k = l.id || l.name;
         initialLinks[k] = formatEpisodesToPlayLink(l.linkList || []);
-        initialNames[k] = l.name || l.id || "";
+        initialNames[k] = l.rawName || l.name || l.id || "";
       });
       setLineLinksMap(initialLinks);
       setLineNamesMap(initialNames);
@@ -214,7 +352,7 @@ export default function FilmDrawer({
           ? formatEpisodesToPlayLink(ownerLine.linkList)
           : "";
 
-      form.setFieldsValue({
+      const detailFormValues = {
         ...buildFilmDetailFormValues(
           filmData,
           cat,
@@ -225,7 +363,18 @@ export default function FilmDrawer({
           formattedPlayLink,
         ),
         sourceId: primaryId,
+      };
+      peerPreviewSigRef.current = JSON.stringify({
+        mid: Number(filmData.id) || 0,
+        sourceId: resolvedOwnerSourceId,
+        importSourceId: String(filmData.importSourceId || "").trim(),
+        importSourceMid: Number(filmData.importSourceMid) || 0,
+        name: String(detailFormValues.name || "").trim(),
+        dbId: Number(detailFormValues.dbId) || 0,
+        pid: Number(detailFormValues.pid) || 0,
+        cName: String(detailFormValues.cName || "").trim(),
       });
+      form.setFieldsValue(detailFormValues);
     },
     [form, primaryId],
   );
@@ -244,6 +393,10 @@ export default function FilmDrawer({
       return;
     }
     let cancelled = false;
+    peerPreviewSeqRef.current += 1;
+    peerPreviewSigRef.current = "";
+    importOriginRef.current = null;
+    playOwnerSourceIdRef.current = "";
     setFetching(true);
     setTmdbSnapshot(null);
     resetImportState();
@@ -313,15 +466,19 @@ export default function FilmDrawer({
   const handleClassChange = (value?: number) => {
     if (!value) {
       form.setFieldsValue({ cid: undefined, pid: 0, cName: "" });
+      void refreshPeerLinesPreview({ pid: 0, cName: "" });
       return;
     }
     const selected = allCategoryList.find((c) => Number(c.id) === Number(value));
     if (selected) {
+      const nextPid = Number(selected.pid <= 0 ? selected.id : selected.pid);
+      const nextCName = selected.name;
       form.setFieldsValue({
         cid: Number(selected.id),
-        pid: Number(selected.pid <= 0 ? selected.id : selected.pid),
-        cName: selected.name,
+        pid: nextPid,
+        cName: nextCName,
       });
+      void refreshPeerLinesPreview({ pid: nextPid, cName: nextCName });
     }
   };
 
@@ -358,6 +515,9 @@ export default function FilmDrawer({
       }
     }
     form.setFieldsValue(updates);
+    if (updates.name !== undefined) {
+      void refreshPeerLinesPreview({ name: String(updates.name || "") });
+    }
     message.success("预填完成");
   };
 
@@ -365,6 +525,10 @@ export default function FilmDrawer({
     if (!tmdbSnapshot) return;
     form.setFieldsValue(tmdbSnapshot);
     setTmdbSnapshot(null);
+    void refreshPeerLinesPreview({
+      name: String(tmdbSnapshot.name ?? ""),
+      dbId: Number(tmdbSnapshot.dbId) || 0,
+    });
     message.info("已撤销");
   };
 
@@ -516,6 +680,7 @@ export default function FilmDrawer({
       if (detailResp.code === 0 && detailResp.data) {
         const filmData = detailResp.data.detail || detailResp.data;
         const manual = Boolean(detailResp.data.isManualFilm);
+        peerPreviewSeqRef.current += 1;
         setIsManualFilm(manual);
         setEditAutoSync(filmData.importAutoSync !== false);
         loadedDetailRef.current = filmData;
@@ -535,16 +700,20 @@ export default function FilmDrawer({
 
   const restorePlayLinesState = useCallback(
     (nameOverrides?: Record<string, string>) => {
+      const effectiveOwnerSourceId = String(playOwnerSourceId || primaryId).trim();
+      const ownerLines = playLines.filter(
+        (l) => !effectiveOwnerSourceId || isSourcePlayLine(l, effectiveOwnerSourceId),
+      );
       const restoredLinks: Record<string, string> = {};
       const restoredNames: Record<string, string> = {};
-      playLines.forEach((l) => {
+      ownerLines.forEach((l) => {
         const k = l.id || l.name;
         restoredLinks[k] = formatEpisodesToPlayLink(l.linkList || []);
-        restoredNames[k] = nameOverrides?.[k] || l.name || l.id || "";
+        restoredNames[k] = nameOverrides?.[k] || l.rawName || l.name || l.id || "";
       });
       setLineLinksMap(restoredLinks);
       setLineNamesMap(restoredNames);
-      const firstLine = playLines[0];
+      const firstLine = ownerLines[0];
       if (firstLine) {
         const firstKey = firstLine.id || firstLine.name;
         form.setFieldsValue({
@@ -553,7 +722,7 @@ export default function FilmDrawer({
         });
       }
     },
-    [form, playLines],
+    [form, playLines, playOwnerSourceId, primaryId],
   );
 
   const handleEditAutoSyncChange = useCallback(
@@ -577,6 +746,10 @@ export default function FilmDrawer({
   );
 
   const handleAfterClose = () => {
+    peerPreviewSeqRef.current += 1;
+    peerPreviewSigRef.current = "";
+    importOriginRef.current = null;
+    playOwnerSourceIdRef.current = "";
     form.resetFields();
     setTmdbSnapshot(null);
     setLoadedDetail(null);
@@ -687,9 +860,10 @@ export default function FilmDrawer({
                 onOpenPicker={() => setPickerOpen(true)}
                 onCustomUpload={customUpload}
                 onClassChange={handleClassChange}
+                onMatchFieldBlur={() => void refreshPeerLinesPreview()}
               />
 
-              <FilmMetaSections />
+              <FilmMetaSections onMatchFieldBlur={() => void refreshPeerLinesPreview()} />
 
               <FilmPlaySection
                 lines={playLines}

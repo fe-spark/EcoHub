@@ -7,16 +7,20 @@ import {
   Flex,
   Input,
   Modal,
+  Pagination,
   Segmented,
   Space,
   Table,
   Tag,
   Typography,
 } from "antd";
+import { AuditOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
+import { ContentFilterBar, ContentSectionCard } from "@/app/manage/components/content-shell";
 import { ApiGet, ApiPost } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
+import styles from "./index.module.less";
 
 export type SubscriptionRequestRow = {
   userId: number;
@@ -249,67 +253,82 @@ export function SubscriptionRequestsTab({
   ];
 
   return (
-    <Flex vertical gap={12}>
-      <Flex justify="space-between" align="center" wrap gap={8}>
-        <Segmented
-          value={statusFilter}
-          options={STATUS_FILTER_OPTIONS}
-          onChange={(val) => {
-            setStatusFilter(String(val));
-            setPage(1);
-          }}
-        />
-        <Button onClick={() => void loadList()} loading={loading}>
-          刷新
-        </Button>
-      </Flex>
+    <Flex vertical gap={16}>
+      <ContentFilterBar
+        lead={
+          <Segmented
+            value={statusFilter}
+            options={STATUS_FILTER_OPTIONS}
+            onChange={(val) => {
+              setStatusFilter(String(val));
+              setPage(1);
+            }}
+          />
+        }
+        actions={
+          <Button icon={<ReloadOutlined />} onClick={() => void loadList()} loading={loading}>
+            刷新
+          </Button>
+        }
+      />
 
-      {error ? (
-        <Alert
-          type="error"
-          title="读取申请列表失败"
-          action={
-            <Button size="small" onClick={() => void loadList()}>
-              重试
-            </Button>
-          }
-        />
-      ) : (
-        <Table<SubscriptionRequestRow>
-          rowKey="userId"
-          dataSource={rows}
-          columns={columns}
-          loading={loading}
-          size="middle"
-          scroll={{ x: "max-content" }}
-          locale={{ emptyText: "暂无申请记录" }}
-          pagination={{
-            current: page,
-            pageSize: 20,
-            total,
-            onChange: setPage,
-            showSizeChanger: false,
-            showTotal: (count) => `共 ${count} 条`,
-          }}
-        />
-      )}
+      <ContentSectionCard
+        icon={<AuditOutlined />}
+        title="订阅申请"
+        count={total}
+        footer={
+          total > 0 ? (
+            <Pagination
+              size="small"
+              current={page}
+              pageSize={20}
+              total={total}
+              showSizeChanger={false}
+              showTotal={(count) => `共 ${count} 条`}
+              onChange={setPage}
+            />
+          ) : null
+        }
+      >
+        {error ? (
+          <div className={styles.errorBlock}>
+            <Alert
+              type="error"
+              showIcon
+              title="加载失败"
+              action={
+                <Button size="small" onClick={() => void loadList()}>
+                  重试
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <Table<SubscriptionRequestRow>
+            rowKey="userId"
+            dataSource={rows}
+            columns={columns}
+            loading={loading}
+            size="middle"
+            pagination={false}
+            scroll={{ x: "max-content" }}
+            locale={{ emptyText: "暂无申请记录" }}
+          />
+        )}
+      </ContentSectionCard>
 
       <Modal
         open={approveTarget !== null}
         centered
-        title={approveTarget ? `通过 ${approveTarget.userName} 的订阅申请` : "通过申请"}
+        title={approveTarget ? `通过申请 · ${approveTarget.userName}` : "通过申请"}
         width={420}
         onCancel={() => !submitting && setApproveTarget(null)}
         onOk={() => void submitApprove()}
-        okText="通过并签发"
+        okText="通过"
         confirmLoading={submitting}
       >
         <Flex vertical gap={12} style={{ paddingTop: 8 }}>
-          <Typography.Text type="secondary">
-            {approveTarget?.hasSubscription
-              ? "该账号已有订阅，通过后将保留原链接并顺延有效期。"
-              : "选择本次签发的订阅有效期（按目标日期 00:00 到期）："}
-          </Typography.Text>
+          <Typography.Text strong>有效期</Typography.Text>
           <Segmented<DurationChoice>
             block
             value={duration}
@@ -323,11 +342,11 @@ export function SubscriptionRequestsTab({
       <Modal
         open={rejectTarget !== null}
         centered
-        title={rejectTarget ? `拒绝 ${rejectTarget.userName} 的订阅申请` : "拒绝申请"}
+        title={rejectTarget ? `拒绝申请 · ${rejectTarget.userName}` : "拒绝申请"}
         width={420}
         onCancel={() => !submitting && setRejectTarget(null)}
         onOk={() => void submitReject()}
-        okText="确认拒绝"
+        okText="拒绝"
         okButtonProps={{ danger: true }}
         confirmLoading={submitting}
       >
@@ -336,7 +355,7 @@ export function SubscriptionRequestsTab({
             rows={3}
             maxLength={200}
             showCount
-            placeholder="可选填拒绝原因，用户可查看并重新申请"
+            placeholder="拒绝原因（选填）"
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
             disabled={submitting}

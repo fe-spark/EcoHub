@@ -1,3 +1,27 @@
+正式版 **v3.4.5**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5/docs/deploy.md)。
+
+### 配套客户端
+
+- Android：[v1.4.0](https://github.com/fe-spark/EcoHub-for-Android/releases/tag/v1.4.0)
+- OHOS：[v1.7.0](https://github.com/fe-spark/EcoHub-for-OHOS/releases/tag/v1.7.0)
+
+### 升级说明
+
+- v3.x：通过 `ecohub` 安装的，执行 `ecohub update` 或将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5` 后更新；从 v3.4.4 升级会重建直播表且不保留旧直播数据。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.5 更新内容
+
+新增 IPTV-API 托管直播。  
+新增 EPG 节目单与台标反代。  
+新增弹幕配置页与代理开关。  
+新增影片聚合线路预览。  
+修复跨站导入归因与去重。  
+修复直播同步锁与权限判定。  
+优化内网直连与数据库参数。  
+
+---
+
 正式版 **v3.4.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.4`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.4/docs/deploy.md)。
 
 ### 升级说明

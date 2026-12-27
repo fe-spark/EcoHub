@@ -41,7 +41,7 @@ REDIS_DB=0
 
 - 进程启动时读取当前目录的 `.env`，因此须在 `server/` 目录中运行。已存在的环境变量不会被 `.env` 覆盖。
 - API 默认监听 `:8080`。
-- 首次启动时建表，并写入网站配置、管理员 `admin`、12 个预设采集站和 4 条计划任务。
+- 首次启动时建表，并写入网站配置、管理员 `admin`、12 个预设采集站和 5 条计划任务。
 - 对外部署时须将 `JWT_SECRET` 替换为随机字符串，可通过 `openssl rand -hex 32` 生成。
 
 ### 在容器中运行后端
@@ -87,8 +87,8 @@ docker compose up -d --build server
 1. 检查升级助手模式并初始化运行日志；随后依次连接 Redis 和 MySQL，各重试 30 次，间隔 2 秒，仍无法连接时退出。
 2. 装配跨模块回调（含采集索引封口后自动同步推荐榜单、清理分类与搜索缓存），并启动 Redis / MySQL 健康检查。
 3. 应用可信代理与请求策略中间件，标记启动中（`MarkServerStarting`）后**先监听 HTTP 端口**（未就绪前 `/api/health` 与维护态中间件返回 `503`）。
-4. 在 MySQL 咨询锁保护下执行 `internal/migration/` 尚未执行的版本迁移并 `AutoMigrate` 建表对齐索引；初始化默认账号 `admin`、预设采集站、分类规则、网站基本配置、默认海报源与数据分析配置，标记中断记录并注册计划任务。
-5. 刷新采集站目录、等待内存搜索索引构建完毕后调用 `MarkServerReady()` 对外提供完整服务；随后启动版本检查轮询、数据分析采集器、跨站后台任务、观影账号定期清理及首页自动同步。收到停机信号时先停止采集并刷新未落盘访问统计，再优雅退出。
+4. 在 MySQL 咨询锁保护下执行 `internal/migration/` 尚未执行的版本迁移并 `AutoMigrate` 建表对齐索引；注册直播定时同步回调（`RegisterLiveSyncHandler`），初始化默认账号 `admin`、预设采集站、分类规则、网站基本配置、默认海报源与数据分析配置，标记中断记录并注册计划任务。
+5. 刷新采集站目录、等待内存搜索索引构建完毕后调用 `MarkServerReady()` 对外提供完整服务；随后启动版本检查轮询、数据分析采集器、跨站后台任务、观影账号定期清理、直播 EPG 预热（`WarmupEpgOnStartup`）及首页自动同步。收到停机信号时先停止采集并刷新未落盘访问统计，再优雅退出。
 
 `admin` 已存在时不会修改其密码。其他账号在后台「用户账号」中创建。
 
@@ -110,6 +110,8 @@ docker compose up -d --build server
 | POST | `/api/stats/view` |
 | GET | `/api/profile-avatar/:id/:revision` | 用户头像图片 |
 | GET | `/api/live/channels` | 公共电视直播频道 |
+| GET | `/api/live/epg/now` | 批量获取频道当前在播与下一节目 |
+| GET | `/api/live/epg` | 单频道按日节目单 |
 | GET、POST | `/api/film/danmaku` |
 
 订阅与媒体过滤接口（独立由「第三方订阅」三态模式控制：`legacy` 站点共享免密钥、`account` 仅账号专属 `s_` 链接并停用 `app`、`disabled` 拒绝所有订阅）：
@@ -120,7 +122,10 @@ docker compose up -d --build server
 | GET | `/api/provide/tvbox` | TVBox / 影视仓 |
 | GET | `/api/provide/vod` | MacCMS |
 | GET | `/api/provide/live` | 直播源订阅 |
+| GET | `/api/provide/live/epg.xml`（及 `.gz`） | XMLTV 节目单订阅（Redis 预压缩） |
+| GET | `/api/provide/live/epg/diyp` | DIYP 协议 EPG JSON |
 | GET | `/api/hls/clean` | HLS 广告过滤子清单（独立守卫） |
+| GET | `/api/live/logo/:hash` | 白名单直播台标反代（与 `/api/hls/clean` 共用守卫） |
 
 不受私有化访问限制的接口：
 
@@ -163,9 +168,9 @@ server/
 ├── internal/film/              # 影片核心模块（cache/、catalog/、converter/、query/、shared/、snapshot/、writer/）
 ├── internal/hlsfilter/         # HLS 广告过滤子清单处理
 ├── internal/hotchart/          # 豆瓣 / Bangumi 热门榜单抓取与缓存
-├── internal/httpx/             # HTTP 客户端与代理传输工具
+├── internal/httpx/             # 请求基准地址解析与 UA/管理员判定
 ├── internal/infra/             # db（MySQL、Redis 连接）与 syslog（运行日志）
-├── internal/live/              # 电视直播源管理与公共频道接口
+├── internal/live/              # IPTV-API 托管、EPG 解析与输出、台标反代及后台频道维护
 ├── internal/mailer/            # SMTP 邮件发送（支持 TLS / STARTTLS / 上下文取消）
 ├── internal/mapping/           # 跨站影片匹配键管理
 ├── internal/mediaproxy/        # 媒体播放与图片代理配置
@@ -177,7 +182,6 @@ server/
 ├── internal/proxy/             # 后台出站网络代理配置
 ├── internal/recommend/         # 首页推荐分组与榜单自动同步
 ├── internal/repobase/          # 跨表通用持久化、配置读写与迁移入口
-├── internal/repository/film/   # 静态资源迁移辅助（static/）
 ├── internal/router/            # 路由、请求策略与维护态拦截中间件
 ├── internal/siteops/           # 站点配置与数据重置运维操作
 ├── internal/sourcecatalog/     # 采集站目录、主站与统计缓存

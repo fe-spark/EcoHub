@@ -1,21 +1,16 @@
 package live
 
 import (
-	"context"
 	"errors"
-	"net/http"
+	"log"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"server/internal/config"
 	"server/internal/infra/db"
 	"server/internal/model"
-	"server/internal/repobase"
-	"server/internal/utils"
 
-	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
@@ -28,240 +23,217 @@ const (
 
 type LiveService struct{}
 
-type liveCacheSnapshot struct {
-	ver       uint64
-	valid     bool
-	expiresAt time.Time
-	mdb       *gorm.DB
-	rdb       *redis.Client
-	payload   model.LiveChannelsPayload
-}
-
 var (
-	LiveSvc         = new(LiveService)
-	liveSfGroup     singleflight.Group
-	liveCacheMu     sync.Mutex
-	liveCacheVer    atomic.Uint64
-	liveMemSnapshot liveCacheSnapshot
+	LiveSvc            = new(LiveService)
+	ErrLiveSyncRunning = errors.New("直播同步任务正在执行中")
+	errLiveSyncStale   = errors.New("直播源配置已变更，已放弃旧同步")
+	liveSfGroup        singleflight.Group
+	liveChannelsCache  gzipCache[model.LiveChannelsPayload]
+	liveSyncStateMu    sync.Mutex
+	liveSyncRunning    bool
+	liveSyncPending    bool
+	liveWriteMu        sync.Mutex
 )
-
-func isMissingLiveTableErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "no such table") ||
-		strings.Contains(msg, "doesn't exist") ||
-		strings.Contains(msg, "error 1146")
-}
-
-func normalizeSourceKind(kind string) string {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case model.LiveSourceKindM3U:
-		return model.LiveSourceKindM3U
-	case model.LiveSourceKindTXT:
-		return model.LiveSourceKindTXT
-	case model.LiveSourceKindManual:
-		return model.LiveSourceKindManual
-	default:
-		return ""
-	}
-}
 
 // DropLiveCache 清理聚合直播频道缓存并推进版本号，阻断在途构建写回旧数据
 func DropLiveCache() {
-	liveCacheMu.Lock()
-	liveCacheVer.Add(1)
-	liveMemSnapshot = liveCacheSnapshot{}
-	if db.Rdb != nil {
-		db.Rdb.Del(db.Cxt, config.LiveChannelsCacheKey)
-	}
-	liveCacheMu.Unlock()
+	resetIPTVApiEnabledCache()
+	liveChannelsCache.drop(config.LiveChannelsCacheKey)
+	invalidateProxiedLogos()
 	liveSfGroup.Forget("public-channels")
+	liveSfGroup.Forget("rehydrate-logos")
 }
 
-// ListSources 返回后台配置的所有直播源
-func (s *LiveService) ListSources() ([]model.LiveSource, error) {
+// RunScheduledSync 供计划任务调用的直播定时同步入口。
+// 返回 executed=false 且 err=nil 表示未启用或与在途同步撞车跳过（不刷新上次执行时间、不触发失败告警）。
+func (s *LiveService) RunScheduledSync(manual bool) (bool, error) {
 	if db.Mdb == nil {
-		return nil, errors.New("数据库未连接")
+		return false, errors.New("数据库未连接")
 	}
-	var list []model.LiveSource
-	if err := db.Mdb.Order("sort asc, id asc").Find(&list).Error; err != nil {
-		return nil, err
+	src, err := findManagedIPTVApiSource()
+	if err != nil {
+		return false, err
 	}
-	return list, nil
+	if src == nil || !src.Enabled {
+		if manual {
+			return false, errors.New("未启用 IPTV-API")
+		}
+		return false, nil
+	}
+	_, epgWarn, err := s.syncManagedSourceAndEpg(src)
+	if errors.Is(err, ErrLiveSyncRunning) || errors.Is(err, errLiveSyncStale) {
+		if !manual {
+			if errors.Is(err, ErrLiveSyncRunning) {
+				log.Printf("[LiveSync] 已有同步任务在执行，跳过本轮定时同步")
+			} else {
+				log.Printf("[LiveSync] 直播源配置已变更，跳过本轮旧同步结果")
+			}
+			return false, nil
+		}
+		return false, err
+	}
+	if err != nil {
+		return true, err
+	}
+	if epgWarn != "" {
+		return true, errors.New(epgWarn)
+	}
+	return true, nil
 }
 
-// SaveSource 新增或更新直播源，并立即尝试解析同步频道
-func (s *LiveService) SaveSource(req model.LiveSourceSaveReq) (*model.LiveSource, string, error) {
+// SyncIPTVApi 同步已启用的 IPTV-API 托管源并刷新 EPG（返回可选的 EPG 告警信息）
+func (s *LiveService) SyncIPTVApi() (*model.LiveSource, string, error) {
 	if db.Mdb == nil {
 		return nil, "", errors.New("数据库未连接")
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		return nil, "", errors.New("直播源名称不能为空")
+	src, err := findManagedIPTVApiSource()
+	if err != nil {
+		return nil, "", err
 	}
-	kind := normalizeSourceKind(req.Kind)
-	if kind == "" {
-		return nil, "", errors.New("不支持的直播源类型")
+	if src == nil || !src.Enabled {
+		return src, "", nil
 	}
-	uri := strings.TrimSpace(req.URI)
-	content := strings.TrimSpace(req.Content)
+	return s.syncManagedSourceAndEpg(src)
+}
 
-	if kind == model.LiveSourceKindManual {
-		if content == "" {
-			return nil, "", errors.New("手动源内容不能为空")
-		}
-		uri = ""
-		req.UseProxy = false
-	} else {
-		if !utils.IsSafeOutboundURL(uri) {
-			return nil, "", errors.New("订阅地址无效或不允许访问内网地址")
-		}
-		content = ""
-		if req.UseProxy {
-			if ok, _ := isGlobalProxyReady(); !ok {
-				return nil, "", errors.New("全局网络代理未开启，无法启用出站代理")
-			}
-		}
+func (s *LiveService) runSingleManagedSync(src *model.LiveSource) (*model.LiveSource, string, error) {
+	synced, err := s.syncSourceRecord(src)
+	if err != nil {
+		return synced, "", err
 	}
-
-	var src model.LiveSource
-	if req.ID > 0 {
-		if err := db.Mdb.First(&src, req.ID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, "", errors.New("直播源不存在")
-			}
-			return nil, "", err
-		}
-		src.Name = name
-		src.Kind = kind
-		src.URI = uri
-		src.Content = content
-		src.UseProxy = req.UseProxy
-		src.Enabled = req.Enabled
-		src.Sort = req.Sort
-		if err := db.Mdb.Save(&src).Error; err != nil {
-			return nil, "", err
-		}
-	} else {
-		src = model.LiveSource{
-			Name:     name,
-			Kind:     kind,
-			URI:      uri,
-			Content:  content,
-			UseProxy: req.UseProxy,
-			Enabled:  req.Enabled,
-			Sort:     req.Sort,
-		}
-		if err := db.Mdb.Create(&src).Error; err != nil {
-			return nil, "", err
-		}
-	}
-
-	synced, syncErr := s.syncSourceRecord(&src)
-	if syncErr != nil {
-		// 远端源允许先保存再排障，返回已保存对象及同步提示
-		var latest model.LiveSource
-		if err := db.Mdb.First(&latest, src.ID).Error; err == nil {
-			src = latest
-		}
-		DropLiveCache()
-		return &src, syncErr.Error(), nil
+	if _, epgErr := s.RefreshEpg(); epgErr != nil {
+		return synced, "EPG 刷新失败: " + truncateErrMsg(epgErr.Error()), nil
 	}
 	return synced, "", nil
 }
 
-// SetSourceState 切换直播源启停状态
-func (s *LiveService) SetSourceState(id uint, enabled bool) error {
-	if db.Mdb == nil {
-		return errors.New("数据库未连接")
+func tryAcquireLiveSync() bool {
+	liveSyncStateMu.Lock()
+	defer liveSyncStateMu.Unlock()
+	if liveSyncRunning {
+		return false
 	}
-	res := db.Mdb.Model(&model.LiveSource{}).Where("id = ?", id).Update("enabled", enabled)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return errors.New("直播源不存在")
-	}
-	DropLiveCache()
-	return nil
+	liveSyncRunning = true
+	return true
 }
 
-// DeleteSource 删除直播源及其下所有解析频道
-func (s *LiveService) DeleteSource(id uint) error {
-	if db.Mdb == nil {
-		return errors.New("数据库未连接")
+func acquireLiveSyncOrMarkPending() bool {
+	liveSyncStateMu.Lock()
+	defer liveSyncStateMu.Unlock()
+	if liveSyncRunning {
+		liveSyncPending = true
+		return false
 	}
-	err := db.Mdb.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("source_id = ?", id).Delete(&model.LiveChannel{}).Error; err != nil {
-			return err
-		}
-		res := tx.Delete(&model.LiveSource{}, id)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return errors.New("直播源不存在")
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	DropLiveCache()
-	return nil
+	liveSyncRunning = true
+	return true
 }
 
-// SyncSource 拉取并解析远端订阅直播源的频道列表
-func (s *LiveService) SyncSource(id uint) (*model.LiveSource, error) {
-	if db.Mdb == nil {
-		return nil, errors.New("数据库未连接")
-	}
-	var src model.LiveSource
-	if err := db.Mdb.First(&src, id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("直播源不存在")
+func clearLiveSyncPending() {
+	liveSyncStateMu.Lock()
+	liveSyncPending = false
+	liveSyncStateMu.Unlock()
+}
+
+func (s *LiveService) releaseLiveSyncLock() {
+	defer func() {
+		liveSyncStateMu.Lock()
+		liveSyncRunning = false
+		liveSyncStateMu.Unlock()
+	}()
+	// 同一把互斥锁保护 running/pending 状态切换，避免释放锁前丢失 pending 唤醒
+	for {
+		liveSyncStateMu.Lock()
+		if !liveSyncPending {
+			liveSyncRunning = false
+			liveSyncStateMu.Unlock()
+			return
 		}
-		return nil, err
+		liveSyncPending = false
+		liveSyncStateMu.Unlock()
+
+		latest, lErr := findManagedIPTVApiSource()
+		if lErr != nil {
+			log.Printf("[LiveSync] 排空待同步配置读取源失败: %v", lErr)
+			liveSyncStateMu.Lock()
+			liveSyncPending = false
+			liveSyncRunning = false
+			liveSyncStateMu.Unlock()
+			return
+		}
+		if latest == nil || !latest.Enabled {
+			// 回到循环头复核 pending，防止查询期间有新启用配置登记的唤醒被丢弃
+			continue
+		}
+		if _, epgWarn, err := s.runSingleManagedSync(latest); err != nil {
+			log.Printf("[LiveSync] 排空待同步配置失败: %v", err)
+		} else if epgWarn != "" {
+			log.Printf("[LiveSync] 排空待同步配置告警: %s", epgWarn)
+		}
 	}
-	if src.Kind == model.LiveSourceKindManual {
-		return nil, errors.New("本地文本源不支持同步，请直接编辑保存")
+}
+
+func (s *LiveService) syncManagedSourceAndEpg(src *model.LiveSource) (*model.LiveSource, string, error) {
+	if !tryAcquireLiveSync() {
+		return src, "", ErrLiveSyncRunning
 	}
-	return s.syncSourceRecord(&src)
+	defer s.releaseLiveSyncLock()
+	return s.runSingleManagedSync(src)
+}
+
+// syncSavedManagedSource 供保存配置后调用：若与在途同步撞锁，则在互斥锁内原子登记 pending，由持锁方退出前排空执行
+func (s *LiveService) syncSavedManagedSource(src *model.LiveSource) (*model.LiveSource, string, error) {
+	if !acquireLiveSyncOrMarkPending() {
+		return src, "", ErrLiveSyncRunning
+	}
+	defer s.releaseLiveSyncLock()
+	return s.runSingleManagedSync(src)
+}
+
+func isLiveSourceConfigChanged(existing, snap *model.LiveSource) bool {
+	if existing == nil || snap == nil {
+		return true
+	}
+	return existing.URI != snap.URI ||
+		existing.Kind != snap.Kind ||
+		existing.AuthToken != snap.AuthToken ||
+		existing.Enabled != snap.Enabled
+}
+
+func recordLiveSyncErrorIfUnchanged(snap *model.LiveSource, errMsg string) {
+	if db.Mdb == nil || snap == nil {
+		return
+	}
+	liveWriteMu.Lock()
+	defer liveWriteMu.Unlock()
+	_ = db.Mdb.Model(&model.LiveSource{}).
+		Where("id = ? AND uri = ? AND kind = ? AND auth_token = ? AND enabled = ?",
+			snap.ID, snap.URI, snap.Kind, snap.AuthToken, snap.Enabled).
+		Updates(map[string]any{
+			"last_sync_at": time.Now().Unix(),
+			"last_error":   truncateErrMsg(errMsg),
+		}).Error
 }
 
 func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource, error) {
 	if src == nil {
-		return nil, errors.New("直播源不存在")
+		return nil, errors.New("IPTV-API 源不存在")
 	}
-	var rawContent string
-	if src.Kind == model.LiveSourceKindManual {
-		rawContent = src.Content
-	} else {
-		var fetchErr error
-		rawContent, fetchErr = fetchRemotePlaylist(src.URI, src.UseProxy)
-		if fetchErr != nil {
-			_ = db.Mdb.Model(&model.LiveSource{}).Where("id = ?", src.ID).Updates(map[string]any{
-				"last_sync_at": time.Now().Unix(),
-				"last_error":   truncateErrMsg(fetchErr.Error()),
-			}).Error
-			return nil, fetchErr
-		}
+	data, _, fetchErr := liveGETBytes(src.URI, liveFetchTimeout, maxPlaylistBytes, src.AuthToken)
+	if fetchErr != nil {
+		recordLiveSyncErrorIfUnchanged(src, fetchErr.Error())
+		return nil, fetchErr
 	}
 
-	parsed := ParsePlaylist(rawContent, src.Kind)
-	if len(parsed) == 0 {
+	playlist := ParsePlaylistEx(string(data), src.Kind)
+	if len(playlist.Channels) == 0 {
 		errMsg := "未解析出有效的直播频道"
-		_ = db.Mdb.Model(&model.LiveSource{}).Where("id = ?", src.ID).Updates(map[string]any{
-			"last_sync_at": time.Now().Unix(),
-			"last_error":   errMsg,
-		}).Error
+		recordLiveSyncErrorIfUnchanged(src, errMsg)
 		return nil, errors.New(errMsg)
 	}
 
-	channels := make([]model.LiveChannel, 0, len(parsed))
-	for i, ch := range parsed {
+	epgURLJoined := truncateRunes(strings.Join(playlist.EpgURLs, ","), 1024)
+	channels := make([]model.LiveChannel, 0, len(playlist.Channels))
+	for i, ch := range playlist.Channels {
 		groupName := truncateRunes(ch.GroupName, 64)
 		if groupName == "" {
 			groupName = defaultLiveGroup
@@ -279,8 +251,10 @@ func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource
 			GroupName: groupName,
 			Name:      name,
 			NormName:  normName,
+			MergeKey:  truncateRunes(resolveChannelMergeKey(ch.TvgName, normName, name), 128),
 			Logo:      ch.Logo,
 			TvgID:     truncateRunes(ch.TvgID, 128),
+			TvgName:   truncateRunes(ch.TvgName, 128),
 			StreamURL: ch.StreamURL,
 			Sort:      i,
 			Enabled:   true,
@@ -288,7 +262,71 @@ func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource
 	}
 
 	now := time.Now().Unix()
+	liveWriteMu.Lock()
+	defer liveWriteMu.Unlock()
+
 	err := db.Mdb.Transaction(func(tx *gorm.DB) error {
+		var existing model.LiveSource
+		if err := tx.First(&existing, src.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("IPTV-API 源已不存在")
+			}
+			return err
+		}
+		if isLiveSourceConfigChanged(&existing, src) {
+			return errLiveSyncStale
+		}
+		// 保留管理员手动编辑过的元数据（customized=true）以及手动停用状态（enabled=false）
+		var preservedRows []model.LiveChannel
+		if err := tx.Where("source_id = ? AND (customized = ? OR enabled = ?)", src.ID, true, false).Find(&preservedRows).Error; err != nil {
+			return err
+		}
+		customKey := func(groupName, streamURL string) string {
+			return groupName + "\x00" + streamURL
+		}
+		exactMap := make(map[string]*model.LiveChannel, len(preservedRows))
+		byURL := make(map[string][]*model.LiveChannel, len(preservedRows))
+		used := make(map[uint]bool, len(preservedRows))
+		for i := range preservedRows {
+			row := &preservedRows[i]
+			exactMap[customKey(row.GroupName, row.StreamURL)] = row
+			byURL[row.StreamURL] = append(byURL[row.StreamURL], row)
+		}
+		matched := make([]bool, len(channels))
+		applyPreserved := func(i int, prev *model.LiveChannel) {
+			matched[i] = true
+			used[prev.ID] = true
+			if prev.Customized {
+				channels[i].Name = prev.Name
+				channels[i].NormName = prev.NormName
+				channels[i].MergeKey = prev.MergeKey
+				channels[i].GroupName = prev.GroupName
+				channels[i].Logo = prev.Logo
+				channels[i].Sort = prev.Sort
+				channels[i].Customized = true
+			}
+			if !prev.Enabled {
+				channels[i].Enabled = false
+			}
+		}
+		// 第一轮：优先按 (group_name, stream_url) 精确匹配，防止同地址其他分组抢走自定义记录
+		for i := range channels {
+			if cand, ok := exactMap[customKey(channels[i].GroupName, channels[i].StreamURL)]; ok && !used[cand.ID] {
+				applyPreserved(i, cand)
+			}
+		}
+		// 第二轮：未命中的再按 stream_url 兜底消费（兼容管理员修改过分组名的情况）
+		for i := range channels {
+			if matched[i] {
+				continue
+			}
+			for _, cand := range byURL[channels[i].StreamURL] {
+				if !used[cand.ID] {
+					applyPreserved(i, cand)
+					break
+				}
+			}
+		}
 		if err := tx.Where("source_id = ?", src.ID).Delete(&model.LiveChannel{}).Error; err != nil {
 			return err
 		}
@@ -297,6 +335,7 @@ func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource
 		}
 		return tx.Model(&model.LiveSource{}).Where("id = ?", src.ID).Updates(map[string]any{
 			"channel_count": len(channels),
+			"epg_url":       epgURLJoined,
 			"last_sync_at":  now,
 			"last_error":    "",
 		}).Error
@@ -307,69 +346,10 @@ func (s *LiveService) syncSourceRecord(src *model.LiveSource) (*model.LiveSource
 
 	DropLiveCache()
 	src.ChannelCount = len(channels)
+	src.EpgURL = epgURLJoined
 	src.LastSyncAt = now
 	src.LastError = ""
 	return src, nil
-}
-
-// ListSourceChannels 返回后台单个直播源解析出的频道清单
-func (s *LiveService) ListSourceChannels(sourceID uint, keyword string) ([]model.LiveChannel, error) {
-	if db.Mdb == nil {
-		return nil, errors.New("数据库未连接")
-	}
-	q := db.Mdb.Model(&model.LiveChannel{}).Where("source_id = ?", sourceID)
-	if kw := strings.TrimSpace(keyword); kw != "" {
-		like := "%" + kw + "%"
-		q = q.Where("name LIKE ? OR group_name LIKE ?", like, like)
-	}
-	var list []model.LiveChannel
-	if err := q.Order("sort asc, id asc").Limit(1000).Find(&list).Error; err != nil {
-		return nil, err
-	}
-	return list, nil
-}
-
-func isGlobalProxyReady() (bool, string) {
-	cfg, err := repobase.GetProxyConfig()
-	if err != nil {
-		return false, ""
-	}
-	proxyURL := strings.TrimSpace(cfg.ProxyURL)
-	if !cfg.Enabled || proxyURL == "" {
-		return false, ""
-	}
-	return true, proxyURL
-}
-
-func fetchRemotePlaylist(rawURI string, useProxy bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), liveFetchTimeout)
-	defer cancel()
-
-	var proxyURL string
-	if useProxy {
-		ok, resolved := isGlobalProxyReady()
-		if !ok {
-			return "", errors.New("全局网络代理未开启，无法通过出站代理同步")
-		}
-		proxyURL = resolved
-	}
-
-	req := &utils.RequestInfo{
-		Uri:      rawURI,
-		ProxyURL: proxyURL,
-		Ctx:      ctx,
-		Header: http.Header{
-			"User-Agent": []string{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"},
-		},
-	}
-	utils.ApiGet(req)
-	if req.Err != "" {
-		return "", errors.New(req.Err)
-	}
-	if len(req.Resp) > maxPlaylistBytes {
-		return "", errors.New("直播源响应超过大小限制")
-	}
-	return string(req.Resp), nil
 }
 
 func truncateRunes(msg string, maxLen int) string {

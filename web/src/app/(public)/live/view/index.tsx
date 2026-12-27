@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Empty, Spin, Tag } from "antd";
 import { ReloadOutlined, VideoCameraOutlined } from "@ant-design/icons";
 import VideoPlayer from "@/components/public/VideoPlayer";
@@ -12,8 +12,12 @@ import LiveControlPanel from "./LiveControlPanel";
 import { pickNextFallbackStreamIndex } from "./liveStreamSwitch";
 import type { LiveChannelItem, LiveChannelsData } from "./types";
 import { ALL_LIVE_GROUP, useLiveChannels } from "./useLiveChannels";
+import { useLiveEpg } from "./useLiveEpg";
 import { isMixedHttpStream, useLiveProbe, type LiveProbeStream } from "./useLiveProbe";
 import styles from "./index.module.less";
+
+const LIVE_SWITCH_MSG_KEY = "live-stream-switch";
+const VISIBLE_CHANNELS_STEP = 100;
 
 function pickInitialStreamIndex(streams: LiveProbeStream[]): number {
   if (streams.length === 0) return 0;
@@ -21,11 +25,27 @@ function pickInitialStreamIndex(streams: LiveProbeStream[]): number {
   return compatIdx >= 0 ? compatIdx : 0;
 }
 
+function shouldIgnoreShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) {
+    return true;
+  }
+  return Boolean(
+    target.closest(
+      '[role="listbox"], [role="combobox"], [role="menu"], .ant-select-dropdown, .art-video-player',
+    ),
+  );
+}
+
 export default function LivePageView() {
   const { message } = useAppMessage();
   const [activeChannel, setActiveChannel] = useState<LiveChannelItem | null>(null);
   const [streamIndex, setStreamIndex] = useState<number>(0);
   const [playSeq, setPlaySeq] = useState<number>(0);
+  const [searchFocusToken, setSearchFocusToken] = useState<number>(0);
+  const [visibleLimit, setVisibleLimit] = useState<number>(VISIBLE_CHANNELS_STEP);
+  const [epgRefreshToken, setEpgRefreshToken] = useState<number>(0);
 
   const streamIndexRef = useRef(streamIndex);
   streamIndexRef.current = streamIndex;
@@ -58,14 +78,17 @@ export default function LivePageView() {
           if (failedStreamsRef.current.has(nextIdx)) return;
           setStreamIndex(nextIdx);
           setPlaySeq((n) => n + 1);
-          message.success(label ? `已切换至线路 ${nextIdx + 1}（${label}）` : `已切换至线路 ${nextIdx + 1}`);
+          message.success({
+            key: LIVE_SWITCH_MSG_KEY,
+            content: label ? `已切换至线路 ${nextIdx + 1}（${label}）` : `已切换至线路 ${nextIdx + 1}`,
+          });
         },
       });
     },
     [message, runProbe],
   );
 
-  const handleSnapshotApplied = useCallback((data: LiveChannelsData, append: boolean) => {
+  const handleSnapshotApplied = useCallback((data: LiveChannelsData, append: boolean, isUnfiltered: boolean) => {
     if (append) return;
     const nextChannels = Array.isArray(data.channels) ? data.channels : [];
     const nextTotalChannels =
@@ -74,7 +97,7 @@ export default function LivePageView() {
     const matchedCurrent = current ? nextChannels.find((c) => c.key === current.key) : null;
     if (matchedCurrent) {
       setActiveChannel(matchedCurrent);
-    } else if (!current && nextChannels[0]) {
+    } else if (nextChannels[0] && (!current || (isUnfiltered && nextTotalChannels > 0))) {
       const first = nextChannels[0];
       failedStreamsRef.current.clear();
       setActiveChannel(first);
@@ -98,20 +121,46 @@ export default function LivePageView() {
     hasMore,
     activeGroup,
     keyword,
-    channelFocusToken,
     setKeyword,
     selectGroup,
     handleLoadMore,
     handleRefresh,
   } = useLiveChannels({
-    getActiveChannel: () => activeChannelRef.current,
     onSnapshotApplied: handleSnapshotApplied,
     onError: handleChannelError,
   });
 
   const activeChannelKey = activeChannel?.key ?? "";
 
-  React.useEffect(() => {
+  useEffect(() => {
+    setVisibleLimit(VISIBLE_CHANNELS_STEP);
+  }, [activeGroup, keyword]);
+
+  const renderedChannels = useMemo(
+    () => (channels.length > visibleLimit ? channels.slice(0, visibleLimit) : channels),
+    [channels, visibleLimit],
+  );
+  const hasMoreVisible = channels.length > visibleLimit || hasMore;
+
+  const epgTargetChannels = useMemo(() => {
+    if (!activeChannel || renderedChannels.some((ch) => ch.key === activeChannel.key)) {
+      return renderedChannels;
+    }
+    return [...renderedChannels, activeChannel];
+  }, [activeChannel, renderedChannels]);
+
+  const { epgNowMap, activeEpgNow, programs, epgLoading } = useLiveEpg(
+    epgTargetChannels,
+    activeChannelKey,
+    epgRefreshToken,
+  );
+
+  const handleRefreshAll = useCallback(() => {
+    handleRefresh();
+    setEpgRefreshToken((n) => n + 1);
+  }, [handleRefresh]);
+
+  useEffect(() => {
     const ch = activeChannelRef.current;
     if (!preferReady || !ch) return;
     failedStreamsRef.current.clear();
@@ -126,15 +175,12 @@ export default function LivePageView() {
     return activeChannel.streams[streamIndex] ?? activeChannel.streams[0];
   }, [activeChannel, streamIndex]);
 
-  const selectChannel = useCallback((ch: LiveChannelItem, scrollToTop = false) => {
+  const selectChannel = useCallback((ch: LiveChannelItem) => {
     if (ch.key !== activeChannelRef.current?.key) {
       failedStreamsRef.current.clear();
       setActiveChannel(ch);
       setStreamIndex(pickInitialStreamIndex(ch.streams));
       setPlaySeq((n) => n + 1);
-    }
-    if (scrollToTop && typeof window !== "undefined" && window.scrollY > 120) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   }, []);
 
@@ -146,20 +192,61 @@ export default function LivePageView() {
   const canNextChannel =
     channels.length > 0 && (activeListIndex === -1 || activeListIndex < channels.length - 1);
 
+  const handleLoadMoreCombined = useCallback(() => {
+    if (channels.length > visibleLimit) {
+      setVisibleLimit((prev) => prev + VISIBLE_CHANNELS_STEP);
+      return;
+    }
+    handleLoadMore();
+  }, [channels.length, handleLoadMore, visibleLimit]);
+
+  const ensureChannelVisible = useCallback((idx: number) => {
+    if (idx >= visibleLimit) {
+      setVisibleLimit(Math.ceil((idx + 1) / VISIBLE_CHANNELS_STEP) * VISIBLE_CHANNELS_STEP);
+    }
+  }, [visibleLimit]);
+
   const handlePrevChannel = useCallback(() => {
     if (activeListIndex > 0) {
-      selectChannel(channels[activeListIndex - 1]);
+      const nextIdx = activeListIndex - 1;
+      ensureChannelVisible(nextIdx);
+      selectChannel(channels[nextIdx]);
     }
-  }, [activeListIndex, channels, selectChannel]);
+  }, [activeListIndex, channels, ensureChannelVisible, selectChannel]);
 
   const handleNextChannel = useCallback(() => {
     if (channels.length === 0) return;
     if (activeListIndex === -1) {
       selectChannel(channels[0]);
     } else if (activeListIndex < channels.length - 1) {
-      selectChannel(channels[activeListIndex + 1]);
+      const nextIdx = activeListIndex + 1;
+      ensureChannelVisible(nextIdx);
+      selectChannel(channels[nextIdx]);
     }
-  }, [activeListIndex, channels, selectChannel]);
+  }, [activeListIndex, channels, ensureChannelVisible, selectChannel]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || shouldIgnoreShortcutTarget(e.target)) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        setSearchFocusToken((n) => n + 1);
+        return;
+      }
+      // 仅桌面锁屏工作台下响应上下键切台，避免劫持移动端/矮屏页面滚动
+      const isLockedDesktop = window.innerWidth >= 1025 && window.innerHeight >= 620;
+      if (!isLockedDesktop) return;
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        handlePrevChannel();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        handleNextChannel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleNextChannel, handlePrevChannel]);
 
   const handleSelectStream = (idx: number) => {
     failedStreamsRef.current.delete(idx);
@@ -203,11 +290,11 @@ export default function LivePageView() {
     if (nextIdx !== null) {
       setStreamIndex(nextIdx);
       setPlaySeq((n) => n + 1);
-      message.info(`已切换至线路 ${nextIdx + 1}`);
+      message.info({ key: LIVE_SWITCH_MSG_KEY, content: `已切换至线路 ${nextIdx + 1}` });
       return;
     }
 
-    message.warning("暂无可用线路，请移步设备端 App 观看");
+    message.warning({ key: LIVE_SWITCH_MSG_KEY, content: "暂无可用线路" });
   }, [activeChannel, bestIndex, message, probeByIndex]);
 
   const handlePlayStart = useCallback(() => {
@@ -246,7 +333,7 @@ export default function LivePageView() {
       {loading && totalChannels === 0 ? (
         <div className={styles.emptyBox}>
           <Spin size="large" />
-          <span className={styles.loadingHint}>正在加载直播频道...</span>
+          <span className={styles.loadingHint}>加载中...</span>
         </div>
       ) : totalChannels === 0 ? (
         <div className={styles.emptyBox}>
@@ -254,7 +341,7 @@ export default function LivePageView() {
           <button
             type="button"
             className={styles.refreshBtn}
-            onClick={handleRefresh}
+            onClick={handleRefreshAll}
             disabled={loading}
           >
             <ReloadOutlined spin={loading} />
@@ -262,8 +349,31 @@ export default function LivePageView() {
           </button>
         </div>
       ) : (
-        <>
-          <div className={styles.stage}>
+        <div className={styles.workspace}>
+          <div className={styles.channelCol}>
+            <LiveChannelGrid
+              totalChannels={totalChannels}
+              filteredTotal={filteredTotal}
+              groups={groups}
+              activeGroup={activeGroup}
+              allGroupKey={ALL_LIVE_GROUP}
+              channels={renderedChannels}
+              activeChannelKey={activeChannelKey}
+              epgNowMap={epgNowMap}
+              keyword={keyword}
+              loading={loading}
+              loadingMore={loadingMore}
+              hasMore={hasMoreVisible}
+              searchFocusToken={searchFocusToken}
+              onSelectGroup={selectGroup}
+              onKeywordChange={setKeyword}
+              onRefresh={handleRefreshAll}
+              onSelectChannel={selectChannel}
+              onLoadMore={handleLoadMoreCombined}
+            />
+          </div>
+
+          <div className={styles.mainCol}>
             <div className={styles.playerBox}>
               {currentStream && !mixedBlocked ? (
                 <VideoPlayer
@@ -279,7 +389,7 @@ export default function LivePageView() {
                 <div className={styles.playerFallback}>
                   <VideoCameraOutlined className={styles.fallbackIcon} />
                   <span>
-                    {mixedBlocked ? "当前浏览器不支持此直播流，请移步设备端 App 观看" : "未选择频道"}
+                    {mixedBlocked ? "浏览器不支持此协议" : "未选择频道"}
                   </span>
                 </div>
               )}
@@ -296,6 +406,9 @@ export default function LivePageView() {
               bestIndex={bestIndex}
               canPrevChannel={canPrevChannel}
               canNextChannel={canNextChannel}
+              epgNow={activeEpgNow}
+              programs={programs}
+              epgLoading={epgLoading}
               onPrevChannel={handlePrevChannel}
               onNextChannel={handleNextChannel}
               onSelectStream={handleSelectStream}
@@ -304,27 +417,7 @@ export default function LivePageView() {
               onReconnect={handleReconnect}
             />
           </div>
-
-          <LiveChannelGrid
-            totalChannels={totalChannels}
-            filteredTotal={filteredTotal}
-            groups={groups}
-            activeGroup={activeGroup}
-            allGroupKey={ALL_LIVE_GROUP}
-            channels={channels}
-            activeChannelKey={activeChannelKey}
-            keyword={keyword}
-            loading={loading}
-            loadingMore={loadingMore}
-            hasMore={hasMore}
-            onSelectGroup={selectGroup}
-            focusToken={channelFocusToken}
-            onKeywordChange={setKeyword}
-            onRefresh={handleRefresh}
-            onSelectChannel={(ch) => selectChannel(ch, true)}
-            onLoadMore={handleLoadMore}
-          />
-        </>
+        </div>
       )}
     </div>
   );

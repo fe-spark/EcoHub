@@ -133,6 +133,7 @@ export default function Header({ navList }: { navList: NavItem[] }) {
       ? activeCategoryOverridePid
       : null;
   const isHomeActive = pathname === "/";
+  const isLiveEnabled = Boolean(siteInfo?.liveEnabled);
   const isLiveActive = pathname.startsWith("/live");
   const isSearchActive = pathname === "/search";
   const isCategoryActive = (id: string | number) => activeCategoryId === String(id);
@@ -456,17 +457,21 @@ export default function Header({ navList }: { navList: NavItem[] }) {
           {/* Action Area - Search & Actions */}
           <div className={styles.actionArea}>
             <div className={styles.actions}>
-              <button
-                type="button"
-                className={`${styles.liveBtn} ${isLiveActive ? styles.active : ""}`}
-                onClick={navigateToLive}
-                title="电视直播"
-                aria-label="打开电视直播"
-              >
-                <VideoCameraOutlined className={styles.liveIcon} />
-                <span className={styles.liveText}>直播</span>
-              </button>
-              <span className={styles.actionDivider} aria-hidden="true" />
+              {isLiveEnabled && (
+                <>
+                  <button
+                    type="button"
+                    className={`${styles.liveBtn} ${isLiveActive ? styles.active : ""}`}
+                    onClick={navigateToLive}
+                    title="电视直播"
+                    aria-label="打开电视直播"
+                  >
+                    <VideoCameraOutlined className={styles.liveIcon} />
+                    <span className={styles.liveText}>直播</span>
+                  </button>
+                  <span className={styles.actionDivider} aria-hidden="true" />
+                </>
+              )}
               <a
                 href={PROJECT_GITHUB_URL}
                 target="_blank"
@@ -541,6 +546,7 @@ export default function Header({ navList }: { navList: NavItem[] }) {
           siteName={siteInfo?.siteName}
           navList={navList}
           isHomeActive={isHomeActive}
+          isLiveEnabled={isLiveEnabled}
           isLiveActive={isLiveActive}
           isCategoryActive={isCategoryActive}
           mode={mode}

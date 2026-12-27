@@ -11,8 +11,10 @@ import type {
 } from "@/app/manage/components/cross-import-modal/types";
 import type { FilmOption } from "@/app/manage/banners/view/types";
 import {
+  buildDisplaySourceName,
   buildFilmDetailFormValues,
   formatEpisodesToPlayLink,
+  isWebPlayableVideoUrl,
 } from "./utils";
 import type { PlayLine } from "./types";
 
@@ -27,6 +29,15 @@ interface UseFilmDrawerImportOptions {
   setLineLinksMap: (val: Record<string, string>) => void;
   setLineNamesMap: (val: Record<string, string>) => void;
   onEditExistingFilm?: (mid: number) => void;
+  onAfterPrefill?: (params: {
+    sourceId: string;
+    importSourceId: string;
+    importSourceMid: number;
+    name: string;
+    dbId: number;
+    pid: number;
+    cName: string;
+  }) => void;
 }
 
 export function useFilmDrawerImport({
@@ -40,6 +51,7 @@ export function useFilmDrawerImport({
   setLineLinksMap,
   setLineNamesMap,
   onEditExistingFilm,
+  onAfterPrefill,
 }: UseFilmDrawerImportOptions) {
   const { message } = useAppMessage();
   const [importPickerOpen, setImportPickerOpen] = useState(false);
@@ -112,10 +124,13 @@ export function useFilmDrawerImport({
           }
         : { cid: undefined, pid: 0, cName: "" };
 
+      const displaySiteName = importPreview.sourceName || importPreview.sourceId;
       const formattedLines: PlayLine[] = lines.map((l) => ({
         id: `${primaryId}#${l.groupIndex}`,
         sourceId: primaryId,
-        name: l.groupName,
+        name: buildDisplaySourceName(displaySiteName, l.groupName, l.groupIndex, lines.length),
+        rawName: l.groupName,
+        webPlayable: l.links.some((ep) => isWebPlayableVideoUrl(ep.link)),
         linkList: l.links,
       }));
       const initialLinks: Record<string, string> = {};
@@ -123,8 +138,8 @@ export function useFilmDrawerImport({
       const originLineNameById: Record<string, string> = {};
       formattedLines.forEach((l) => {
         initialLinks[l.id] = formatEpisodesToPlayLink(l.linkList);
-        initialNames[l.id] = l.name;
-        originLineNameById[l.id] = l.name;
+        initialNames[l.id] = l.rawName || l.name;
+        originLineNameById[l.id] = l.rawName || l.name;
       });
       const firstLine = formattedLines[0];
 
@@ -176,6 +191,15 @@ export function useFilmDrawerImport({
       });
       setImportModalOpen(false);
       setImportPickerOpen(false);
+      onAfterPrefill?.({
+        sourceId: primaryId,
+        importSourceId: importPreview.sourceId,
+        importSourceMid: importPreview.sourceMid,
+        name: String(d.name || "").trim(),
+        dbId: Number(d.dbId) || 0,
+        pid: Number(cat.pid) || 0,
+        cName: String(cat.cName || "").trim(),
+      });
       message.success(suggested ? "已带入表单" : "已带入表单，请选择分类");
     },
     [
@@ -184,6 +208,7 @@ export function useFilmDrawerImport({
       importPreview,
       loadedDetailRef,
       message,
+      onAfterPrefill,
       primaryId,
       setLineLinksMap,
       setLineNamesMap,

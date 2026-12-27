@@ -1,9 +1,11 @@
 .container {
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .topBar {
@@ -25,18 +27,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   background: rgba(var(--primary-color-rgb), 0.14);
   color: var(--primary-color);
-  font-size: 16px;
+  font-size: 15px;
   flex-shrink: 0;
 }
 
 .title {
   margin: 0;
-  font-size: clamp(20px, 2vw, 24px);
+  font-size: clamp(18px, 1.8vw, 22px);
   font-weight: 800;
   color: var(--public-text-1);
   white-space: nowrap;
@@ -49,12 +51,13 @@
 }
 
 .emptyBox {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 14px;
-  min-height: 360px;
+  min-height: 300px;
   padding: 56px 16px;
   border-radius: 16px;
   border: 1px solid var(--public-border-1);
@@ -83,7 +86,7 @@
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: all 0.2s ease;
+  transition: color 0.18s ease, border-color 0.18s ease;
 
   &:hover:not(:disabled) {
     color: var(--primary-color);
@@ -91,19 +94,37 @@
   }
 }
 
-.stage {
+.workspace {
+  flex: 1 1 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 16px;
-  align-items: stretch;
+  grid-template-columns: clamp(290px, 24vw, 360px) minmax(0, 1fr);
+  grid-template-areas: "channels main";
+  gap: 14px;
+  min-height: 0;
   width: 100%;
   min-width: 0;
 }
 
+.channelCol {
+  grid-area: channels;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mainCol {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
 .playerBox {
   position: relative;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
-  aspect-ratio: 16 / 9;
   border-radius: 16px;
   overflow: hidden;
   background: #000000;
@@ -128,13 +149,55 @@
 }
 
 @media (max-width: 1200px) {
-  .stage {
-    grid-template-columns: minmax(0, 1fr) 320px;
+  .workspace {
+    grid-template-columns: clamp(260px, 26vw, 296px) minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+
+@media (min-width: 1025px) and (max-height: 619px) {
+  .container,
+  .workspace {
+    flex: none;
+  }
+
+  .workspace {
+    height: 500px;
   }
 }
 
 @media (max-width: 1024px) {
-  .stage {
+  .container {
+    flex: none;
+  }
+
+  .workspace {
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "channels";
+    height: auto;
+    min-height: 0;
+  }
+
+  .playerBox {
+    flex: none;
+    min-height: 0;
+    aspect-ratio: 16 / 9;
+  }
+}
+
+@media (max-width: 640px) {
+  .container {
+    gap: 10px;
+  }
+
+  .workspace {
+    gap: 10px;
+  }
+
+  .playerBox {
+    border-radius: 12px;
   }
 }

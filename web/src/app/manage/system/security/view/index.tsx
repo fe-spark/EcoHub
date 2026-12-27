@@ -37,6 +37,7 @@ interface ConfigBackupModules {
   tmdb: boolean;
   analytics: boolean;
   tvbox: boolean;
+  live: boolean;
 }
 
 interface ConfigBackup {
@@ -55,6 +56,7 @@ interface ConfigBackup {
   analytics?: unknown;
   tmdb?: unknown;
   tvboxConfigs?: unknown[];
+  iptvApi?: unknown;
 }
 
 const MODULE_OPTIONS: { key: keyof ConfigBackupModules; label: string }[] = [
@@ -67,6 +69,7 @@ const MODULE_OPTIONS: { key: keyof ConfigBackupModules; label: string }[] = [
   { key: "tmdb", label: "TMDB刮削" },
   { key: "analytics", label: "监控统计" },
   { key: "tvbox", label: "TVBox配置" },
+  { key: "live", label: "电视直播" },
 ];
 
 const ALL_MODULES: ConfigBackupModules = {
@@ -79,6 +82,7 @@ const ALL_MODULES: ConfigBackupModules = {
   tmdb: true,
   analytics: true,
   tvbox: true,
+  live: true,
 };
 
 function availableModulesFromBackup(backup: ConfigBackup | null): ConfigBackupModules {
@@ -98,6 +102,7 @@ function availableModulesFromBackup(backup: ConfigBackup | null): ConfigBackupMo
     tmdb: Boolean(backup.tmdb),
     analytics: Boolean(backup.analytics),
     tvbox: Array.isArray(backup.tvboxConfigs),
+    live: Boolean(backup.iptvApi),
   };
 }
 
@@ -155,6 +160,9 @@ function summarizeBackup(backup: ConfigBackup | null): string {
   }
   if (Array.isArray(backup.tvboxConfigs) && backup.tvboxConfigs.length > 0) {
     parts.push(`TVBox配置 ${backup.tvboxConfigs.length}`);
+  }
+  if (backup.iptvApi) {
+    parts.push("电视直播");
   }
   return parts.join(" · ");
 }

@@ -99,8 +99,15 @@ func TestDanmakuHTTPClient_DirectWhenOffIgnoresEnv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pub.Transport != utils.GetOrCreateProxyTransport("") {
-				t.Fatal("public hostname must keep outbound IP checks")
+			if pub.Transport != utils.GetOrCreateDirectOrProxyTransport("") {
+				t.Fatal("direct client must use directTransport for both public and private addresses")
+			}
+			svc, err := danmakuHTTPClient(0, "http://dandanplay:9321/api/v2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if svc.Transport != utils.GetOrCreateDirectOrProxyTransport("") {
+				t.Fatal("docker service hostname must use direct transport")
 			}
 		})
 	}

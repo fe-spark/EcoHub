@@ -17,6 +17,11 @@ import (
 // BuildPlayFromSummaryFromPlaylists 从影片的多源播放列表中构建播放源摘要。
 // 每条播放线路一个展示名，按站点权重降序、group_index 升序拼接。
 func BuildPlayFromSummaryFromPlaylists(playlists []model.FilmSourcePlaylist, sources []model.FilmSource) string {
+	return BuildPlayFromSummaryForFilm(model.FilmIndex{}, playlists, sources)
+}
+
+// BuildPlayFromSummaryForFilm 从影片的多源播放列表中构建播放源摘要，跨站导入的主站线路使用原始来源站名称。
+func BuildPlayFromSummaryForFilm(info model.FilmIndex, playlists []model.FilmSourcePlaylist, sources []model.FilmSource) string {
 	if len(playlists) == 0 {
 		return ""
 	}
@@ -61,8 +66,17 @@ func BuildPlayFromSummaryFromPlaylists(playlists []model.FilmSourcePlaylist, sou
 
 	var names []string
 	seen := make(map[string]struct{}, len(playLines))
+	importSourceID := strings.TrimSpace(info.ImportSourceId)
+	firstSourceID := strings.TrimSpace(info.FirstSourceId)
 	for _, line := range playLines {
 		sName := nameByID[line.SourceId]
+		if importSourceID != "" && line.SourceId == firstSourceID {
+			if impName := strings.TrimSpace(nameByID[importSourceID]); impName != "" {
+				sName = impName
+			} else {
+				sName = importSourceID
+			}
+		}
 		if sName == "" {
 			sName = line.SourceId
 		}
@@ -114,9 +128,15 @@ func RefreshPlayFromSummaryByIndexesTx(tx *gorm.DB, infos []model.FilmIndex) err
 	}
 
 	sources := sourcecatalog.GetCollectSourceList()
+	infoByMid := make(map[int64]model.FilmIndex, len(infos))
+	for _, info := range infos {
+		if info.Mid > 0 {
+			infoByMid[info.Mid] = info
+		}
+	}
 	summaries := make(map[int64]string, len(mids))
 	for _, mid := range mids {
-		summaries[mid] = BuildPlayFromSummaryFromPlaylists(playlistsByMid[mid], sources)
+		summaries[mid] = BuildPlayFromSummaryForFilm(infoByMid[mid], playlistsByMid[mid], sources)
 	}
 
 	if err := batchUpdatePlayFromSummariesTx(tx, summaries); err != nil {

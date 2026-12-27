@@ -1,5 +1,5 @@
-import ManageLivePageView from "./view";
+import LiveManagePageView from "./view";
 
-export default function ManageLivePage() {
-  return <ManageLivePageView />;
+export default function LiveManagePage() {
+  return <LiveManagePageView />;
 }

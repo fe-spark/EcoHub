@@ -14,6 +14,7 @@ type ProxyModuleScope struct {
 	HlsFilter bool `json:"hlsFilter"` // 云端 HLS 广告过滤（默认直连）
 	Sentry    bool `json:"sentry"`    // Sentry 错误与性能上报（默认直连）
 	Umami     bool `json:"umami"`     // Umami 行为与流量转发（默认直连）
+	Live      bool `json:"live"`      // 电视直播源、IPTV-API 与 EPG 拉取（默认直连）
 }
 
 // ProxyConfig 统一网络代理配置

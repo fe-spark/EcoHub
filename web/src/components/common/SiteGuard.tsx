@@ -21,6 +21,7 @@ export interface SiteConfig extends SubscriptionModeConfig {
   state: boolean;
   hint: string;
   privateAccess?: boolean;
+  liveEnabled?: boolean;
   danmaku?: {
     enabled: boolean;
     autoSniff: boolean;

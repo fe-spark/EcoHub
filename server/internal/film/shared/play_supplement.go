@@ -290,7 +290,11 @@ func choosePeerFilms(infos []model.FilmIndex, ranks map[int64]map[string]int, ro
 		}
 		for origin, keyRank := range ranks {
 			originFilm := originInfo[origin]
-			if row.Mid == origin || owner.sourceID == strings.TrimSpace(originFilm.FirstSourceId) {
+			importSourceID := strings.TrimSpace(originFilm.ImportSourceId)
+			if row.Mid == origin ||
+				owner.sourceID == strings.TrimSpace(originFilm.FirstSourceId) ||
+				(importSourceID != "" && owner.sourceID == importSourceID) ||
+				(originFilm.ImportSourceMid > 0 && row.Mid == originFilm.ImportSourceMid) {
 				continue
 			}
 			// 跨分类防混拼：无相同有效豆瓣 ID 时只比归一化后的大类名，不比各站本地 Pid

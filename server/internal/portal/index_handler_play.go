@@ -1,8 +1,8 @@
 package portal
 
 import (
-	"net/url"
 	"server/internal/film/catalog"
+	"server/internal/film/shared"
 	"server/internal/mediaproxy"
 	"server/internal/repobase"
 	"server/internal/sourcecatalog"
@@ -192,23 +192,5 @@ func (h *IndexHandler) FilmRelate(c *gin.Context) {
 }
 
 func isWebPlayableVideo(link string) bool {
-	raw := strings.TrimSpace(link)
-	if raw == "" {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	if u.Scheme != "" {
-		scheme := strings.ToLower(u.Scheme)
-		if scheme != "http" && scheme != "https" {
-			return false
-		}
-	}
-	path := strings.ToLower(u.Path)
-	return strings.HasSuffix(path, ".m3u8") ||
-		strings.HasSuffix(path, ".mp4") ||
-		strings.HasSuffix(path, ".flv") ||
-		strings.HasSuffix(path, ".webm")
+	return shared.IsWebPlayableVideo(link)
 }

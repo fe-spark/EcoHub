@@ -10,7 +10,7 @@ import (
 	"server/internal/model"
 	"server/internal/model/dto"
 	"server/internal/repobase"
-	"server/internal/utils"
+	"server/internal/httpx"
 
 	"github.com/gin-gonic/gin"
 )
@@ -19,40 +19,11 @@ type ProvideHandler struct{}
 
 var ProvideHd = new(ProvideHandler)
 
-func resolveRequestBaseURL(c *gin.Context) (string, error) {
-	scheme := "http"
-	if c.Request.TLS != nil {
-		scheme = "https"
-	}
-	trustedPeer := utils.IsTrustedForwardedPeer(c.Request.RemoteAddr)
-	if trustedPeer {
-		if forwardedProto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); forwardedProto != "" {
-			if i := strings.Index(forwardedProto, ","); i >= 0 {
-				forwardedProto = strings.TrimSpace(forwardedProto[:i])
-			}
-			if forwardedProto != "http" && forwardedProto != "https" {
-				return "", errors.New("无法解析当前请求协议")
-			}
-			scheme = forwardedProto
-		}
-	}
-
-	host := utils.ResolveRequestHost(c.Request)
-	if host != "" {
-		if strings.ContainsAny(host, " \t\r\n/\\@?#") {
-			return "", errors.New("无法解析当前请求域名，请检查反向代理 Host/X-Forwarded-Host 配置")
-		}
-		return scheme + "://" + host, nil
-	}
-
-	return "", errors.New("无法解析当前请求域名，请检查反向代理 Host/X-Forwarded-Host 配置")
-}
-
 func resolveProvideBaseURL(c *gin.Context) (string, error) {
 	if basic, err := repobase.GetSiteBasic(); err == nil && basic.SiteURL != "" {
 		return basic.SiteURL, nil
 	}
-	return resolveRequestBaseURL(c)
+	return httpx.ResolveRequestBaseURL(c)
 }
 
 func normalizeMediaURL(raw, baseURL string) string {
@@ -207,11 +178,11 @@ func prefixDetailPics(list []model.FilmDetail, baseURL string) []model.FilmDetai
 // HandleProvideConfig 提供给 TVBox/影视仓 的一键网络配置 (config.json)。
 // 对应端点：GET /api/provide/tvbox
 func (h *ProvideHandler) HandleProvideConfig(c *gin.Context) {
-	fallbackBaseURL, reqErr := resolveRequestBaseURL(c)
+	fallbackBaseURL, reqErr := httpx.ResolveRequestBaseURL(c)
 	access := middleware.AuthorizedProvideAccess(c)
 	cfg, err := ProvideSvc.buildTVBoxConfig(fallbackBaseURL, access.Key, access.Mode)
 	if err != nil {
-		if errors.Is(err, errMissingProvideBaseURL) && reqErr != nil {
+		if errors.Is(err, httpx.ErrMissingBaseURL) && reqErr != nil {
 			err = reqErr
 		}
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})
@@ -232,10 +203,10 @@ func (h *ProvideHandler) HandleProvideConfig(c *gin.Context) {
 // 4. analytics/ingest/event.go 中 isProvideConfigPath 与 NormalizePath 的 /api/provide/app 分支
 // 5. 相关测试与 server/README.md 接口表中的对应行
 func (h *ProvideHandler) HandleProvideApp(c *gin.Context) {
-	fallbackBaseURL, reqErr := resolveRequestBaseURL(c)
+	fallbackBaseURL, reqErr := httpx.ResolveRequestBaseURL(c)
 	res, err := ProvideSvc.buildAppSourceConfig(fallbackBaseURL, middleware.AuthorizedProvideAccess(c).Key)
 	if err != nil {
-		if errors.Is(err, errMissingProvideBaseURL) && reqErr != nil {
+		if errors.Is(err, httpx.ErrMissingBaseURL) && reqErr != nil {
 			err = reqErr
 		}
 		c.JSON(500, gin.H{"code": 0, "msg": err.Error()})

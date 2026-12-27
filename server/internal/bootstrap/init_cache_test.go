@@ -79,8 +79,15 @@ func TestEnsureDefaultTasks_CleanInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ensureDefaultTasks: %v", err)
 	}
-	if len(tasks) != 4 {
-		t.Fatalf("expected 4 default tasks, got %d", len(tasks))
+	if len(tasks) != 5 {
+		t.Fatalf("expected 5 default tasks, got %d", len(tasks))
+	}
+	liveSync, err := collect.GetFilmTaskById(model.TaskIDLiveSync)
+	if err != nil {
+		t.Fatalf("live sync cron: %v", err)
+	}
+	if liveSync.Model != model.TaskModelLiveSync || liveSync.Spec != "0 0 */6 * * *" || !liveSync.State {
+		t.Fatalf("unexpected live sync task: %+v", liveSync)
 	}
 	collectClean, err := collect.GetFilmTaskById(model.TaskIDCollectClean)
 	if err != nil {

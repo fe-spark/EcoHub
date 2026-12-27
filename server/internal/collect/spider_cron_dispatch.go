@@ -87,10 +87,13 @@ func flushCronQueue() {
 }
 
 // planCronBatch 裁决同一时段（1 秒合并窗口）内到点的计划任务。
-// 维护优先：本批有维护，或已有维护在执行/排队时，本批采集全部跳过（不排队、不补跑）。
+// 维护优先：本批有维护，或已有维护在执行/排队时，本批自动采集全部跳过（不排队、不补跑）。
+// 非维护且非自动采集的独立任务（如直播同步）不抢片库维护闸门，照常执行。
 // 本批所有维护按到点顺序返回，由调用方依次加入维护串行队列，一条都不丢。
 func planCronBatch(batch []model.FilmCollectTask, maintenanceBusy bool) (collects, maintenance []model.FilmCollectTask, skippedCollect []string) {
 	seen := make(map[string]struct{}, len(batch))
+	var autoCollects []model.FilmCollectTask
+	var independent []model.FilmCollectTask
 	for _, ft := range batch {
 		if ft.Id != "" {
 			if _, ok := seen[ft.Id]; ok {
@@ -102,15 +105,19 @@ func planCronBatch(batch []model.FilmCollectTask, maintenanceBusy bool) (collect
 			maintenance = append(maintenance, ft)
 			continue
 		}
-		collects = append(collects, ft)
+		if ft.Model == model.TaskModelAutoCollect {
+			autoCollects = append(autoCollects, ft)
+			continue
+		}
+		independent = append(independent, ft)
 	}
 	if maintenanceBusy || len(maintenance) > 0 {
-		for _, ft := range collects {
+		for _, ft := range autoCollects {
 			skippedCollect = append(skippedCollect, ft.Id)
 		}
-		return nil, maintenance, skippedCollect
+		return independent, maintenance, skippedCollect
 	}
-	return collects, maintenance, nil
+	return append(autoCollects, independent...), maintenance, nil
 }
 
 // reportCronPanic 记录定时任务 panic 的堆栈并发送失败告警。必须在 defer 的 recover 之后调用。

@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -45,8 +46,8 @@ func newDirectTransport(control func(network, address string, c syscall.RawConn)
 // 共享 HTTP Transport，复用 TCP 长连接与 DNS 缓存，带拨号/握手超时与直连公网 IP 防护。
 var sharedTransport = newDirectTransport(SafeOutboundDialControl)
 
-// directTransport 共享直连 HTTP Transport（允许内网地址，不读取系统代理环境变量）。
-var directTransport = newDirectTransport(nil)
+// directTransport 共享直连 HTTP Transport（允许局域网与容器服务名，拦截云元数据/link-local/未指定/组播地址，不读取系统代理环境变量）。
+var directTransport = newDirectTransport(allowPrivateExceptMetadataDialControl)
 
 // 代理 Transport 缓存池 (proxyURL -> *http.Transport)，避免高并发下频繁建连
 var (
@@ -68,6 +69,61 @@ func GetOrCreateProxyTransport(proxyStr string) *http.Transport {
 func GetOrCreateDirectOrProxyTransport(proxyStr string) *http.Transport {
 	t, _ := resolveProxyTransport(proxyStr, true)
 	return t
+}
+
+// IsBlockedMetadataIP 始终拦截链路本地/云元数据、组播与未指定地址。
+func IsBlockedMetadataIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+// IsBlockedMetadataHost 拦截常见云元数据主机名与链路本地/未指定/组播 IP 字面量。
+func IsBlockedMetadataHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "metadata.google.internal" {
+		return true
+	}
+	return IsBlockedMetadataIP(net.ParseIP(h))
+}
+
+// IsBlockedMetadataURL 判断 URL 主机是否为受限的云元数据/链路本地/未指定/组播地址。
+func IsBlockedMetadataURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return IsBlockedMetadataHost(u.Hostname())
+}
+
+// allowPrivateExceptMetadataDialControl 在直连拨号瞬间拦截链路本地/云元数据、未指定与组播 IP，放行常规私网与环回。
+func allowPrivateExceptMetadataDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return errors.New("目标地址无效")
+	}
+	if IsBlockedMetadataHost(host) {
+		return errors.New("拒绝连接受限元数据或链路本地地址")
+	}
+	return nil
+}
+
+// IsPrivateOrLocalURL 判断 URL 是否指向局域网、环回或容器内网服务名（供服务集成自动绕过代理直连）。
+func IsPrivateOrLocalURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !IsPublicOutboundIP(ip)
+	}
+	// 无点号的单段主机名（如 Docker Compose 服务名）视为内网地址
+	return !strings.Contains(host, ".")
 }
 
 // NewEphemeralProxyTransport 创建独立的一次性代理 Transport（供连通性测试使用，不进入全局连接池）。

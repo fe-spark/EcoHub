@@ -5,12 +5,20 @@ import (
 	"time"
 
 	"server/internal/collect"
+	"server/internal/live"
 	"server/internal/model"
 )
 
 type CronService struct{}
 
 var CronSvc = new(CronService)
+
+func liveSyncDisabledReason(t model.FilmCollectTask) string {
+	if t.Model == model.TaskModelLiveSync && !live.LiveSvc.IsIPTVApiEnabled() {
+		return "未启用 IPTV-API"
+	}
+	return ""
+}
 
 // GetFilmCrontab 获取所有定时任务信息
 func (s *CronService) GetFilmCrontab() ([]model.CronTaskVo, error) {
@@ -21,14 +29,24 @@ func (s *CronService) GetFilmCrontab() ([]model.CronTaskVo, error) {
 	}
 
 	for _, t := range tl {
+		// 直播同步任务默认保持 State=true，以便启用 IPTV-API 后自动生效；未启用时通过 disabledReason 在前端禁用并跳过调度
+		disabledReason := liveSyncDisabledReason(t)
 		e := collect.GetEntryByTaskId(t.Id)
 		var preV, nextV string
-		// 只有任务开启时，Next 才有意义
-		if t.State && !e.Next.IsZero() {
+		// 只有任务开启且未被业务锁定时，Next 才有意义
+		if t.State && disabledReason == "" && !e.Next.IsZero() {
 			nextV = e.Next.In(time.Local).Format(time.DateTime)
 		}
-		// 上次执行时间是任务真正开工的时间。入队、让行和跳过不算。
-		if prev := collect.TaskPrev(t.Id); !prev.IsZero() {
+		// 上次执行时间是任务真正开工的时间（入队、让行和跳过不算）；直播同步同时对齐持久化的 last_sync_at
+		prev := collect.TaskPrev(t.Id)
+		if t.Model == model.TaskModelLiveSync {
+			if ts := live.LiveSvc.GetIPTVApiLastSyncAt(); ts > 0 {
+				if syncedAt := time.Unix(ts, 0); syncedAt.After(prev) {
+					prev = syncedAt
+				}
+			}
+		}
+		if !prev.IsZero() {
 			preV = prev.In(time.Local).Format(time.DateTime)
 		}
 		taskVo := model.CronTaskVo{
@@ -37,6 +55,7 @@ func (s *CronService) GetFilmCrontab() ([]model.CronTaskVo, error) {
 			Next:            nextV,
 			Running:         collect.IsCronTaskRunning(t.Id),
 			Queued:          collect.IsCronTaskQueued(t.Id),
+			DisabledReason:  disabledReason,
 		}
 
 		l = append(l, taskVo)
@@ -55,6 +74,9 @@ func (s *CronService) ChangeFilmCrontab(id string, state bool) error {
 	ft, err := collect.GetFilmTaskById(id)
 	if err != nil {
 		return fmt.Errorf("定时任务状态切换失败: %w", err)
+	}
+	if reason := liveSyncDisabledReason(ft); reason != "" {
+		return fmt.Errorf("%s", reason)
 	}
 	prevState := ft.State
 	ft.State = state
@@ -94,5 +116,12 @@ func (s *CronService) UpdateFilmCron(t model.FilmCollectTask) error {
 
 // RunFilmCronTaskOnce 立即手动执行一次定时任务。返回给用户的提示：已触发，或维护任务已排队。
 func (s *CronService) RunFilmCronTaskOnce(id string) (string, error) {
-	return collect.RunTaskOnceWithStatus(id)
+	ft, err := collect.GetFilmTaskById(id)
+	if err != nil {
+		return "", err
+	}
+	if reason := liveSyncDisabledReason(ft); reason != "" {
+		return "", fmt.Errorf("%s", reason)
+	}
+	return collect.RunTaskOnceWithTask(ft)
 }

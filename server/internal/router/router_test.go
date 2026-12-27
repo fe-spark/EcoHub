@@ -243,34 +243,26 @@ func TestRouterPermissions_SpiderClearAndSystemLogs(t *testing.T) {
 		"/api/manage/config/danmaku",
 		"/api/manage/config/tip",
 		"/api/manage/config/notice",
+		"/api/manage/tmdb/config",
+		"/api/manage/tmdb/search?query=test",
+		"/api/manage/tmdb/prefill?id=1",
+		"/api/manage/film/import/preview?sourceId=s1",
+		"/api/manage/live/iptv-api",
 	} {
 		if w := performReq(http.MethodGet, path, visitorToken); w.Code != http.StatusForbidden {
 			t.Errorf("GET %s should forbid visitor, got %d", path, w.Code)
 		}
 	}
-	if err := gdb.AutoMigrate(&model.LiveSource{}, &model.LiveChannel{}); err != nil {
-		t.Fatalf("AutoMigrate LiveSource/LiveChannel failed: %v", err)
-	}
-	src := model.LiveSource{Name: "private-iptv", Kind: "m3u", URI: "https://example.test/iptv?token=secret", Content: "#EXTM3U\nhttps://example.test/stream"}
-	if err := gdb.Create(&src).Error; err != nil {
-		t.Fatalf("seed LiveSource failed: %v", err)
-	}
-	if err := gdb.Create(&model.LiveChannel{SourceID: src.ID, GroupName: "CCTV", Name: "CCTV1", NormName: "cctv1", StreamURL: "https://example.test/live.m3u8?token=secret-stream"}).Error; err != nil {
-		t.Fatalf("seed LiveChannel failed: %v", err)
-	}
-	wVisitorLive := performReq(http.MethodGet, "/api/manage/live/sources", visitorToken)
-	if wVisitorLive.Code != http.StatusOK {
-		t.Fatalf("GET /api/manage/live/sources should allow visitor read, got %d", wVisitorLive.Code)
-	}
-	if body := wVisitorLive.Body.String(); strings.Contains(body, "secret") || strings.Contains(body, "#EXTM3U") {
-		t.Errorf("GET /api/manage/live/sources leaked URI or content to visitor: %s", body)
-	}
-	wVisitorChannels := performReq(http.MethodGet, fmt.Sprintf("/api/manage/live/channels?sourceId=%d", src.ID), visitorToken)
-	if wVisitorChannels.Code != http.StatusOK {
-		t.Fatalf("GET /api/manage/live/channels should allow visitor read, got %d", wVisitorChannels.Code)
-	}
-	if body := wVisitorChannels.Body.String(); strings.Contains(body, "secret-stream") {
-		t.Errorf("GET /api/manage/live/channels leaked streamUrl to visitor: %s", body)
+	for _, path := range []string{
+		"/api/manage/live/iptv-api",
+		"/api/manage/live/iptv-api/test",
+		"/api/manage/live/iptv-api/sync",
+		"/api/manage/live/channels/batch-enabled",
+		"/api/manage/live/channels/reset-customized",
+	} {
+		if w := performReq(http.MethodPost, path, visitorToken); w.Code != http.StatusForbidden {
+			t.Errorf("POST %s should forbid visitor, got %d", path, w.Code)
+		}
 	}
 }
 

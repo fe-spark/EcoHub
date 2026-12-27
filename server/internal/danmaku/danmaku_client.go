@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -258,53 +256,28 @@ func statusFailure(code int, official bool) error {
 	}
 }
 
-// danmakuHTTPClient 按后台「网络代理」的弹幕模块开关选择出口。
-// 无代理时：目标已是内网或环回字面量才允许拨私网；主机名仍校验最终 IP，避免 DNS 重绑定。
+// danmakuHTTPClient 按后台「网络代理」的弹幕模块开关选择出口；公网与局域网/容器服务名均允许直连，局域网地址自动绕过代理。
 func danmakuHTTPClient(timeout time.Duration, rawURL string) (*http.Client, error) {
 	ok, proxyURL, err := repobase.ResolveDanmakuProxy()
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !ok || utils.IsPrivateOrLocalURL(rawURL) {
 		proxyURL = ""
 	}
-	transport := utils.GetOrCreateProxyTransport("")
-	if proxyURL != "" {
-		transport = utils.GetOrCreateDirectOrProxyTransport(proxyURL)
-	} else if danmakuHostAllowsPrivateDial(rawURL) {
-		transport = utils.GetOrCreateDirectOrProxyTransport("")
-	}
 	return &http.Client{
-		Transport: transport,
+		Transport: utils.GetOrCreateDirectOrProxyTransport(proxyURL),
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
-			if req == nil || req.URL == nil || !utils.ValidURL(req.URL.String()) || danmakuHostBlocked(req.URL.Hostname()) {
+			if req == nil || req.URL == nil || !utils.ValidURL(req.URL.String()) || utils.IsBlockedMetadataURL(req.URL.String()) {
 				return errors.New("重定向目标地址无效")
 			}
 			return nil
 		},
 	}, nil
-}
-
-func danmakuHostAllowsPrivateDial(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	host := u.Hostname()
-	ip := net.ParseIP(host)
-	return ip != nil && !utils.IsPublicOutboundIP(ip) && !danmakuHostBlocked(host)
-}
-
-func danmakuHostBlocked(host string) bool {
-	ip := net.ParseIP(strings.TrimSpace(host))
-	if ip == nil {
-		return false
-	}
-	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
 }
 
 func truncateRunes(s string, n int) string {

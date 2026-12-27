@@ -127,6 +127,7 @@ func clearAllRuntimeAndRedisCaches() {
 	taxonomy.TouchRuleVersion()
 
 	live.DropLiveCache()
+	live.DropEpgCache()
 	if db.Rdb != nil {
 		db.Rdb.Del(
 			db.Cxt,

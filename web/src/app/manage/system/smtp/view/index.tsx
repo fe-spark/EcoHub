@@ -98,7 +98,7 @@ export default function SMTPConfigPageView({ embedded = false }: { embedded?: bo
           style={{ width: 240 }}
         />
       )}
-      renderFields={(form) => (
+      renderFields={(form, { syncDirty }) => (
         <Row gutter={[24, 16]}>
           <Col xs={24}>
             <Form.Item label="加密方式" name="security">
@@ -108,7 +108,10 @@ export default function SMTPConfigPageView({ embedded = false }: { embedded?: bo
                   { value: "starttls", label: "STARTTLS (587)" },
                   { value: "none", label: "无加密 (25)" },
                 ]}
-                onChange={(sec) => form.setFieldValue("port", DEFAULT_PORT[sec])}
+                onChange={(sec) => {
+                  form.setFieldValue("port", DEFAULT_PORT[sec]);
+                  syncDirty();
+                }}
               />
             </Form.Item>
           </Col>

@@ -5,6 +5,7 @@ import (
 
 	"server/internal/infra/db"
 	"server/internal/model"
+	"server/internal/sourcecatalog"
 	"server/internal/taxonomy"
 	"server/internal/testutil"
 
@@ -399,5 +400,78 @@ func TestLoadPeerPlaylists_MissingCategoryNameDoesNotMerge(t *testing.T) {
 	}
 	if sources["src-anime"] || sources["src-blank"] {
 		t.Fatalf("different or missing category must not merge without the same douban id, got %+v", gotHome[1])
+	}
+}
+
+func TestLoadPeerPlaylists_SkipsImportOriginSource(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(testutil.MemDSN(t)), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.AutoMigrate(&model.FilmSource{}, &model.FilmIndex{}, &model.MovieMatchKey{}, &model.FilmSourcePlaylist{}); err != nil {
+		t.Fatal(err)
+	}
+	prev := db.Mdb
+	db.Mdb = gdb
+	sourcecatalog.InvalidateCollectSourceCatalog()
+	t.Cleanup(func() {
+		db.Mdb = prev
+		sourcecatalog.InvalidateCollectSourceCatalog()
+	})
+
+	for _, s := range []model.FilmSource{
+		{Id: "src-ff", Name: "非凡(FF)", Uri: "http://ff.example", State: true, Sort: 0},
+		{Id: "src-uku", Name: "U酷(UKU)", Uri: "http://uku.example", State: true, Sort: 1},
+		{Id: "src-ly", Name: "HD(LY)", Uri: "http://ly.example", State: true, Sort: 2},
+	} {
+		if err := gdb.Create(&s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	keys := BuildMovieMatchKeysWithCategory(36597131, "沧元图", 4)
+	imported := model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{
+			Mid:             1343549,
+			FirstSourceId:   "src-ff",
+			ImportSourceId:  "src-uku",
+			ImportSourceMid: 2001,
+			DbId:            36597131,
+		},
+		FilmIndexCategory: model.FilmIndexCategory{Pid: 4, CName: "动漫"},
+		FilmIndexContent:  model.FilmIndexContent{Name: "沧元图"},
+	}
+	origin := model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 2001, FirstSourceId: "src-uku", DbId: 36597131},
+		FilmIndexCategory: model.FilmIndexCategory{Pid: 4, CName: "动漫"},
+		FilmIndexContent:  model.FilmIndexContent{Name: "沧元图"},
+	}
+	peer := model.FilmIndex{
+		FilmIndexIdentity: model.FilmIndexIdentity{Mid: 3001, FirstSourceId: "src-ly", DbId: 36597131},
+		FilmIndexCategory: model.FilmIndexCategory{Pid: 4, CName: "动漫"},
+		FilmIndexContent:  model.FilmIndexContent{Name: "沧元图"},
+	}
+	for _, f := range []model.FilmIndex{imported, origin, peer} {
+		if err := gdb.Create(&f).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range keys {
+			if err := gdb.Create(&model.MovieMatchKey{Mid: f.Mid, MatchKey: k}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gdb.Create(&model.FilmSourcePlaylist{Mid: 2001, SourceId: "src-uku", LineKind: "play", GroupIndex: 0, GroupName: "ukm3u8", Content: `[{"episode":"1","link":"http://uku/1.m3u8"}]`})
+	gdb.Create(&model.FilmSourcePlaylist{Mid: 3001, SourceId: "src-ly", LineKind: "play", GroupIndex: 0, GroupName: "lym3u8", Content: `[{"episode":"1","link":"http://ly/1.m3u8"}]`})
+
+	got, err := LoadPeerPlaylists(gdb, []model.FilmIndex{imported})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := got[imported.Mid]
+	if len(lines) != 1 || lines[0].SourceId != "src-ly" {
+		t.Fatalf("expected only src-ly peer line without duplicate import origin src-uku, got %+v", lines)
 	}
 }

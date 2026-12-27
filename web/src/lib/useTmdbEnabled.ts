@@ -2,11 +2,17 @@
 
 import { useState, useEffect } from "react";
 import { ApiGet } from "./client-api";
+import { useManagePermission } from "./manage-permission";
 
 export function useTmdbEnabled(): boolean {
+  const { isAdmin } = useManagePermission();
   const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
+    if (!isAdmin) {
+      setEnabled(false);
+      return;
+    }
     let mounted = true;
     ApiGet("/manage/tmdb/config")
       .then((resp: any) => {
@@ -23,7 +29,7 @@ export function useTmdbEnabled(): boolean {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [isAdmin]);
 
   return enabled;
 }

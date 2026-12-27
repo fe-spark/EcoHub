@@ -106,3 +106,30 @@ func TestGetOrCreateDirectOrProxyTransport_AllowsDirectWithoutEnvProxy(t *testin
 		t.Fatal("proxy mode should return a proxy transport")
 	}
 }
+
+func TestMetadataBlockingHelpers(t *testing.T) {
+	for _, blocked := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://0.0.0.0:3000",
+		"http://metadata.google.internal/computeMetadata/v1/",
+	} {
+		if !IsBlockedMetadataURL(blocked) {
+			t.Fatalf("expected %s blocked", blocked)
+		}
+	}
+	for _, allowed := range []string{
+		"http://127.0.0.1:8080/m3u",
+		"http://10.0.0.5:3000",
+		"http://iptv-api:8080/m3u",
+	} {
+		if IsBlockedMetadataURL(allowed) {
+			t.Fatalf("expected %s allowed", allowed)
+		}
+	}
+	if err := allowPrivateExceptMetadataDialControl("tcp", "169.254.169.254:80", nil); err == nil {
+		t.Fatal("expected dial control to block metadata IP")
+	}
+	if err := allowPrivateExceptMetadataDialControl("tcp", "127.0.0.1:8080", nil); err != nil {
+		t.Fatalf("expected dial control to allow loopback, got %v", err)
+	}
+}

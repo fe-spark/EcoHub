@@ -12,6 +12,7 @@ import (
 	"server/internal/infra/db"
 	"server/internal/mediaproxy"
 	"server/internal/model"
+	"server/internal/repobase"
 	"server/internal/sourcecatalog"
 	"strconv"
 	"strings"
@@ -117,6 +118,9 @@ func (s *FilmService) GetStoredFilmDetail(id int) (model.MovieDetailVo, bool, er
 	primaryID := ""
 	if primary := sourcecatalog.CurrentPrimarySource(); primary != nil {
 		primaryID = primary.Id
+	}
+	if cfg, cfgErr := repobase.GetTVBoxConfigForProvide(primaryID); cfgErr == nil {
+		shared.MarkWebPlayableFlags(playList, primaryID, cfg)
 	}
 	isManualFilm := writer.IsManualSourceFilm(db.Mdb, row.Mid, primaryID, row.FirstSourceId)
 	movieDetail.SourceId = row.FirstSourceId

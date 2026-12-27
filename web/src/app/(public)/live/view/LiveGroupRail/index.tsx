@@ -18,9 +18,7 @@ interface LiveGroupRailProps {
   onSelect: (group: string) => void;
 }
 
-/**
- * 直播分组横向轨道：支持点击自动居中聚焦、PC 滚轮横向滚动及左右箭头翻页。
- */
+/** 直播分组导航：移动端可横向滚动分组轨道。 */
 export default function LiveGroupRail({
   totalCount,
   groups,
@@ -46,7 +44,7 @@ export default function LiveGroupRail({
           : "";
 
   return (
-    <div className={styles.railWrap}>
+    <nav className={styles.railWrap} aria-label="频道分组">
       {canLeft && (
         <button
           type="button"
@@ -65,7 +63,8 @@ export default function LiveGroupRail({
           className={`${styles.groupChip} ${activeGroup === allGroupKey ? styles.groupChipActive : ""}`}
           onClick={() => onSelect(allGroupKey)}
         >
-          全部 ({totalCount})
+          <span className={styles.groupName}>全部</span>
+          <span className={styles.groupCount}>{totalCount}</span>
         </button>
         {groups.map((grp) => {
           const isActive = activeGroup === grp.name;
@@ -74,10 +73,12 @@ export default function LiveGroupRail({
               key={grp.name}
               type="button"
               aria-pressed={isActive}
+              title={`${grp.name} (${grp.count})`}
               className={`${styles.groupChip} ${isActive ? styles.groupChipActive : ""}`}
               onClick={() => onSelect(grp.name)}
             >
-              {grp.name} ({grp.count})
+              <span className={styles.groupName}>{grp.name}</span>
+              <span className={styles.groupCount}>{grp.count}</span>
             </button>
           );
         })}
@@ -93,6 +94,6 @@ export default function LiveGroupRail({
           <RightOutlined />
         </button>
       )}
-    </div>
+    </nav>
   );
 }

@@ -154,6 +154,29 @@ func (h *FilmHandler) FilmImportPreview(c *gin.Context) {
 	dto.Success(res, "获取跨站影片预览成功", c)
 }
 
+// FilmPeerLines GET /manage/film/peer-lines 按当前表单字段只读预览跨站聚合线路。
+func (h *FilmHandler) FilmPeerLines(c *gin.Context) {
+	mid, _ := strconv.ParseInt(strings.TrimSpace(c.Query("mid")), 10, 64)
+	importSourceMid, _ := strconv.ParseInt(strings.TrimSpace(c.Query("importSourceMid")), 10, 64)
+	dbID, _ := strconv.ParseInt(strings.TrimSpace(c.Query("dbId")), 10, 64)
+	pid, _ := strconv.ParseInt(strings.TrimSpace(c.Query("pid")), 10, 64)
+	lines, err := PreviewPeerPlayLines(PeerPlayLinesReq{
+		Mid:             mid,
+		SourceId:        strings.TrimSpace(c.Query("sourceId")),
+		ImportSourceId:  strings.TrimSpace(c.Query("importSourceId")),
+		ImportSourceMid: importSourceMid,
+		DbId:            dbID,
+		Name:            strings.TrimSpace(c.Query("name")),
+		Pid:             pid,
+		CName:           strings.TrimSpace(c.Query("cName")),
+	})
+	if err != nil {
+		dto.Failed(err.Error(), c)
+		return
+	}
+	dto.Success(lines, "获取聚合线路预览成功", c)
+}
+
 // FilmImport POST /manage/film/import 将其他采集站影片导入当前主站。
 func (h *FilmHandler) FilmImport(c *gin.Context) {
 	var req FilmImportReq

@@ -9,6 +9,8 @@ import {
   ApiOutlined,
   BellOutlined,
   BugOutlined,
+  CommentOutlined,
+  DesktopOutlined,
   LineChartOutlined,
 } from "@ant-design/icons";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -17,12 +19,14 @@ import ProxyConfigPageView from "@/app/manage/system/proxy/view";
 import DataSecurityPageView from "@/app/manage/system/security/view";
 import SystemLogsPageView from "@/app/manage/system/logs/view";
 import TMDBConfigPageView from "@/app/manage/system/tmdb/view";
+import DanmakuConfigPageView from "@/app/manage/system/danmaku/view";
+import IPTVApiConfigPageView from "@/app/manage/system/iptv-api/view";
 import NotifyConfigPageView from "@/app/manage/system/notify/view";
 import SentryConfigPageView from "@/app/manage/system/sentry/view";
 import UmamiConfigPageView from "@/app/manage/system/umami/view";
 import styles from "./index.module.less";
 
-type MainTab = "proxy" | "tmdb" | "notify" | "sentry" | "umami" | "security" | "logs";
+type MainTab = "proxy" | "tmdb" | "danmaku" | "iptv-api" | "notify" | "sentry" | "umami" | "security" | "logs";
 
 interface TabGroup {
   name: string;
@@ -34,6 +38,8 @@ const TAB_GROUPS: TabGroup[] = [
     name: "服务集成",
     tabs: [
       { key: "tmdb", label: "刮削配置", icon: <CompassOutlined /> },
+      { key: "danmaku", label: "弹幕服务", icon: <CommentOutlined /> },
+      { key: "iptv-api", label: "IPTV-API", icon: <DesktopOutlined /> },
       { key: "notify", label: "通知推送", icon: <BellOutlined /> },
       { key: "sentry", label: "Sentry 监控", icon: <BugOutlined /> },
       { key: "umami", label: "Umami 统计", icon: <LineChartOutlined /> },
@@ -51,6 +57,8 @@ const TAB_GROUPS: TabGroup[] = [
 
 function normalizeMainTab(raw: string | null): MainTab {
   if (raw === "tmdb") return "tmdb";
+  if (raw === "danmaku") return "danmaku";
+  if (raw === "iptv-api") return "iptv-api";
   if (raw === "notify") return "notify";
   if (raw === "sentry") return "sentry";
   if (raw === "umami") return "umami";
@@ -94,6 +102,18 @@ function SystemSettingsBody() {
         return (
           <div className={styles.tabPaneScrollable}>
             <TMDBConfigPageView embedded />
+          </div>
+        );
+      case "danmaku":
+        return (
+          <div className={styles.tabPaneScrollable}>
+            <DanmakuConfigPageView embedded />
+          </div>
+        );
+      case "iptv-api":
+        return (
+          <div className={styles.tabPaneScrollable}>
+            <IPTVApiConfigPageView embedded />
           </div>
         );
       case "notify":
