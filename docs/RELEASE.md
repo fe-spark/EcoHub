@@ -1,48 +1,24 @@
-测试版 **v3.4.5-beta.4**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.4`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.4/docs/deploy.md)。
+正式版 **v3.4.5**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5/docs/deploy.md)。
+
+### 配套客户端
+
+- Android：[v1.4.0](https://github.com/fe-spark/EcoHub-for-Android/releases/tag/v1.4.0)
+- OHOS：[v1.7.0](https://github.com/fe-spark/EcoHub-for-OHOS/releases/tag/v1.7.0)
 
 ### 升级说明
 
-- v3.x：将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.4` 后更新；从 v3.4.4 升级会重建直播表且不保留旧直播数据。
-- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.4/docs/deploy.md#从-v2-升级到-v3)。
+- v3.x：通过 `ecohub` 安装的，执行 `ecohub update` 或将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5` 后更新；从 v3.4.4 升级会重建直播表且不保留旧直播数据。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5/docs/deploy.md#从-v2-升级到-v3)。
 
-### v3.4.5-beta.4 更新内容
+### v3.4.5 更新内容
 
-- **跨站导入线路**：修正导入线路来源归因与聚合去重，避免重复写入。
-- **聚合预览**：后台影片抽屉新增实时聚合线路预览与非直链标识。
-- **直连规则校验**：统一主站播放源白名单与网页可直连判定逻辑。
-
----
-
-测试版 **v3.4.5-beta.3**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.3`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.3/docs/deploy.md)。
-
-### 升级说明
-
-- v3.x：将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.3` 后更新；从 v3.4.4 升级会重建直播表且不保留旧直播数据。
-- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.3/docs/deploy.md#从-v2-升级到-v3)。
-
-### v3.4.5-beta.3 更新内容
-
-- **直播同步任务**：修复手动撞锁误刷执行时间，对齐 `last_sync_at` 展示。
-- **启停与查库**：未启用 IPTV-API 时拦截启停接口，减少手动触发重复查库。
-- **文案清理**：移除计划任务中废弃的旧直播描述文案。
-
----
-
-测试版 **v3.4.5-beta.2**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.2`（预发布版不更新 `:latest`）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.2/docs/deploy.md)。
-
-### 升级说明
-
-- v3.x：将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.5-beta.2` 后更新；本版会重建直播表且不保留旧直播配置与频道，升级后请在后台「服务集成 → IPTV-API」重新配置。
-- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.5-beta.2/docs/deploy.md#从-v2-升级到-v3)。
-
-### v3.4.5-beta.2 更新内容
-
-- **IPTV-API 托管**：改为单源托管并重建直播表，不保留旧直播数据。
-- **EPG 节目单**：支持 XMLTV/DIYP 解析、展示与每 6 小时同步。
-- **台标与订阅**：新增台标反代，TVBox 直播改用 M3U + DIYP。
-- **菜单与权限**：弹幕配置独立成页，直播与 TMDB 仅管理员可访问。
-- **代理与连接**：新增直播代理开关，内网服务自动直连。
-- **MySQL 参数**：默认关闭 `performance_schema` 与 `binlog`。
+新增 IPTV-API 托管直播。  
+新增 EPG 节目单与台标反代。  
+新增弹幕配置页与代理开关。  
+新增影片聚合线路预览。  
+修复跨站导入归因与去重。  
+修复直播同步锁与权限判定。  
+优化内网直连与数据库参数。  
 
 ---
 
