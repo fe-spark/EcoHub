@@ -1,11 +1,16 @@
 "use client";
 
 import React from "react";
-import { Button, Col, Empty, Flex, Form, Input, Row, Select, Switch, Tag } from "antd";
-import { DeleteOutlined, LinkOutlined, PlusOutlined } from "@ant-design/icons";
+import { Button, Col, Empty, Flex, Form, Input, Row, Select, Space, Switch, Tag } from "antd";
+import { DeleteOutlined, ImportOutlined, LinkOutlined, PlusOutlined } from "@ant-design/icons";
 import styles from "./index.module.less";
 
-export default function DirectSitesSection({ count }: { count: number }) {
+interface DirectSitesSectionProps {
+  count: number;
+  onOpenImport?: () => void;
+}
+
+export default function DirectSitesSection({ count, onOpenImport }: DirectSitesSectionProps) {
   return (
     <div className={styles.sectionBlock}>
       <Form.List name="customDirectSites">
@@ -17,23 +22,34 @@ export default function DirectSitesSection({ count }: { count: number }) {
                 <span>自定义直连源</span>
                 <Tag color={count > 0 ? "magenta" : "default"}>共 {count} 项</Tag>
               </div>
-              <Button
-                size="small"
-                type="dashed"
-                icon={<PlusOutlined />}
-                onClick={() =>
-                  add({
-                    key: "",
-                    name: "",
-                    type: 1,
-                    api: "",
-                    searchable: true,
-                    enabled: true,
-                  })
-                }
-              >
-                添加直连源
-              </Button>
+              <Space size={8} wrap>
+                {onOpenImport ? (
+                  <Button
+                    size="small"
+                    icon={<ImportOutlined />}
+                    onClick={onOpenImport}
+                  >
+                    导入 JSON
+                  </Button>
+                ) : null}
+                <Button
+                  size="small"
+                  type="dashed"
+                  icon={<PlusOutlined />}
+                  onClick={() =>
+                    add({
+                      key: "",
+                      name: "",
+                      type: 1,
+                      api: "",
+                      searchable: true,
+                      enabled: true,
+                    })
+                  }
+                >
+                  添加直连源
+                </Button>
+              </Space>
             </div>
 
             {fields.length === 0 ? (

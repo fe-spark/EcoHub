@@ -254,6 +254,7 @@ func SetupRouter() *gin.Engine {
 			collectGroup.GET(`/progress-stream`, collectctl.CollectHd.ProgressStream)
 			collectGroup.GET(`/find`, collectctl.CollectHd.FindFilmSource)
 			collectGroup.POST(`/test`, collectctl.CollectHd.FilmSourceTest)
+			collectGroup.POST(`/tvbox/fetch`, collectctl.CollectHd.FetchTVBoxConfig)
 			collectGroup.POST(`/save`, collectctl.CollectHd.FilmSourceSave)
 			collectGroup.POST(`/state`, collectctl.CollectHd.FilmSourceBatchChange)
 			collectGroup.POST(`/delete`, collectctl.CollectHd.FilmSourceDelBatch)
