@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"server/internal/film/shared"
@@ -481,6 +482,18 @@ func disambiguateManualPlayNames(lines []model.PlayLinkVo) {
 	}
 }
 
+func parseGroupIndex(groupID string) (int, bool) {
+	at := strings.LastIndex(groupID, "#")
+	if at < 0 || at+1 >= len(groupID) {
+		return 0, false
+	}
+	idx, err := strconv.Atoi(groupID[at+1:])
+	if err != nil {
+		return 0, false
+	}
+	return idx, true
+}
+
 func sortPlayListSources(lines []model.PlayLinkVo, orderMap map[string]int) {
 	getOrder := func(s string) int {
 		if s == "manual" {
@@ -494,6 +507,11 @@ func sortPlayListSources(lines []model.PlayLinkVo, orderMap map[string]int) {
 	sort.SliceStable(lines, func(i, j int) bool {
 		if oi, oj := getOrder(lines[i].SourceId), getOrder(lines[j].SourceId); oi != oj {
 			return oi < oj
+		}
+		gi, okI := parseGroupIndex(lines[i].Id)
+		gj, okJ := parseGroupIndex(lines[j].Id)
+		if okI && okJ && gi != gj {
+			return gi < gj
 		}
 		return lines[i].Id < lines[j].Id
 	})

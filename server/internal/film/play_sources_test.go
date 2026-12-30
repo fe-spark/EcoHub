@@ -38,6 +38,29 @@ func TestDisambiguateManualPlayNames(t *testing.T) {
 	}
 }
 
+func TestSortPlayListSources_NumericGroupIndex(t *testing.T) {
+	lines := []model.PlayLinkVo{
+		{Id: "src-a#10", SourceId: "src-a"},
+		{Id: "src-b#0", SourceId: "src-b"},
+		{Id: "src-a#2", SourceId: "src-a"},
+		{Id: "manual#1", SourceId: "manual"},
+		{Id: "src-a#0", SourceId: "src-a"},
+	}
+	orderMap := map[string]int{
+		"src-a": 0,
+		"src-b": 1,
+	}
+
+	sortPlayListSources(lines, orderMap)
+
+	want := []string{"manual#1", "src-a#0", "src-a#2", "src-a#10", "src-b#0"}
+	for i, w := range want {
+		if lines[i].Id != w {
+			t.Fatalf("index %d: got %s, want %s (full=%+v)", i, lines[i].Id, w, lines)
+		}
+	}
+}
+
 func TestLoadPlaySources_CrossImportAttributionAndDedup(t *testing.T) {
 	gdb, err := gorm.Open(sqlite.Open(testutil.MemDSN(t)), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
