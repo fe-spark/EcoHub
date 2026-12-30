@@ -1,9 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Empty, Space } from "antd";
-import { PlusOutlined, ApiOutlined } from "@ant-design/icons";
-import { useRouter } from "next/navigation";
+import { Button, Empty } from "antd";
+import { PlusOutlined, ImportOutlined } from "@ant-design/icons";
 import { ApiGet, ApiPost, ApiPostLong } from "@/lib/client-api";
 import { useAppMessage } from "@/lib/useAppMessage";
 import { useManagePermission, ManagePermissionProvider } from "@/lib/manage-permission";
@@ -15,6 +14,10 @@ import DeleteQueueBar from "./delete-queue-bar";
 import CollectSourceGrid from "./collect-source-grid";
 import CollectToolbar from "./collect-toolbar";
 import SourceFormDrawer from "./source-form-drawer";
+import TVBoxImportModal, {
+  type TVBoxImportSummary,
+} from "@/app/manage/components/tvbox-import-modal";
+import type { ParsedTVBoxSite } from "@/lib/tvbox-import";
 import { useCollectProgressStream } from "./use-collect-progress-stream";
 import { useCollectStream, type CategoryTreeChange, type SearchIndexProgress } from "./use-collect-stream";
 import { useCollectSourceEvents } from "./use-collect-source-events";
@@ -38,7 +41,6 @@ import {
 import styles from "./index.module.less";
 
 export default function CollectManagePageView() {
-  const router = useRouter();
   const { message } = useAppMessage();
   const { canWrite, isAdmin } = useManagePermission();
   const { primary, loading: primaryLoading, refresh: refreshPrimary } = usePrimarySource();
@@ -73,12 +75,14 @@ export default function CollectManagePageView() {
   const mountedRef = useRef(false);
   const collectListRequestRef = useRef(0);
   const [globalSpiderProxyReady, setGlobalSpiderProxyReady] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [searchIndexProgress, setSearchIndexProgress] = useState<SearchIndexProgress>();
 
   const { pendingSortRef, handleSortList, cleanupSort } = useCollectSort(siteList, setSiteList);
   const {
     pendingCategoryStatusRef,
     syncingSourcesRef,
+    markCategoryJustReady,
     handleCategorySnapshot,
     handleCategoryStatus,
     handleSourceDelete,
@@ -97,8 +101,14 @@ export default function CollectManagePageView() {
           setSiteList((current) => {
             const cdMap = new Map(current.map((item) => [item.id, item.cd]));
             const progressMap = new Map(current.map((item) => [item.id, item.progress ?? null]));
+            const justReadyIds = new Set(
+              current.filter((item) => item.categoryJustReady).map((item) => item.id),
+            );
             const normalizedList = rawData.map((item: CollectListItemResponse) => {
               const normalized = normalizeSource(item);
+              if (justReadyIds.has(item.id)) {
+                normalized.categoryJustReady = true;
+              }
               if (progressFromStreamRef.current) {
                 // 进度流是唯一数据源；列表里的进度可能比 SSE 旧。
                 normalized.progress = progressMap.get(item.id) ?? null;
@@ -375,7 +385,7 @@ export default function CollectManagePageView() {
         if (syncingSourcesRef.current.has(id)) {
           syncingSourcesRef.current.delete(id);
           if (ok) {
-            message.success({ key: `category-sync-${id}`, content: resp.msg || "分类获取成功" });
+            markCategoryJustReady(id);
           } else {
             message.error({ key: `category-sync-${id}`, content: resp.msg || "分类获取失败" });
           }
@@ -399,7 +409,51 @@ export default function CollectManagePageView() {
         setSiteList((prev) => prev.map((s) => (s.id === id ? { ...s, categorySyncing: false } : s)));
       }
     },
-    [categoryConfirm, message, siteList, syncingSourcesRef],
+    [categoryConfirm, markCategoryJustReady, message, siteList, syncingSourcesRef],
+  );
+
+  const existingCollectUris = useMemo(
+    () => siteList.map((item) => item.uri).filter(Boolean),
+    [siteList],
+  );
+
+  const handleImportTVBoxSources = useCallback(
+    async (
+      items: ParsedTVBoxSite[],
+      options: { useProxy: boolean },
+    ): Promise<TVBoxImportSummary> => {
+      let imported = 0;
+      const failed: { id: string; name: string; reason: string }[] = [];
+      for (const item of items) {
+        try {
+          const resp = await ApiPost("/manage/collect/save", {
+            name: item.name,
+            uri: item.api,
+            state: false,
+            isPosterSource: false,
+            cd: 24,
+            format: item.format,
+            domainReplaceRules: "",
+            proxyCollect: options.useProxy,
+          });
+          if (resp.code === 0) {
+            imported += 1;
+          } else {
+            failed.push({ id: item.id, name: item.name, reason: resp.msg || "保存失败" });
+          }
+        } catch {
+          failed.push({ id: item.id, name: item.name, reason: "请求异常" });
+        }
+      }
+      if (imported > 0) {
+        await getCollectList();
+      }
+      if (failed.length === 0) {
+        message.success(`已导入 ${imported} 个采集站`);
+      }
+      return { imported, failed };
+    },
+    [getCollectList, message],
   );
 
   return (
@@ -408,12 +462,16 @@ export default function CollectManagePageView() {
         title="采集站点"
         description="管理采集站，开始或停止采集。"
         headerActions={
-          <Space size={8}>
-            {isAdmin && (
-              <Button icon={<ApiOutlined />} onClick={() => router.push("/manage/system/proxy")}>网络代理</Button>
-            )}
-            <Button danger loading={cleanupScanning} disabled={!canOperate || siteList.length === 0} onClick={() => void startCleanupScan()}>清理失效源</Button>
-          </Space>
+          <Button
+            icon={<ImportOutlined />}
+            disabled={!canOperate}
+            onClick={() => {
+              void fetchProxyStatus();
+              setImportModalOpen(true);
+            }}
+          >
+            导入 JSON
+          </Button>
         }
       >
         <CollectToolbar
@@ -422,6 +480,7 @@ export default function CollectManagePageView() {
           canWrite={canOperate}
           batchStateUpdating={batchStateUpdating}
           batchDeleting={batchDeleting}
+          cleanupScanning={cleanupScanning}
           hasBusySelected={hasBusySelected}
           isIndexing={searchIndexProgress?.status === "indexing"}
           deleteConfirmTitle={deleteConfirmTitle}
@@ -433,6 +492,7 @@ export default function CollectManagePageView() {
           onBatchEnable={() => void batchChangeSourceState(true)}
           onBatchDisable={() => void batchChangeSourceState(false)}
           onBatchDelete={() => void batchDeleteSources()}
+          onCleanup={() => void startCleanupScan()}
         >
           <div className={styles.cardPanel}>
             {deleteQueueItems.length > 0 ? (
@@ -504,6 +564,16 @@ export default function CollectManagePageView() {
         onCancel={() => setSourceModalOpen(false)}
         onSubmit={handleSubmitSource}
         onTest={testApi}
+      />
+
+      <TVBoxImportModal
+        open={importModalOpen}
+        mode="collect"
+        existingApis={existingCollectUris}
+        canWrite={canOperate}
+        globalSpiderProxyReady={globalSpiderProxyReady}
+        onCancel={() => setImportModalOpen(false)}
+        onImport={handleImportTVBoxSources}
       />
 
       <CollectModals

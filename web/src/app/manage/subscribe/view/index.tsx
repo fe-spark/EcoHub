@@ -26,6 +26,10 @@ import { usePrimarySource } from "@/lib/manage-primary";
 import { useFormDirtyTracker } from "@/lib/use-form-dirty";
 import ManagePageHeader from "@/app/manage/components/page-header";
 import UnsavedChangesBar from "@/app/manage/components/unsaved-changes-bar";
+import TVBoxImportModal, {
+  type TVBoxImportSummary,
+} from "@/app/manage/components/tvbox-import-modal";
+import { buildApiDedupeKey, type ParsedTVBoxSite } from "@/lib/tvbox-import";
 import DirectSitesSection from "./direct-sites-section";
 import SourceCheckboxGrid, {
   normalizeIdList,
@@ -92,9 +96,10 @@ export default function SubscribePageView() {
   const [serverData, setServerData] =
     useState<SubscribeConfigValues>(DEFAULT_CONFIG);
   const [sources, setSources] = useState<SourceOption[]>([]);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   const { message } = useAppMessage();
-  const { canWrite } = useManagePermission();
+  const { canWrite, isAdmin } = useManagePermission();
   const {
     primary,
     loading: primaryLoading,
@@ -106,7 +111,11 @@ export default function SubscribePageView() {
 
   const filterSources = Form.useWatch("filterSources", form) ?? false;
   const directSourceIds = Form.useWatch("directSourceIds", form) ?? [];
-  const customDirectSites = Form.useWatch("customDirectSites", form) ?? [];
+  const watchedCustomDirectSites = Form.useWatch("customDirectSites", form);
+  const customDirectSites = useMemo(
+    () => watchedCustomDirectSites ?? [],
+    [watchedCustomDirectSites],
+  );
   const primarySource = useMemo(
     () => sources.find((s) => s.isPrimary) ?? null,
     [sources],
@@ -230,6 +239,46 @@ export default function SubscribePageView() {
     form.setFieldValue(field, []);
     handleFormValuesChange({ [field]: [] }, form.getFieldsValue(true));
   };
+
+  const existingDirectApis = useMemo(
+    () => customDirectSites.map((s) => s?.api || "").filter(Boolean),
+    [customDirectSites],
+  );
+
+  const handleImportDirectSites = useCallback(
+    async (items: ParsedTVBoxSite[]): Promise<TVBoxImportSummary> => {
+      const current = normalizeConfig(form.getFieldsValue(true)).customDirectSites;
+      const existingKeys = new Set(
+        current.map((s) => buildApiDedupeKey(s.api)).filter(Boolean),
+      );
+      const additions: TVBoxDirectSite[] = [];
+      const failed: { id: string; name: string; reason: string }[] = [];
+      for (const item of items) {
+        const key = buildApiDedupeKey(item.api);
+        if (key && existingKeys.has(key)) {
+          failed.push({ id: item.id, name: item.name, reason: "已存在相同接口地址" });
+          continue;
+        }
+        if (key) existingKeys.add(key);
+        additions.push({
+          key: item.key,
+          name: item.name,
+          type: item.type,
+          api: item.api,
+          searchable: item.searchable,
+          enabled: true,
+        });
+      }
+      if (additions.length > 0) {
+        const nextSites = [...current, ...additions];
+        form.setFieldValue("customDirectSites", nextSites);
+        handleFormValuesChange({ customDirectSites: nextSites }, form.getFieldsValue(true));
+        message.success(`已追加 ${additions.length} 条自定义直连源，请点击保存生效`);
+      }
+      return { imported: additions.length, failed };
+    },
+    [form, handleFormValuesChange, message],
+  );
 
   const readonlyTag = !canWrite ? (
     <Tag color="default">访客只读</Tag>
@@ -404,13 +453,26 @@ export default function SubscribePageView() {
                 <Divider style={{ margin: "16px 0" }} />
 
                 <ConfigProvider componentDisabled={!canOperate}>
-                  <DirectSitesSection count={customDirectSites.length} />
+                  <DirectSitesSection
+                    count={customDirectSites.length}
+                    onOpenImport={() => setImportModalOpen(true)}
+                  />
                 </ConfigProvider>
               </Flex>
             </Card>
           </Flex>
         </Form>
       </Spin>
+
+      <TVBoxImportModal
+        open={importModalOpen}
+        mode="direct"
+        existingApis={existingDirectApis}
+        canWrite={canOperate}
+        isAdmin={isAdmin}
+        onCancel={() => setImportModalOpen(false)}
+        onImport={handleImportDirectSites}
+      />
 
       <UnsavedChangesBar
         visible={isDirty}

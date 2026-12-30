@@ -1,10 +1,19 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { MessageInstance } from "antd/es/message/interface";
 import type { FilmSource } from "./types";
 import type {
   CategorySyncEvent,
   SourceDeleteEvent,
 } from "./use-collect-stream";
+
+const CATEGORY_TOAST_KEY = "category-sync-error-summary";
+const CATEGORY_TOAST_RESET_MS = 4000;
+const CATEGORY_JUST_READY_MS = 3500;
+
+interface CategoryToastStats {
+  failed: number;
+  idle: number;
+}
 
 interface UseCollectSourceEventsParams {
   setSiteList: React.Dispatch<React.SetStateAction<FilmSource[]>>;
@@ -23,6 +32,86 @@ export function useCollectSourceEvents({
 }: UseCollectSourceEventsParams) {
   const pendingCategoryStatusRef = useRef<Map<string, string>>(new Map());
   const syncingSourcesRef = useRef<Set<string>>(new Set());
+  const toastStatsRef = useRef<CategoryToastStats>({ failed: 0, idle: 0 });
+  const toastResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const justReadyTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = justReadyTimersRef.current;
+    return () => {
+      if (toastResetTimerRef.current) {
+        clearTimeout(toastResetTimerRef.current);
+      }
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  const markCategoryJustReady = useCallback(
+    (sourceId: string) => {
+      const existing = justReadyTimersRef.current.get(sourceId);
+      if (existing) clearTimeout(existing);
+      setSiteList((current) =>
+        current.map((item) =>
+          item.id === sourceId ? { ...item, categoryJustReady: true } : item,
+        ),
+      );
+      const timer = setTimeout(() => {
+        justReadyTimersRef.current.delete(sourceId);
+        setSiteList((current) =>
+          current.map((item) =>
+            item.id === sourceId ? { ...item, categoryJustReady: false } : item,
+          ),
+        );
+      }, CATEGORY_JUST_READY_MS);
+      justReadyTimersRef.current.set(sourceId, timer);
+    },
+    [setSiteList],
+  );
+
+  // 仅聚合异常/跳过提示，成功态直接在卡片上标识，避免批量导入刷屏。
+  const notifyCategorySyncIssue = useCallback(
+    (status: "failed" | "idle") => {
+      const stats = toastStatsRef.current;
+      if (status === "failed") {
+        stats.failed += 1;
+      } else {
+        stats.idle += 1;
+      }
+
+      if (toastResetTimerRef.current) {
+        clearTimeout(toastResetTimerRef.current);
+      }
+      toastResetTimerRef.current = setTimeout(() => {
+        if (syncingSourcesRef.current.size === 0) {
+          toastStatsRef.current = { failed: 0, idle: 0 };
+        }
+      }, CATEGORY_TOAST_RESET_MS);
+
+      const total = stats.failed + stats.idle;
+      if (total === 1) {
+        if (status === "idle") {
+          message.warning({ key: CATEGORY_TOAST_KEY, content: "采集中，已跳过获取分类" });
+        } else {
+          message.error({ key: CATEGORY_TOAST_KEY, content: "分类获取失败" });
+        }
+        return;
+      }
+
+      const parts: string[] = [];
+      if (stats.failed > 0) parts.push(`失败 ${stats.failed}`);
+      if (stats.idle > 0) parts.push(`跳过 ${stats.idle}`);
+      const content = `分类获取异常：${parts.join("，")}`;
+      if (stats.failed > 0) {
+        message.error({ key: CATEGORY_TOAST_KEY, content });
+      } else {
+        message.warning({ key: CATEGORY_TOAST_KEY, content });
+      }
+    },
+    [message],
+  );
 
   const handleCategorySnapshot = useCallback(
     (snapshot: Record<string, string>) => {
@@ -64,20 +153,9 @@ export function useCollectSourceEvents({
         if (syncingSourcesRef.current.has(evt.sourceId)) {
           syncingSourcesRef.current.delete(evt.sourceId);
           if (evt.status === "ready") {
-            message.success({
-              key: `category-sync-${evt.sourceId}`,
-              content: evt.message || "分类获取成功",
-            });
-          } else if (evt.status === "idle") {
-            message.warning({
-              key: `category-sync-${evt.sourceId}`,
-              content: "采集中，已跳过获取分类",
-            });
+            markCategoryJustReady(evt.sourceId);
           } else {
-            message.error({
-              key: `category-sync-${evt.sourceId}`,
-              content: "分类获取失败",
-            });
+            notifyCategorySyncIssue(evt.status);
           }
         }
       }
@@ -103,7 +181,7 @@ export function useCollectSourceEvents({
         ),
       );
     },
-    [message, setSiteList],
+    [markCategoryJustReady, notifyCategorySyncIssue, setSiteList],
   );
 
   const handleSourceDelete = useCallback(
@@ -151,6 +229,7 @@ export function useCollectSourceEvents({
   return {
     pendingCategoryStatusRef,
     syncingSourcesRef,
+    markCategoryJustReady,
     handleCategorySnapshot,
     handleCategoryStatus,
     handleSourceDelete,

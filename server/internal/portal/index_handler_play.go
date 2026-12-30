@@ -65,10 +65,8 @@ func (h *IndexHandler) FilmPlayInfo(c *gin.Context) {
 	if playFrom == "" {
 		playFrom = strings.TrimSpace(c.Query("source"))
 	}
+	// 仅显式传入 preferredSource 时才重排置顶；playFrom 仅用于选中播放线路，保持后台采集中心顺序。
 	preferredSource := strings.TrimSpace(c.Query("preferredSource"))
-	if preferredSource == "" {
-		preferredSource = playFrom
-	}
 	episode, err := strconv.Atoi(c.DefaultQuery("episode", "0"))
 	if err != nil || episode < 0 {
 		episode = 0

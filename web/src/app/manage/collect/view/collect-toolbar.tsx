@@ -1,6 +1,6 @@
 import React from "react";
-import { Button, Popconfirm, Space, Tooltip } from "antd";
-import { ThunderboltOutlined } from "@ant-design/icons";
+import { Button, Divider, Popconfirm, Space, Tooltip } from "antd";
+import { ClearOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { ContentSectionCard } from "@/app/manage/components/content-shell";
 import { collectIndexUpdatingReason } from "./collect-selection";
 
@@ -10,6 +10,7 @@ export interface CollectToolbarProps {
   canWrite: boolean;
   batchStateUpdating: boolean;
   batchDeleting: boolean;
+  cleanupScanning?: boolean;
   hasBusySelected?: boolean;
   isIndexing?: boolean;
   deleteConfirmTitle: string;
@@ -21,6 +22,7 @@ export interface CollectToolbarProps {
   onBatchEnable: () => void;
   onBatchDisable: () => void;
   onBatchDelete: () => void;
+  onCleanup?: () => void;
   children?: React.ReactNode;
 }
 
@@ -31,6 +33,7 @@ export default function CollectToolbar(props: CollectToolbarProps) {
     canWrite,
     batchStateUpdating,
     batchDeleting,
+    cleanupScanning = false,
     hasBusySelected = false,
     isIndexing = false,
     deleteConfirmTitle,
@@ -42,6 +45,7 @@ export default function CollectToolbar(props: CollectToolbarProps) {
     onBatchEnable,
     onBatchDisable,
     onBatchDelete,
+    onCleanup,
     children,
   } = props;
 
@@ -121,6 +125,20 @@ export default function CollectToolbar(props: CollectToolbarProps) {
               批量删除{selectedCount > 0 ? ` (${selectedCount})` : ""}
             </Button>
           </Popconfirm>
+          {onCleanup ? (
+            <Divider orientation="vertical" style={{ height: 20, margin: "0 4px" }} />
+          ) : null}
+          {onCleanup ? (
+            <Button
+              danger
+              icon={<ClearOutlined />}
+              loading={cleanupScanning}
+              disabled={!canWrite || totalCount === 0}
+              onClick={onCleanup}
+            >
+              清理失效源
+            </Button>
+          ) : null}
         </Space>
       }
       bodyPadding

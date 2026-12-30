@@ -18,6 +18,8 @@ export interface FilmSource {
   categoryReady?: boolean;
   /** 该站当前是否正在采集分类 */
   categorySyncing?: boolean;
+  /** 该站刚刚完成分类同步（仅前端短暂展示卡片成功标识） */
+  categoryJustReady?: boolean;
   /** 该站当前是否正在执行删除 */
   deleting?: boolean;
   createdAt?: string;
