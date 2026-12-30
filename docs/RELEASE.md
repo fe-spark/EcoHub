@@ -1,3 +1,24 @@
+正式版 **v3.4.7**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.7`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.7/docs/deploy.md)。
+
+### 配套客户端
+
+- Android：[v1.4.0](https://github.com/fe-spark/EcoHub-for-Android/releases/tag/v1.4.0)
+- OHOS：[v1.7.1](https://github.com/fe-spark/EcoHub-for-OHOS/releases/tag/v1.7.1)
+
+### 升级说明
+
+- v3.x：通过 `ecohub` 安装的，执行 `ecohub update` 或将 `.env` 中 `ECOHUB_IMAGE` 改为 `ghcr.io/fe-spark/ecohub:v3.4.7` 后更新。
+- v2.x：不兼容，不提供迁移。见 [从 v2 升级到 v3](https://github.com/fe-spark/EcoHub/blob/v3.4.7/docs/deploy.md#从-v2-升级到-v3)。
+
+### v3.4.7 更新内容
+
+- **TVBox 订阅导入**：支持从网址或 JSON 提取 `type: 0/1` 标准站点，接入采集站与自定义直连源导入。
+- **自动测速与重测**：解析后自动并发测活，拆分可用/失败列表并支持单条或批量重测与代理开关。
+- **播放线路排序**：保持播放线路按采集中心顺序展示，修正同站分组数值排序。
+- **分类同步提示**：聚合分类同步异常提示，并在卡片短暂标识获取成功。
+
+---
+
 正式版 **v3.4.6**，镜像 `ghcr.io/fe-spark/ecohub:v3.4.6`（`:latest` 同步指向此版本）。部署步骤见 [部署与运维指南](https://github.com/fe-spark/EcoHub/blob/v3.4.6/docs/deploy.md)。
 
 ### 配套客户端
