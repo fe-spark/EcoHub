@@ -177,6 +177,10 @@ export default function CollectSourceCard({
               <Tag color="warning" variant="filled" style={{ marginInlineEnd: 0 }}>
                 缺分类
               </Tag>
+            ) : record.categoryJustReady ? (
+              <Tag color="success" variant="filled" style={{ marginInlineEnd: 0 }}>
+                分类已获取
+              </Tag>
             ) : null}
           </div>
         </div>

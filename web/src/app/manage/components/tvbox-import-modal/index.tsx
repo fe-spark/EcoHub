@@ -1,41 +1,30 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo } from "react";
 import {
   Alert,
   Button,
+  Flex,
   Input,
   Modal,
+  Progress,
   Segmented,
   Space,
   Switch,
   Table,
   Tag,
+  Typography,
 } from "antd";
-import { useAppMessage } from "@/lib/useAppMessage";
-import {
-  type ParsedTVBoxSite,
-  parseTVBoxSitesJson,
-  type TVBoxParseResult,
-  utf8ByteLength,
-} from "@/lib/tvbox-import";
-import {
-  fetchSpiderProxyReady,
-  fetchTVBoxUrlContent,
-  MAX_NAME_BYTES,
-  type ProbeState,
-  probeTVBoxSites,
-} from "./probe";
+import type { ParsedTVBoxSite } from "@/lib/tvbox-import";
 import { buildTVBoxPreviewColumns } from "./columns";
+import { type TVBoxImportSummary, useTVBoxImport } from "./use-tvbox-import";
+import styles from "./index.module.less";
 
-export interface TVBoxImportSummary {
-  imported: number;
-  failed: { id: string; name: string; reason: string }[];
-}
+export type { TVBoxImportSummary };
 
 export interface TVBoxImportModalProps {
   open: boolean;
-  /** collect: 采集站管理页（默认禁用入库）；direct: 订阅页自定义直连源 */
+  /** collect: 采集站管理页；direct: 订阅页自定义直连源 */
   mode: "collect" | "direct";
   /** 当前页面已有站点的接口地址列表，用于查重标记 */
   existingApis: string[];
@@ -60,303 +49,144 @@ export default function TVBoxImportModal({
   onCancel,
   onImport,
 }: TVBoxImportModalProps) {
-  const { message } = useAppMessage();
   const isCollectMode = mode === "collect";
-
-  const [inputMode, setInputMode] = useState<"url" | "json">("url");
-  const [sourceUrl, setSourceUrl] = useState("");
-  const [fetchingUrl, setFetchingUrl] = useState(false);
-  const [fetchErrorMsg, setFetchErrorMsg] = useState<string | null>(null);
-  const [rawText, setRawText] = useState("");
-  const [parseResult, setParseResult] = useState<TVBoxParseResult | null>(null);
-  const [items, setItems] = useState<ParsedTVBoxSite[]>([]);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [proxyReadyState, setProxyReadyState] = useState(false);
-  const [useProxy, setUseProxy] = useState(false);
-  const [probeMap, setProbeMap] = useState<Record<string, ProbeState>>({});
-  const [probing, setProbing] = useState(false);
-  const [probeProgress, setProbeProgress] = useState<{ done: number; total: number }>({
-    done: 0,
-    total: 0,
+  const state = useTVBoxImport({
+    open,
+    isCollectMode,
+    existingApis,
+    canWrite,
+    isAdmin,
+    globalSpiderProxyReady,
+    onCancel,
+    onImport,
   });
-  const [importing, setImporting] = useState(false);
-  const [importErrorMsg, setImportErrorMsg] = useState<string | null>(null);
 
-  const probeCancelRef = useRef(false);
-  const effectiveProxyReady =
-    globalSpiderProxyReady !== undefined ? globalSpiderProxyReady : proxyReadyState;
-
-  useEffect(() => {
-    if (open) {
-      probeCancelRef.current = false;
-      if (globalSpiderProxyReady === undefined && isAdmin) {
-        let active = true;
-        void fetchSpiderProxyReady(true).then((ready) => {
-          if (active) setProxyReadyState(ready);
-        });
-        return () => {
-          active = false;
-        };
-      }
-      return;
-    }
-    probeCancelRef.current = true;
-    setInputMode("url");
-    setSourceUrl("");
-    setFetchingUrl(false);
-    setFetchErrorMsg(null);
-    setRawText("");
-    setParseResult(null);
-    setItems([]);
-    setSelectedIds([]);
-    setUseProxy(false);
-    setProbeMap({});
-    setProbing(false);
-    setProbeProgress({ done: 0, total: 0 });
-    setImporting(false);
-    setImportErrorMsg(null);
-  }, [open, globalSpiderProxyReady, isAdmin]);
-
-  const applyParsedRaw = (text: string) => {
-    const result = parseTVBoxSitesJson(text, {
-      existingApis,
-      maxNameBytes: isCollectMode ? MAX_NAME_BYTES : undefined,
-    });
-    setParseResult(result);
-    setItems(result.items);
-    setProbeMap({});
-    setImportErrorMsg(null);
-    setProbeProgress({ done: 0, total: 0 });
-    setSelectedIds(result.items.filter((item) => !item.alreadyExists).map((item) => item.id));
-  };
-
-  const handleParse = () => {
-    setFetchErrorMsg(null);
-    applyParsedRaw(rawText);
-  };
-
-  const handleFetchAndParse = async () => {
-    const trimmed = sourceUrl.trim();
-    if (!trimmed || fetchingUrl || probing || importing) return;
-    setFetchingUrl(true);
-    setFetchErrorMsg(null);
-    setParseResult(null);
-    setItems([]);
-    setSelectedIds([]);
-    setProbeMap({});
-    setImportErrorMsg(null);
-    try {
-      const res = await fetchTVBoxUrlContent(
-        trimmed,
-        Boolean(effectiveProxyReady && useProxy),
-      );
-      if (res.error || res.content === undefined) {
-        setFetchErrorMsg(res.error || "拉取订阅地址失败");
-        return;
-      }
-      setRawText(res.content);
-      applyParsedRaw(res.content);
-    } finally {
-      setFetchingUrl(false);
-    }
-  };
-
-  const handleClear = () => {
-    setSourceUrl("");
-    setFetchErrorMsg(null);
-    setRawText("");
-    setParseResult(null);
-    setItems([]);
-    setSelectedIds([]);
-    setProbeMap({});
-    setImportErrorMsg(null);
-    setProbeProgress({ done: 0, total: 0 });
-  };
-
-  const handleNameChange = (id: string, nextName: string) => {
-    setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, name: nextName } : item)),
-    );
-  };
-
-  const selectedItems = useMemo(() => {
-    const idSet = new Set(selectedIds);
-    return items.filter((item) => idSet.has(item.id));
-  }, [items, selectedIds]);
-
-  const okProbeIds = useMemo(
-    () => items.filter((item) => probeMap[item.id]?.status === "ok").map((item) => item.id),
-    [items, probeMap],
-  );
-
-  const invalidCollectNameCount = useMemo(() => {
-    if (!isCollectMode) return 0;
-    return selectedItems.filter((item) => {
-      const name = item.name.trim();
-      const bytes = utf8ByteLength(name);
-      return bytes === 0 || bytes > MAX_NAME_BYTES;
-    }).length;
-  }, [isCollectMode, selectedItems]);
-
-  const handleBatchProbe = async () => {
-    if (!canWrite || probing || selectedItems.length === 0) return;
-    const targets = selectedItems;
-
-    probeCancelRef.current = false;
-    setProbing(true);
-    setProbeProgress({ done: 0, total: targets.length });
-    setProbeMap((prev) => {
-      const next = { ...prev };
-      for (const item of targets) {
-        next[item.id] = { status: "testing" };
-      }
-      return next;
-    });
-
-    try {
-      const result = await probeTVBoxSites({
-        items: targets,
-        useProxy: Boolean(effectiveProxyReady && useProxy),
-        isCancelled: () => probeCancelRef.current,
-        onItemUpdate: (id, state) =>
-          setProbeMap((prev) => ({ ...prev, [id]: state })),
-        onProgress: (done, total) => setProbeProgress({ done, total }),
-      });
-      if (!probeCancelRef.current) {
-        message.info(`测活完成：可用 ${result.ok} 条，失败 ${result.total - result.ok} 条`);
-      }
-    } finally {
-      if (!probeCancelRef.current) {
-        setProbing(false);
-      }
-    }
-  };
-
-  const handleStopProbe = () => {
-    probeCancelRef.current = true;
-    setProbing(false);
-    setProbeMap((prev) => {
-      const next = { ...prev };
-      for (const id of Object.keys(next)) {
-        if (next[id]?.status === "testing") {
-          delete next[id];
-        }
-      }
-      return next;
-    });
-  };
-
-  const handleSelectOnlyOk = () => {
-    setSelectedIds(okProbeIds);
-  };
-
-  const handleConfirmImport = async () => {
-    if (!canWrite || importing || probing || selectedItems.length === 0) return;
-    if (invalidCollectNameCount > 0) {
-      message.warning(`有 ${invalidCollectNameCount} 条选中站点名称为空或超过 ${MAX_NAME_BYTES} 字节`);
-      return;
-    }
-
-    setImporting(true);
-    setImportErrorMsg(null);
-    try {
-      const cleaned = selectedItems.map((item) => ({
-        ...item,
-        name: item.name.trim(),
-      }));
-      const summary = await onImport(cleaned, {
-        useProxy: Boolean(effectiveProxyReady && useProxy),
-      });
-      if (summary.failed.length === 0) {
-        onCancel();
-        return;
-      }
-      const failedIdSet = new Set(summary.failed.map((f) => f.id));
-      const importedIdSet = new Set(
-        cleaned.filter((item) => !failedIdSet.has(item.id)).map((item) => item.id),
-      );
-      setItems((prev) =>
-        prev.map((item) =>
-          importedIdSet.has(item.id) ? { ...item, alreadyExists: true } : item,
-        ),
-      );
-      setSelectedIds(summary.failed.map((f) => f.id));
-      const preview = summary.failed
-        .slice(0, 5)
-        .map((f) => `${f.name}（${f.reason}）`)
-        .join("；");
-      setImportErrorMsg(
-        `成功导入 ${summary.imported} 条，失败 ${summary.failed.length} 条：${preview}${summary.failed.length > 5 ? "…" : ""}`,
-      );
-    } finally {
-      setImporting(false);
-    }
-  };
+  const {
+    inputMode,
+    setInputMode,
+    sourceUrl,
+    setSourceUrl,
+    fetchingUrl,
+    fetchErrorMsg,
+    setFetchErrorMsg,
+    rawText,
+    setRawText,
+    parseResult,
+    okItems,
+    failItems,
+    resultTab,
+    setResultTab,
+    selectedIds,
+    setSelectedIds,
+    selectedItems,
+    effectiveProxyReady,
+    useProxy,
+    setUseProxy,
+    probing,
+    probeStopped,
+    probeProgress,
+    retestingIds,
+    importing,
+    importErrorMsg,
+    invalidCollectNameCount,
+    busy,
+    resetParsedState,
+    handleParse,
+    handleFetchAndParse,
+    handleRetestSingle,
+    handleRetestAllFailed,
+    handleNameChange,
+    handleStopProbe,
+    handleClose,
+    handleConfirmImport,
+  } = state;
 
   const columns = useMemo(
     () =>
       buildTVBoxPreviewColumns({
+        activeTab: resultTab,
         isCollectMode,
         disabled: importing || probing,
-        probeMap,
+        canRetest: canWrite,
+        retestingIds,
         onNameChange: handleNameChange,
+        onRetest: (item) => void handleRetestSingle(item),
       }),
-    [isCollectMode, importing, probing, probeMap],
+    [resultTab, isCollectMode, importing, probing, canWrite, retestingIds, handleNameChange, handleRetestSingle],
   );
 
   const stats = parseResult?.stats;
+  const showProgressPanel = fetchingUrl || probing || probeProgress.total > 0;
+  const isPartialStopped = !probing && probeStopped && probeProgress.done < probeProgress.total;
+  const progressPercent = fetchingUrl
+    ? 100
+    : probeProgress.total > 0
+      ? Math.round((probeProgress.done / probeProgress.total) * 100)
+      : 0;
+  const progressStatus =
+    fetchingUrl || probing
+      ? "active"
+      : isPartialStopped
+        ? "normal"
+        : okItems.length === 0
+          ? "exception"
+          : "success";
+  const progressLabel = fetchingUrl
+    ? "正在拉取订阅…"
+    : probing
+      ? `正在测速 ${probeProgress.done}/${probeProgress.total}`
+      : isPartialStopped
+        ? `已停止 ${probeProgress.done}/${probeProgress.total}`
+        : okItems.length === 0
+          ? "无可用源"
+          : `完成 ${probeProgress.done}/${probeProgress.total}`;
 
-  const busy = fetchingUrl || probing || importing;
+  const currentTableData = resultTab === "ok" ? okItems : failItems;
+
+  const tableEmptyText = probing
+    ? resultTab === "ok"
+      ? "正在测速，可用源将在此列出..."
+      : "暂无失败源"
+    : resultTab === "fail"
+      ? "暂无失败源"
+      : stats && stats.matched > 0 && stats.existingMatched === stats.matched
+        ? "提取的站点均已存在"
+        : stats && stats.matched === 0
+          ? "未找到可导入的标准接口"
+          : "暂无可用源";
 
   return (
     <Modal
       title={isCollectMode ? "导入 TVBox 订阅为采集站" : "导入 TVBox 订阅为自定义直连源"}
       open={open}
-      width={860}
-      onCancel={() => {
-        if (importing) return;
-        probeCancelRef.current = true;
-        setProbing(false);
-        onCancel();
-      }}
+      width={880}
+      onCancel={handleClose}
       maskClosable={!importing}
       destroyOnHidden
       footer={
         <Space>
-          <Button
-            disabled={importing}
-            onClick={() => {
-              probeCancelRef.current = true;
-              setProbing(false);
-              onCancel();
-            }}
-          >
+          <Button disabled={importing} onClick={handleClose}>
             取消
           </Button>
           <Button
             type="primary"
             loading={importing}
-            disabled={!canWrite || fetchingUrl || probing || selectedItems.length === 0 || invalidCollectNameCount > 0}
+            disabled={
+              !canWrite ||
+              fetchingUrl ||
+              probing ||
+              retestingIds.size > 0 ||
+              selectedItems.length === 0 ||
+              invalidCollectNameCount > 0
+            }
             onClick={() => void handleConfirmImport()}
           >
-            {isCollectMode
-              ? `禁用状态导入 (${selectedItems.length})`
-              : `导入到直连源 (${selectedItems.length})`}
+            {`导入 (${selectedItems.length})`}
           </Button>
         </Space>
       }
     >
       <Space orientation="vertical" size={12} style={{ width: "100%" }}>
-        <Alert
-          type="info"
-          showIcon
-          title={
-            isCollectMode
-              ? "支持直接输入订阅网址或粘贴 JSON；仅提取 type 为 0（XML）或 1（JSON）的标准接口并默认禁用导入。"
-              : "支持直接输入订阅网址或粘贴 JSON；仅提取 type 为 0（XML）或 1（JSON）的标准直连源，需点击页面保存生效。"
-          }
-        />
-
         <Space wrap style={{ justifyContent: "space-between", width: "100%" }}>
           <Segmented<"url" | "json">
             value={inputMode}
@@ -370,20 +200,40 @@ export default function TVBoxImportModal({
               { label: "粘贴 JSON", value: "json" },
             ]}
           />
-          {effectiveProxyReady ? (
-            <Space size={6}>
-              <span style={{ fontSize: 12 }}>走采集代理（拉取/测活）</span>
-              <Switch size="small" checked={useProxy} disabled={busy} onChange={setUseProxy} />
-            </Space>
-          ) : null}
+          <Space size={6}>
+            <span style={{ fontSize: 12 }}>走代理</span>
+            {!effectiveProxyReady ? (
+              <span
+                style={{
+                  fontSize: 12,
+                  color: "var(--ant-color-text-tertiary, #8c8c8c)",
+                }}
+              >
+                （系统网络代理未开启）
+              </span>
+            ) : null}
+            <Switch
+              size="small"
+              checked={effectiveProxyReady && useProxy}
+              disabled={busy || !effectiveProxyReady}
+              onChange={setUseProxy}
+            />
+          </Space>
         </Space>
 
         {inputMode === "url" ? (
           <Space.Compact style={{ width: "100%" }}>
             <Input
+              allowClear
               value={sourceUrl}
               disabled={busy}
-              onChange={(e) => setSourceUrl(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSourceUrl(next);
+                if (!next) {
+                  resetParsedState(true);
+                }
+              }}
               onPressEnter={() => void handleFetchAndParse()}
               placeholder="请输入 TVBox 单仓订阅地址"
             />
@@ -393,90 +243,123 @@ export default function TVBoxImportModal({
               disabled={!canWrite || !sourceUrl.trim() || probing || importing}
               onClick={() => void handleFetchAndParse()}
             >
-              拉取并解析
-            </Button>
-            <Button disabled={busy || (!sourceUrl && !parseResult && !fetchErrorMsg)} onClick={handleClear}>
-              清空
+              解析
             </Button>
           </Space.Compact>
         ) : (
           <>
             <Input.TextArea
+              allowClear
               rows={5}
               value={rawText}
               disabled={busy}
-              onChange={(e) => setRawText(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setRawText(next);
+                if (!next) {
+                  resetParsedState(false);
+                }
+              }}
               placeholder="粘贴 TVBox 单仓 JSON 配置内容（支持含 // 注释与尾逗号）"
             />
-            <Space wrap>
-              <Button type="primary" disabled={!rawText.trim() || busy} onClick={handleParse}>
-                解析 JSON
-              </Button>
-              <Button disabled={busy || (!rawText && !parseResult)} onClick={handleClear}>
-                清空
-              </Button>
-            </Space>
+            <Button
+              type="primary"
+              disabled={!canWrite || !rawText.trim() || busy}
+              onClick={handleParse}
+            >
+              解析
+            </Button>
           </>
         )}
 
-        {items.length > 0 ? (
-          <Space wrap>
-            <Button
-              loading={probing}
-              disabled={!canWrite || fetchingUrl || importing || selectedItems.length === 0}
-              onClick={() => void handleBatchProbe()}
-            >
-              {probing
-                ? `测活中 (${probeProgress.done}/${probeProgress.total})`
-                : `批量测活 (${selectedItems.length})`}
-            </Button>
-            {probing ? (
-              <Button onClick={handleStopProbe}>停止测活</Button>
-            ) : null}
-            <Button disabled={busy || okProbeIds.length === 0} onClick={handleSelectOnlyOk}>
-              仅选可用项 ({okProbeIds.length})
-            </Button>
-          </Space>
+        {showProgressPanel ? (
+          <div className={styles.progressPanel}>
+            <Flex vertical gap={6}>
+              <Flex align="center" justify="space-between" gap={8}>
+                <Typography.Text className={styles.progressMeta} style={{ fontSize: 12 }}>
+                  {progressLabel}
+                </Typography.Text>
+                <Space size={8} align="center" className={styles.progressMeta}>
+                  {stats && stats.existingMatched > 0 ? (
+                    <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                      已存在 {stats.existingMatched}
+                    </Tag>
+                  ) : null}
+                  {fetchingUrl || probing ? (
+                    <Button size="small" onClick={handleStopProbe}>
+                      停止
+                    </Button>
+                  ) : null}
+                </Space>
+              </Flex>
+              <Progress
+                percent={progressPercent}
+                status={progressStatus}
+                size="small"
+                showInfo={false}
+                style={{ margin: 0 }}
+              />
+            </Flex>
+          </div>
         ) : null}
 
         {fetchErrorMsg ? <Alert type="error" showIcon title={fetchErrorMsg} /> : null}
 
         {parseResult?.error ? <Alert type="error" showIcon title={parseResult.error} /> : null}
 
-        {stats && !parseResult?.error ? (
+        {!showProgressPanel && stats && !parseResult?.error && stats.existingMatched > 0 ? (
           <Space size={6} wrap>
-            <Tag>共 {stats.total} 项</Tag>
-            <Tag color="blue">提取 {stats.matched} 项</Tag>
-            {stats.filteredPlugin > 0 ? <Tag>过滤插件源 {stats.filteredPlugin} 项</Tag> : null}
-            {stats.filteredInvalidApi > 0 ? (
-              <Tag>过滤无效地址 {stats.filteredInvalidApi} 项</Tag>
-            ) : null}
-            {stats.dedupedInPayload > 0 ? <Tag>内部去重 {stats.dedupedInPayload} 项</Tag> : null}
-            {stats.existingMatched > 0 ? (
-              <Tag color="warning">已存在 {stats.existingMatched} 项</Tag>
-            ) : null}
+            <Tag color="warning">已存在 {stats.existingMatched} 项</Tag>
           </Space>
         ) : null}
 
-        {importErrorMsg ? (
-          <Alert type="warning" showIcon title={importErrorMsg} />
-        ) : null}
+        {importErrorMsg ? <Alert type="warning" showIcon title={importErrorMsg} /> : null}
 
         {parseResult && !parseResult.error ? (
-          <Table<ParsedTVBoxSite>
-            rowKey="id"
-            size="small"
-            pagination={false}
-            scroll={{ y: 300 }}
-            dataSource={items}
-            columns={columns}
-            rowSelection={{
-              selectedRowKeys: selectedIds,
-              onChange: (keys) => setSelectedIds(keys.map(String)),
-              getCheckboxProps: () => ({ disabled: probing || importing }),
-            }}
-            locale={{ emptyText: "未找到可导入的 type: 0 / 1 标准接口" }}
-          />
+          <>
+            {okItems.length > 0 || failItems.length > 0 ? (
+              <Flex align="center" justify="space-between" gap={8} wrap>
+                <Segmented<"ok" | "fail">
+                  size="small"
+                  value={resultTab}
+                  onChange={setResultTab}
+                  options={[
+                    { label: `可用 (${okItems.length})`, value: "ok" },
+                    { label: `失败 (${failItems.length})`, value: "fail" },
+                  ]}
+                />
+                {resultTab === "fail" && failItems.length > 0 ? (
+                  <Button
+                    size="small"
+                    disabled={!canWrite || busy || retestingIds.size > 0}
+                    onClick={handleRetestAllFailed}
+                  >
+                    全部重测
+                  </Button>
+                ) : null}
+              </Flex>
+            ) : null}
+            <Table<ParsedTVBoxSite>
+              rowKey="id"
+              size="small"
+              pagination={false}
+              scroll={{ y: 300 }}
+              dataSource={currentTableData}
+              columns={columns}
+              rowSelection={
+                resultTab === "ok"
+                  ? {
+                      selectedRowKeys: selectedIds,
+                      onChange: (keys) => setSelectedIds(keys.map(String)),
+                      getCheckboxProps: (record) => ({
+                        disabled: probing || importing || retestingIds.has(record.id),
+                      }),
+                    }
+                  : undefined
+              }
+              locale={{ emptyText: tableEmptyText }}
+            />
+          </>
         ) : null}
       </Space>
     </Modal>

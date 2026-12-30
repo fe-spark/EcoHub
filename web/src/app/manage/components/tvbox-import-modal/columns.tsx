@@ -1,47 +1,51 @@
 import React from "react";
-import { Input, Space, Tag, Tooltip, Typography } from "antd";
+import { Button, Input, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { type ParsedTVBoxSite, utf8ByteLength } from "@/lib/tvbox-import";
-import { MAX_NAME_BYTES, type ProbeState } from "./probe";
+import { type FailedTVBoxSite, MAX_NAME_BYTES } from "./probe";
 
 interface BuildTVBoxColumnsParams {
+  activeTab: "ok" | "fail";
   isCollectMode: boolean;
   disabled: boolean;
-  probeMap: Record<string, ProbeState>;
+  canRetest: boolean;
+  retestingIds: Set<string>;
   onNameChange: (id: string, nextName: string) => void;
+  onRetest: (item: ParsedTVBoxSite) => void;
 }
 
-/** 生成 TVBox 导入预览表格列定义（名称字节校验、格式标签、接口地址与测活状态）。 */
+/** 生成 TVBox 导入预览表格列定义（可用/失败视图共用）。 */
 export function buildTVBoxPreviewColumns({
+  activeTab,
   isCollectMode,
   disabled,
-  probeMap,
+  canRetest,
+  retestingIds,
   onNameChange,
+  onRetest,
 }: BuildTVBoxColumnsParams): ColumnsType<ParsedTVBoxSite> {
-  return [
+  const columns: ColumnsType<ParsedTVBoxSite> = [
     {
       title: "站点名称",
       dataIndex: "name",
-      width: 210,
+      width: 200,
       render: (value: string, record) => {
         const bytes = utf8ByteLength(value.trim());
-        const isInvalid = isCollectMode && (bytes === 0 || bytes > MAX_NAME_BYTES);
+        const isEmpty = bytes === 0;
+        const isTooLong = bytes > MAX_NAME_BYTES;
+        const isInvalid = activeTab === "ok" && isCollectMode && (isEmpty || isTooLong);
         return (
           <div>
             <Input
               size="small"
               value={value}
               status={isInvalid ? "error" : undefined}
-              disabled={disabled}
+              disabled={disabled || retestingIds.has(record.id)}
               onChange={(e) => onNameChange(record.id, e.target.value)}
             />
-            {isCollectMode ? (
-              <Typography.Text
-                type={isInvalid ? "danger" : "secondary"}
-                style={{ fontSize: 11 }}
-              >
-                {bytes}/{MAX_NAME_BYTES} 字节
-                {record.rawName !== value ? ` · 原名：${record.rawName}` : ""}
+            {isInvalid ? (
+              <Typography.Text type="danger" style={{ fontSize: 11 }}>
+                {isEmpty ? "名称不能为空" : `不能超过 ${MAX_NAME_BYTES} 字节`}
               </Typography.Text>
             ) : null}
           </div>
@@ -66,29 +70,44 @@ export function buildTVBoxPreviewColumns({
         </Tooltip>
       ),
     },
-    {
-      title: "状态",
-      key: "status",
-      width: 150,
+  ];
+
+  if (activeTab === "fail") {
+    columns.push({
+      title: "失败原因",
+      key: "reason",
+      width: 170,
+      ellipsis: { showTitle: false },
       render: (_, record) => {
-        const probe = probeMap[record.id];
+        const reason = (record as FailedTVBoxSite).reason || "测速失败";
         return (
-          <Space size={4} wrap>
-            {record.alreadyExists ? <Tag color="default">已存在</Tag> : null}
-            {probe?.status === "testing" ? (
-              <Tag color="processing">测活中</Tag>
-            ) : probe?.status === "ok" ? (
-              <Tag color="success">可用</Tag>
-            ) : probe?.status === "fail" ? (
-              <Tooltip title={probe.message}>
-                <Tag color="error">失败</Tag>
-              </Tooltip>
-            ) : !record.alreadyExists ? (
-              <Tag>待检测</Tag>
-            ) : null}
-          </Space>
+          <Tooltip title={reason}>
+            <Typography.Text type="danger" style={{ fontSize: 12 }}>
+              {reason}
+            </Typography.Text>
+          </Tooltip>
         );
       },
-    },
-  ];
+    });
+  }
+
+  columns.push({
+    title: "操作",
+    key: "action",
+    width: 76,
+    render: (_, record) => (
+      <Button
+        type="link"
+        size="small"
+        style={{ paddingInline: 0 }}
+        loading={retestingIds.has(record.id)}
+        disabled={!canRetest || disabled}
+        onClick={() => onRetest(record)}
+      >
+        重测
+      </Button>
+    ),
+  });
+
+  return columns;
 }

@@ -5,8 +5,12 @@ export const MAX_NAME_BYTES = 20;
 const PROBE_CONCURRENCY = 4;
 
 export interface ProbeState {
-  status: "testing" | "ok" | "fail";
+  status: "ok" | "fail";
   message?: string;
+}
+
+export interface FailedTVBoxSite extends ParsedTVBoxSite {
+  reason: string;
 }
 
 /** 通过后端安全代拉外部 TVBox 订阅地址原文（带 okhttp UA 与 SSRF 防护）。 */
@@ -48,6 +52,29 @@ export async function fetchSpiderProxyReady(isAdmin: boolean): Promise<boolean> 
   }
 }
 
+/** 测活单个站点，返回可用或失败原因。 */
+export async function probeSingleTVBoxSite(
+  item: ParsedTVBoxSite,
+  useProxy: boolean,
+): Promise<ProbeState> {
+  // 测活接口校验 name UTF-8 字节数 ≤ 20，直连源模式可能较长，临时截断仅用于探测
+  const safeName = truncateToUtf8Bytes(item.name.trim(), MAX_NAME_BYTES) || "站点";
+  try {
+    const resp = await ApiPost("/manage/collect/test", {
+      name: safeName,
+      uri: item.api,
+      format: item.format,
+      useProxy,
+    });
+    if (resp.code === 0) {
+      return { status: "ok", message: "可用" };
+    }
+    return { status: "fail", message: resp.msg || "测活失败" };
+  } catch {
+    return { status: "fail", message: "请求异常" };
+  }
+}
+
 interface ProbeBatchOptions {
   items: ParsedTVBoxSite[];
   useProxy: boolean;
@@ -63,11 +90,12 @@ export async function probeTVBoxSites({
   isCancelled,
   onItemUpdate,
   onProgress,
-}: ProbeBatchOptions): Promise<{ ok: number; total: number }> {
+}: ProbeBatchOptions): Promise<{ ok: number; fail: number; total: number }> {
   const total = items.length;
   let cursor = 0;
   let done = 0;
   let ok = 0;
+  let fail = 0;
 
   const runWorker = async () => {
     while (!isCancelled()) {
@@ -75,36 +103,21 @@ export async function probeTVBoxSites({
       cursor += 1;
       if (idx >= total) break;
       const item = items[idx];
-      // 测活接口校验 name UTF-8 字节数 ≤ 20，直连源模式可能较长，临时截断仅用于探测
-      const safeName = truncateToUtf8Bytes(item.name.trim(), MAX_NAME_BYTES) || "站点";
-      try {
-        const resp = await ApiPost("/manage/collect/test", {
-          name: safeName,
-          uri: item.api,
-          format: item.format,
-          useProxy,
-        });
-        if (isCancelled()) break;
-        if (resp.code === 0) {
-          ok += 1;
-          onItemUpdate(item.id, { status: "ok", message: "可用" });
-        } else {
-          onItemUpdate(item.id, { status: "fail", message: resp.msg || "测活失败" });
-        }
-      } catch {
-        if (isCancelled()) break;
-        onItemUpdate(item.id, { status: "fail", message: "请求异常" });
-      } finally {
-        if (!isCancelled()) {
-          done += 1;
-          onProgress(done, total);
-        }
+      const state = await probeSingleTVBoxSite(item, useProxy);
+      if (isCancelled()) break;
+      if (state.status === "ok") {
+        ok += 1;
+      } else {
+        fail += 1;
       }
+      onItemUpdate(item.id, state);
+      done += 1;
+      onProgress(done, total);
     }
   };
 
   await Promise.all(
     Array.from({ length: Math.min(PROBE_CONCURRENCY, total) }, () => runWorker()),
   );
-  return { ok, total };
+  return { ok, fail, total };
 }
