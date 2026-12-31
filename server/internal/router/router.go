@@ -95,6 +95,8 @@ func SetupRouter() *gin.Engine {
 	// HLS 过滤子清单与直播台标反代单独守卫：前台需登录访问时兼容登录态或有效订阅密钥（含个人 s_ 链接）
 	api.GET(`/hls/clean`, middleware.HlsCleanGuard(), hlsfilter.HlsFilterHd.Clean)
 	api.GET(`/live/logo/:hash`, middleware.HlsCleanGuard(), live.LiveHd.ServeProxiedLogo)
+	api.GET(`/live/stream/:hash`, middleware.HlsCleanGuard(), live.LiveHd.ServeProxiedStream)
+	api.GET(`/live/stream-seg`, middleware.HlsCleanGuard(), live.LiveHd.ServeProxiedStreamSegment)
 
 	// 前台业务接口，开启前台需登录访问时仅校验有效登录态
 	frontApi := api.Group("/", middleware.PrivateAccessGuard())
