@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { ApiGet } from "@/lib/client-api";
 import type { LiveChannelItem, LiveChannelsData, LiveGroupItem } from "./types";
+import { repairMojibake } from "./liveText";
 
 export const ALL_LIVE_GROUP = "__all__";
 // 对齐后端 maxLivePageSize=2000，常规规模单次拉全并在本地瞬时筛选
@@ -98,8 +99,16 @@ export function useLiveChannels({
 
   const applyChannelsSnapshot = useCallback(
     (data: LiveChannelsData, targetPage: number, append: boolean, isUnfiltered: boolean) => {
-      const nextGroups = Array.isArray(data.groups) ? data.groups : [];
-      const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+      const nextGroups = (Array.isArray(data.groups) ? data.groups : []).map((g) => ({
+        ...g,
+        name: repairMojibake(g.name),
+      }));
+      const nextChannels = (Array.isArray(data.channels) ? data.channels : []).map((ch) => ({
+        ...ch,
+        name: repairMojibake(ch.name),
+        groupName: repairMojibake(ch.groupName),
+        tvgName: ch.tvgName ? repairMojibake(ch.tvgName) : ch.tvgName,
+      }));
       const nextTotalChannels =
         typeof data.totalChannels === "number" ? data.totalChannels : nextChannels.length;
       const nextTotal =
@@ -170,9 +179,15 @@ export function useLiveChannels({
         if (seq !== requestSeqRef.current) return false;
         if (resp.code === 0 && resp.data) {
           if (!append && !normalizedGroup && !normalizedKeyword && !resp.data.hasMore) {
-            allChannelsCacheRef.current = Array.isArray(resp.data.channels)
+            allChannelsCacheRef.current = (Array.isArray(resp.data.channels)
               ? resp.data.channels
-              : [];
+              : []
+            ).map((ch) => ({
+              ...ch,
+              name: repairMojibake(ch.name),
+              groupName: repairMojibake(ch.groupName),
+              tvgName: ch.tvgName ? repairMojibake(ch.tvgName) : ch.tvgName,
+            }));
           }
           applyChannelsSnapshot(resp.data, targetPage, append, !normalizedGroup && !normalizedKeyword);
           return true;

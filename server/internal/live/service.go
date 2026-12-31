@@ -40,8 +40,10 @@ func DropLiveCache() {
 	resetIPTVApiEnabledCache()
 	liveChannelsCache.drop(config.LiveChannelsCacheKey)
 	invalidateProxiedLogos()
+	invalidateProxiedStreams()
 	liveSfGroup.Forget("public-channels")
 	liveSfGroup.Forget("rehydrate-logos")
+	liveSfGroup.Forget("rehydrate-streams")
 }
 
 // RunScheduledSync 供计划任务调用的直播定时同步入口。

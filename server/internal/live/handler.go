@@ -26,7 +26,11 @@ func (h *LiveHandler) GetPublicChannels(c *gin.Context) {
 	keyword := c.Query("keyword")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", strconv.Itoa(defaultLivePageSize)))
-	payload, err := LiveSvc.GetPublicChannelsPage(group, keyword, page, pageSize)
+	proxyHTTP := false
+	if baseURL, err := httpx.ResolveRequestBaseURL(c); err == nil {
+		proxyHTTP = strings.HasPrefix(strings.ToLower(baseURL), "https://")
+	}
+	payload, err := LiveSvc.GetPublicChannelsPage(group, keyword, page, pageSize, proxyHTTP)
 	if err != nil {
 		dto.Failed(err.Error(), c)
 		return

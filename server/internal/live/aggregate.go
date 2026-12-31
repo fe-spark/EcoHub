@@ -43,7 +43,10 @@ func (s *LiveService) GetPublicChannels() (model.LiveChannelsPayload, error) {
 }
 
 // GetPublicChannelsPage 按分组、关键词和页码返回分页后的前台直播频道列表
-func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSize int) (model.LiveChannelsPagePayload, error) {
+// GetPublicChannelsPage 按分组、关键词和页码返回分页后的前台直播频道列表。
+// proxyHTTPStreams 为真时（站点以 https 打开），已登记的 http 线路改写为同源反代地址，
+// 避免浏览器混合内容拦截；订阅接口走 GetPublicChannels 原始地址，不受影响。
+func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSize int, proxyHTTPStreams bool) (model.LiveChannelsPagePayload, error) {
 	payload, err := s.GetPublicChannels()
 	if err != nil {
 		return model.LiveChannelsPagePayload{}, err
@@ -97,6 +100,22 @@ func (s *LiveService) GetPublicChannelsPage(group, keyword string, page, pageSiz
 		if !strings.HasPrefix(pageItems[i].Logo, "/api/live/logo/") {
 			pageItems[i].Logo = mediaproxy.WrapMediaURL(pageItems[i].Logo)
 		}
+		if proxyHTTPStreams && len(pageItems[i].Streams) > 0 {
+			streams := make([]model.LiveStreamVO, len(pageItems[i].Streams))
+			copy(streams, pageItems[i].Streams)
+			for j := range streams {
+				if path, ok := proxiedStreamPath(streams[j].URL); ok {
+					streams[j].URL = path
+				}
+			}
+			// 可播线路（https 或已反代）靠前，仍为 http 的不可播线路沉底
+			sort.SliceStable(streams, func(a, b int) bool {
+				aBlocked := strings.HasPrefix(strings.ToLower(streams[a].URL), "http://")
+				bBlocked := strings.HasPrefix(strings.ToLower(streams[b].URL), "http://")
+				return !aBlocked && bBlocked
+			})
+			pageItems[i].Streams = streams
+		}
 	}
 
 	groups := payload.Groups
@@ -140,6 +159,7 @@ func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, err
 	}
 	if src == nil || !src.Enabled {
 		resetProxiedLogosIfVersion(verBefore, make(map[string]logoProxyEntry))
+		resetProxiedStreamsIfVersion(verBefore, make(map[string]streamProxyEntry))
 		return empty, nil
 	}
 
@@ -147,6 +167,7 @@ func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, err
 	streamSeen := make(map[string]map[string]struct{}, 128)
 	channels := make([]model.LiveChannelVO, 0, 128)
 	nextLogoMap := make(map[string]logoProxyEntry)
+	nextStreamMap := make(map[string]streamProxyEntry)
 
 	var rows []model.LiveChannel
 	if err := db.Mdb.
@@ -205,6 +226,16 @@ func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, err
 			continue
 		}
 		streamSeen[key][ch.StreamURL] = struct{}{}
+		// 登记 http 线路白名单，供 https 页面同源反代播放（原始地址保留给订阅接口）
+		if shouldProxyStream(src.URI, ch.StreamURL) {
+			h := computeStreamHash(ch.StreamURL)
+			if _, exists := nextStreamMap[h]; exists || len(nextStreamMap) < maxStreamEntries {
+				nextStreamMap[h] = streamProxyEntry{
+					targetURL: strings.TrimSpace(ch.StreamURL),
+					token:     tokenForSameOrigin(src.URI, ch.StreamURL, src.AuthToken),
+				}
+			}
+		}
 		channels[idx].Streams = append(channels[idx].Streams, model.LiveStreamVO{
 			URL:    ch.StreamURL,
 			IsM3u8: IsLikelyM3U8(ch.StreamURL),
@@ -212,6 +243,7 @@ func buildPublicChannelsFromDB(verBefore uint64) (model.LiveChannelsPayload, err
 	}
 
 	resetProxiedLogosIfVersion(verBefore, nextLogoMap)
+	resetProxiedStreamsIfVersion(verBefore, nextStreamMap)
 	if len(channels) == 0 {
 		return empty, nil
 	}
